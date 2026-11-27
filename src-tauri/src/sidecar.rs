@@ -1,11 +1,21 @@
-//! Tau SDK sidecar: a long-lived Node process running the vendored pi
-//! runtime, giving the Rust host direct access to pi SDK APIs over a JSONL
-//! stdio protocol. The vendored runtime (installed by `npm run vendor:pi`)
-//! makes this possible without any user-side node/pi installation.
+//! Tau Agent Daemon & SDK sidecar: a single long-lived Node process running
+//! the vendored pi runtime (`resources/agent-sidecar/sidecar.mjs`).
 //!
-//! Protocol (see resources/agent-sidecar/sidecar.mjs):
-//!   request  {"id":1,"method":"ping","params":{}}
-//!   response {"id":1,"ok":true,"result":{...}}  |  {"id":1,"ok":false,"error":"..."}
+//! It serves BOTH:
+//!   - request/response SDK RPCs (ping, session.parse, export_html, packages,
+//!     OAuth login flows, built-in provider/model catalog truth source)
+//!   - multiplexed live pi AgentSession channels (`session.start`,
+//!     `session.send`, `session.stop`) that push unsolicited `pi_event`,
+//!     `pi_stderr`, and `pi_exit` frames over the same JSONL stdio pipe.
+//!
+//! Keeping all sessions inside one warm V8 + pi SDK daemon avoids spawning an
+//! additional Node.js process (~120–180 MB RAM + cold SDK import) per open
+//! session tab or window.
+//!
+//! Wire protocol (see resources/agent-sidecar/sidecar.mjs):
+//!   request   {"id":1,"method":"ping","params":{}}
+//!   response  {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
+//!   push      {"push":"pi_event"|"pi_stderr"|"pi_exit","key":"...","ev"|"line"|"reason":...}
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -17,36 +27,89 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::Value;
+use tauri::{Emitter, Manager};
 
-use crate::pi::{no_console_window, vendored_layout, vendored_runtime_dirs};
+use crate::pi::{
+	no_console_window, slim_event_payload, vendored_layout, vendored_runtime_dirs, MAX_EVENT_LINE,
+};
+use crate::pi_session::LimitedLines;
 
-/// Hard deadline for one sidecar round-trip. session.parse reads whole JSONL
-/// files (can be MBs) but parseSessionEntries is fast. 30s covers the worst
-/// case: the very first spawn of the vendored node.exe while antivirus scans
-/// it and the full SDK bundle (observed >15s cold on Windows Defender).
+/// Hard deadline for one sidecar round-trip. 30s covers the worst case: the
+/// very first spawn of the vendored node.exe while antivirus scans it and the
+/// full SDK bundle (observed >15s cold on Windows Defender).
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Session startup may load project extensions / MCP adapters and can coincide
+/// with cold daemon boot.
+const SESSION_START_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Package install/remove can download npm or git dependencies — far past the
 /// 30s round-trip budget that covers local-only calls.
 const PACKAGE_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, String>>>;
+type DaemonExitHook = Box<dyn Fn(Vec<String>) + Send + Sync>;
+
+#[derive(Clone)]
+struct DaemonChannelRoute {
+	window: tauri::WebviewWindow,
+	chan_id: String,
+}
 
 struct Conn {
 	child: Child,
 	stdin: ChildStdin,
 	pending: Arc<Mutex<PendingMap>>,
 	next_id: AtomicU64,
-	/// Set by the reader thread once stdout closes (sidecar exited).
+	/// Set by the reader thread once stdout closes (daemon exited).
 	dead: Arc<Mutex<Option<String>>>,
 }
 
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
+static ROUTES: Mutex<Option<HashMap<String, DaemonChannelRoute>>> = Mutex::new(None);
+static EXIT_HOOK: Mutex<Option<DaemonExitHook>> = Mutex::new(None);
 
 /// Lock that survives a poisoned mutex (a panicking reader thread must not
 /// take the whole sidecar module down with it).
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 	m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn route_for(key: &str) -> Option<DaemonChannelRoute> {
+	lock(&ROUTES).as_ref()?.get(key).cloned()
+}
+
+fn insert_route(key: String, route: DaemonChannelRoute) {
+	lock(&ROUTES)
+		.get_or_insert_with(HashMap::new)
+		.insert(key, route);
+}
+
+fn remove_route(key: &str) -> Option<DaemonChannelRoute> {
+	lock(&ROUTES).as_mut()?.remove(key)
+}
+
+fn drain_routes() -> Vec<(String, DaemonChannelRoute)> {
+	match lock(&ROUTES).as_mut() {
+		Some(map) => map.drain().collect(),
+		None => Vec::new(),
+	}
+}
+
+/// Register a callback invoked whenever daemon-backed session channels exit
+/// unexpectedly (either an individual `pi_exit` push or a full daemon crash)
+/// so `PiState` can clear their session-file occupancy immediately.
+pub(crate) fn set_daemon_exit_hook(hook: impl Fn(Vec<String>) + Send + Sync + 'static) {
+	*lock(&EXIT_HOOK) = Some(Box::new(hook));
+}
+
+fn notify_exit_hook(keys: Vec<String>) {
+	if keys.is_empty() {
+		return;
+	}
+	if let Some(hook) = lock(&EXIT_HOOK).as_ref() {
+		hook(keys);
+	}
 }
 
 /// Directories that may hold the bundled `agent-sidecar` scripts (committed
@@ -116,6 +179,51 @@ pub(crate) fn tau_extension_paths() -> Option<(PathBuf, PathBuf)> {
 	pkg_index.is_file().then_some((ext, pkg_index))
 }
 
+fn handle_push_frame(msg: &Value, line_len: usize) {
+	let Some(kind) = msg.get("push").and_then(|v| v.as_str()) else {
+		return;
+	};
+	let Some(key) = msg.get("key").and_then(|v| v.as_str()) else {
+		return;
+	};
+	match kind {
+		"pi_event" => {
+			let Some(route) = route_for(key) else {
+				return;
+			};
+			let raw_ev = msg.get("ev").cloned().unwrap_or(Value::Null);
+			let payload = slim_event_payload(raw_ev, line_len);
+			let envelope = serde_json::json!({ "chan": route.chan_id, "ev": payload });
+			let _ = route
+				.window
+				.emit_to(route.window.label(), "pi://event", &envelope);
+		}
+		"pi_stderr" => {
+			let Some(route) = route_for(key) else {
+				return;
+			};
+			let line = msg.get("line").and_then(|v| v.as_str()).unwrap_or("");
+			let _ = route.window.emit_to(
+				route.window.label(),
+				"pi://stderr",
+				serde_json::json!({ "chan": route.chan_id, "line": line }),
+			);
+		}
+		"pi_exit" => {
+			let route = remove_route(key);
+			notify_exit_hook(vec![key.to_string()]);
+			if let Some(route) = route {
+				let _ = route.window.emit_to(
+					route.window.label(),
+					"pi://exit",
+					serde_json::json!({ "chan": route.chan_id }),
+				);
+			}
+		}
+		_ => {}
+	}
+}
+
 fn spawn_conn() -> Result<Conn, String> {
 	let (node, script, pkg_index) = runtime_triple()?;
 	let mut cmd = Command::new(&node);
@@ -123,12 +231,18 @@ fn spawn_conn() -> Result<Conn, String> {
 		.env("TAU_PI_PKG", &pkg_index)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
-		.stderr(Stdio::null());
+		.stderr(Stdio::piped());
+	#[cfg(unix)]
+	{
+		use std::os::unix::process::CommandExt;
+		cmd.process_group(0);
+	}
 	let mut child = no_console_window(&mut cmd)
 		.spawn()
 		.map_err(|e| format!("failed to spawn sidecar: {e}"))?;
 	let stdin = child.stdin.take().ok_or("sidecar stdin unavailable")?;
 	let stdout = child.stdout.take().ok_or("sidecar stdout unavailable")?;
+	let stderr = child.stderr.take();
 	let conn = Conn {
 		child,
 		stdin,
@@ -136,15 +250,39 @@ fn spawn_conn() -> Result<Conn, String> {
 		next_id: AtomicU64::new(1),
 		dead: Arc::new(Mutex::new(None)),
 	};
+
+	let last_stderr = Arc::new(Mutex::new(String::new()));
+	if let Some(stderr) = stderr {
+		let last_stderr_reader = Arc::clone(&last_stderr);
+		std::thread::spawn(move || {
+			let reader = BufReader::new(stderr);
+			for line in reader.lines() {
+				let Ok(line) = line else { break };
+				if !line.trim().is_empty() {
+					*lock(&last_stderr_reader) = line;
+				}
+			}
+		});
+	}
+
 	let pending = conn.pending.clone();
 	let dead = conn.dead.clone();
+	let last_stderr_stdout = Arc::clone(&last_stderr);
 	std::thread::spawn(move || {
 		let reader = BufReader::new(stdout);
-		for line in reader.lines() {
+		for line in LimitedLines::new(reader, MAX_EVENT_LINE) {
 			let Ok(line) = line else { break };
+			if line.trim().is_empty() {
+				continue;
+			}
+			let line_len = line.len();
 			let Ok(msg) = serde_json::from_str::<Value>(&line) else {
 				continue;
 			};
+			if msg.get("push").is_some() {
+				handle_push_frame(&msg, line_len);
+				continue;
+			}
 			let Some(id) = msg.get("id").and_then(|v| v.as_u64()) else {
 				continue;
 			};
@@ -161,16 +299,65 @@ fn spawn_conn() -> Result<Conn, String> {
 				let _ = tx.send(reply);
 			}
 		}
-		// stdout closed: the sidecar is gone. Fail everything still pending.
+		// stdout closed: the daemon is gone. Fail everything still pending and
+		// notify every active multiplexed session channel that its backend died.
 		*lock(&dead) = Some("sidecar process exited".to_string());
 		for (_, tx) in lock(&pending).drain() {
 			let _ = tx.send(Err("sidecar process exited".to_string()));
+		}
+		let orphaned = drain_routes();
+		if !orphaned.is_empty() {
+			let last_err = lock(&last_stderr_stdout).clone();
+			let keys: Vec<String> = orphaned.iter().map(|(k, _)| k.clone()).collect();
+			notify_exit_hook(keys);
+			for (_, route) in orphaned {
+				crate::runtime_log::log_error(
+					route.window.app_handle(),
+					&format!(
+						"agent daemon exited unexpectedly (chan={}) stderr-last: {last_err}",
+						route.chan_id
+					),
+				);
+				let _ = route.window.emit_to(
+					route.window.label(),
+					"pi://exit",
+					serde_json::json!({ "chan": route.chan_id }),
+				);
+			}
 		}
 	});
 	Ok(conn)
 }
 
-/// One JSONL round-trip. Respawns the sidecar transparently on first use or
+fn kill_child_tree(child: &mut Child) {
+	#[cfg(windows)]
+	{
+		use crate::pi::CREATE_NO_WINDOW_KILL;
+		use std::os::windows::process::CommandExt;
+		let mut taskkill = Command::new(
+			std::env::var_os("SystemRoot")
+				.map(PathBuf::from)
+				.unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+				.join("System32")
+				.join("taskkill.exe"),
+		);
+		let _ = taskkill
+			.args(["/PID", &child.id().to_string(), "/T", "/F"])
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.creation_flags(CREATE_NO_WINDOW_KILL)
+			.status();
+	}
+	#[cfg(unix)]
+	unsafe {
+		let _ = libc::kill(-(child.id() as i32), libc::SIGKILL);
+	}
+	let _ = child.kill();
+	let _ = child.wait();
+}
+
+/// One JSONL round-trip. Respawns the daemon transparently on first use or
 /// after a crash.
 fn call(method: &str, params: Value) -> Result<Value, String> {
 	call_with_timeout(method, params, CALL_TIMEOUT)
@@ -182,8 +369,7 @@ fn call_with_timeout(method: &str, params: Value, timeout: Duration) -> Result<V
 		Some(conn) => {
 			let dead = lock(&conn.dead).is_some();
 			if dead {
-				let _ = conn.child.kill();
-				let _ = conn.child.wait();
+				kill_child_tree(&mut conn.child);
 			}
 			dead
 		}
@@ -224,6 +410,81 @@ fn call_with_timeout(method: &str, params: Value, timeout: Duration) -> Result<V
 			Err("sidecar call timed out".to_string())
 		}
 	}
+}
+
+/// Start a multiplexed pi AgentSession channel inside the warm Agent Daemon.
+pub(crate) fn daemon_session_start(
+	key: &str,
+	chan_id: &str,
+	window: &tauri::WebviewWindow,
+	params: Value,
+) -> Result<Value, String> {
+	insert_route(
+		key.to_string(),
+		DaemonChannelRoute {
+			window: window.clone(),
+			chan_id: chan_id.to_string(),
+		},
+	);
+	match call_with_timeout("session.start", params, SESSION_START_TIMEOUT) {
+		Ok(result) => Ok(result),
+		Err(err) => {
+			remove_route(key);
+			Err(err)
+		}
+	}
+}
+
+/// Dispatch one pi RPC command JSON object to a multiplexed daemon channel.
+pub(crate) fn daemon_session_send(key: &str, command: Value) -> Result<(), String> {
+	call(
+		"session.send",
+		serde_json::json!({ "key": key, "command": command }),
+	)?;
+	Ok(())
+}
+
+/// Stop one or more multiplexed daemon channels cleanly. Removes their event
+/// routes first so intentional teardown never emits spurious `pi://exit`
+/// notifications, and skips spawning the daemon if it isn't running.
+pub(crate) fn daemon_session_stop(keys: &[String]) {
+	if keys.is_empty() {
+		return;
+	}
+	for key in keys {
+		remove_route(key);
+	}
+	let is_alive = {
+		let guard = lock(&CONN);
+		guard
+			.as_ref()
+			.is_some_and(|conn| lock(&conn.dead).is_none())
+	};
+	if !is_alive {
+		return;
+	}
+	let _ = call_with_timeout(
+		"session.stop",
+		serde_json::json!({ "keys": keys }),
+		Duration::from_secs(10),
+	);
+}
+
+/// Built-in provider catalog (`{ providers: [{ id, name, oauth }] }`) directly
+/// from the vendored pi SDK's `ModelRuntime`.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn providers_list() -> Result<Value, String> {
+	call("providers.list", serde_json::json!({}))
+}
+
+/// Built-in model catalog for one provider (`{ models: [...] }`) directly from
+/// the vendored pi SDK's `ModelRuntime`.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn providers_models(provider: &str) -> Result<Value, String> {
+	call(
+		"providers.models",
+		serde_json::json!({ "provider": provider }),
+	)
 }
 
 /// Export a session JSONL to a styled HTML file via the SDK's
@@ -325,23 +586,22 @@ pub(crate) fn oauth_cancel_call(flow_id: &str) -> Result<(), String> {
 	Ok(())
 }
 
-/// Last-resort shutdown: kill the sidecar process (called from the app's
-/// Exit hook). Normal operation relies on the parent's pipes closing, but a
-/// parent killed hard can leave a node child that isn't reading stdin briefly
-/// alive — an explicit kill closes that window.
+/// Last-resort shutdown: clear all routes and terminate the daemon process tree
+/// (called from the app's Exit hook).
 pub(crate) fn shutdown() {
+	let _ = drain_routes();
 	if let Some(mut conn) = lock(&CONN).take() {
-		let _ = conn.child.kill();
-		let _ = conn.child.wait();
+		drop(conn.stdin);
+		kill_child_tree(&mut conn.child);
 	}
 }
 
-/// Background warmup: spawn the sidecar and keep pinging until it answers.
+/// Background warmup: spawn the Agent Daemon and keep pinging until it answers.
 /// On first launch after an install, antivirus scans the whole vendored
 /// node_modules tree when node first reads it, which can hold the SDK
 /// import for minutes — far past the 30s per-call timeout. Warming at app
-/// startup absorbs that cost before any feature needs the sidecar; later
-/// calls ride the already-imported process and answer instantly.
+/// startup absorbs that cost before any feature or session needs the daemon;
+/// later session starts and SDK calls ride the already-imported process.
 pub(crate) fn start_warmup(app: tauri::AppHandle) {
 	std::thread::spawn(move || {
 		let deadline = std::time::Instant::now() + Duration::from_secs(180);
@@ -354,7 +614,7 @@ pub(crate) fn start_warmup(app: tauri::AppHandle) {
 					crate::runtime_log::log_info(
 						&app,
 						&format!(
-							"sidecar warm after {attempt} attempt(s) (last call {}ms)",
+							"agent daemon warm after {attempt} attempt(s) (last call {}ms)",
 							t0.elapsed().as_millis()
 						),
 					);
@@ -364,13 +624,10 @@ pub(crate) fn start_warmup(app: tauri::AppHandle) {
 					if std::time::Instant::now() >= deadline {
 						crate::runtime_log::log_error(
 							&app,
-							&format!("sidecar warmup gave up: {e}"),
+							&format!("agent daemon warmup gave up: {e}"),
 						);
 						return;
 					}
-					// The timed-out process stays alive (a call timeout does
-					// not mark the connection dead) and finishes its import
-					// in the background; the next attempt rides it.
 					std::thread::sleep(Duration::from_secs(5));
 				}
 			}
@@ -378,7 +635,7 @@ pub(crate) fn start_warmup(app: tauri::AppHandle) {
 	});
 }
 
-/// SDK sidecar liveness/version probe: `pi` (SDK version), `node` runtime,
+/// SDK daemon liveness/version probe: `pi` (SDK version), `node` runtime,
 /// `agentDir` (~/.pi/agent) — proves the vendored-SDK channel end to end.
 #[tauri::command]
 pub async fn sidecar_ping() -> Result<Value, String> {
@@ -390,11 +647,6 @@ pub async fn sidecar_ping() -> Result<Value, String> {
 /// Structured parse of a session JSONL via the SDK's own
 /// `parseSessionEntries` — the canonical interpretation of the file format,
 /// replacing hand-rolled parsing where it matters.
-///
-/// The path is containment-checked exactly like the other session readers
-/// (`pi_read_session`, `pi_read_tree`, …): the sidecar parses whatever it is
-/// handed, so without this the command was a generic "read any file this
-/// process can open" primitive.
 #[tauri::command]
 pub async fn sidecar_session_info(path: String) -> Result<Value, String> {
 	tauri::async_runtime::spawn_blocking(move || {
@@ -453,14 +705,13 @@ mod tests {
 		let found =
 			locate_sidecar_script("sidecar.mjs").expect("sidecar.mjs must ship with the repo");
 		assert!(found.is_file());
+		assert!(locate_sidecar_script("session-controller.mjs").is_some());
+		assert!(locate_sidecar_script("session-host.mjs").is_some());
 		assert!(locate_sidecar_script("tau-extension.mjs").is_some());
 	}
 
 	#[test]
 	fn sidecar_ping_roundtrip() {
-		// Full end-to-end: vendored node + sidecar.mjs + SDK import. Skips
-		// (like the other runtime-dependent tests) when no vendored runtime
-		// exists — CI runs `npm run vendor:pi` before cargo test.
 		if runtime_triple().is_err() {
 			eprintln!("vendored runtime missing — skipping sidecar e2e");
 			return;
@@ -473,7 +724,6 @@ mod tests {
 
 	#[test]
 	fn oauth_flow_status_deserializes_sidecar_shape() {
-		// The exact JSON sidecar.mjs emits for oauth.status, mid-flow.
 		let status: OAuthFlowStatus = serde_json::from_value(serde_json::json!({
 			"phase": "awaiting_prompt",
 			"event": {
@@ -516,8 +766,6 @@ mod tests {
 
 	#[test]
 	fn oauth_begin_unknown_provider_fails_fast() {
-		// No network involved: login() rejects unknown provider ids locally,
-		// so the flow lands in the error phase on its own.
 		if runtime_triple().is_err() {
 			eprintln!("vendored runtime missing — skipping sidecar e2e");
 			return;
@@ -540,7 +788,6 @@ mod tests {
 		}
 		assert_eq!(phase, "error");
 		assert!(error.is_some(), "error phase must carry a message");
-		// Terminal statuses are single-read: the sidecar forgot the flow.
 		let err = oauth_status_call(&flow_id).expect_err("consumed flow must be gone");
 		assert!(
 			err.contains("unknown oauth flow"),

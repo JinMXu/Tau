@@ -1,0 +1,389 @@
+//! MCP server config management across `pi-mcp-adapter` layers.
+
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use super::auth::pi_agent_dir;
+use crate::pi;
+
+/// One MCP server as the GUI sees it: the effective config merged across all
+/// config layers, plus where the top definition lives.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerEntry {
+	pub(super) name: String,
+	/// Effective per-field merged config (highest-precedence layer wins).
+	pub(super) config: serde_json::Value,
+	pub(super) disabled: bool,
+	/// Layer id of the highest-precedence file defining this server.
+	pub(super) source: String,
+	/// Absolute path of that source file (display / reveal).
+	pub(super) source_path: String,
+	/// True when the top layer is one the GUI writes to in place
+	/// (pi-global ~/.pi/agent/mcp.json or shared-project .mcp.json).
+	pub(super) editable: bool,
+	/// Inferred transport: "stdio" | "http" | "socket".
+	pub(super) transport: String,
+}
+
+/// One config layer, in adapter precedence order (low → high).
+struct McpLayer {
+	id: &'static str,
+	path: PathBuf,
+	/// Layers the GUI may edit/delete entries in directly.
+	editable: bool,
+}
+
+fn mcp_layers(project: Option<&str>) -> Vec<McpLayer> {
+	let home = dirs_home();
+	let agent = pi_agent_dir().join("mcp.json");
+	let mut layers: Vec<McpLayer> = Vec::new();
+	let mut push = |id: &'static str, path: PathBuf, editable: bool| {
+		// The adapter dedupes layers whose paths coincide (e.g. when the
+		// agent dir IS ~/.config/mcp); mirror that to avoid double merges.
+		if !layers.iter().any(|l: &McpLayer| l.path == path) {
+			layers.push(McpLayer { id, path, editable });
+		}
+	};
+	if let Some(home) = home.as_ref() {
+		push(
+			"shared-global",
+			home.join(".config").join("mcp").join("mcp.json"),
+			false,
+		);
+		push(
+			"agents-global",
+			home.join(".agents").join("mcp.json"),
+			false,
+		);
+		push(
+			"agents-nested-global",
+			home.join(".agents").join("mcp").join("mcp.json"),
+			false,
+		);
+	}
+	push("pi-global", agent, true);
+	if let Some(project) = project.filter(|p| !p.trim().is_empty()) {
+		let root = PathBuf::from(project);
+		push("shared-project", root.join(".mcp.json"), true);
+		push("pi-project", root.join(".pi").join("mcp.json"), false);
+	}
+	layers
+}
+
+fn dirs_home() -> Option<PathBuf> {
+	std::env::var_os("USERPROFILE")
+		.map(PathBuf::from)
+		.or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+}
+
+/// Serializes mcp.json read-modify-write updates (same rationale as
+/// MODELS_MUTEX).
+static MCP_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Reads one layer file's `mcpServers` map. Missing file → empty; malformed
+/// file → error (never clobber a hand-edited file on write).
+fn read_mcp_servers(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+	let Ok(raw) = fs::read_to_string(path) else {
+		return Ok(serde_json::Map::new());
+	};
+	let value: serde_json::Value = serde_json::from_str(&raw)
+		.map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+	let obj = value
+		.as_object()
+		.ok_or_else(|| format!("{} root must be an object", path.display()))?;
+	// The adapter accepts both `mcpServers` and `mcp-servers`.
+	let servers = obj.get("mcpServers").or_else(|| obj.get("mcp-servers"));
+	match servers {
+		Some(serde_json::Value::Object(map)) => Ok(map.clone()),
+		Some(_) => Err(format!("{} 'mcpServers' must be an object", path.display())),
+		None => Ok(serde_json::Map::new()),
+	}
+}
+
+/// Read-modify-write one layer file, preserving unknown top-level keys
+/// (settings, imports, ...).
+fn update_mcp_file(
+	path: &Path,
+	f: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
+) -> Result<(), String> {
+	let mut doc: serde_json::Map<String, serde_json::Value> = match fs::read_to_string(path) {
+		Ok(raw) => {
+			let value: serde_json::Value = serde_json::from_str(&raw)
+				.map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+			value
+				.as_object()
+				.cloned()
+				.ok_or_else(|| format!("{} root must be an object", path.display()))?
+		}
+		Err(_) => serde_json::Map::new(),
+	};
+	// Keep the key style the file already uses.
+	let key = if doc.contains_key("mcp-servers") && !doc.contains_key("mcpServers") {
+		"mcp-servers"
+	} else {
+		"mcpServers"
+	};
+	let servers = doc
+		.entry(key.to_string())
+		.or_insert_with(|| serde_json::json!({}));
+	let map = servers
+		.as_object_mut()
+		.ok_or_else(|| format!("{} '{key}' must be an object", path.display()))?;
+	f(map)?;
+	if map.is_empty() {
+		doc.remove(key);
+	}
+	if let Some(dir) = path.parent() {
+		fs::create_dir_all(dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+	}
+	let raw = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+	let tmp = path.with_extension(format!("json.{}.tmp", pi::unique_suffix()));
+	fs::write(&tmp, raw).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+	if let Err(e) = fs::rename(&tmp, path) {
+		let _ = fs::remove_file(&tmp);
+		return Err(format!("failed to persist {}: {e}", path.display()));
+	}
+	Ok(())
+}
+
+fn mcp_transport(config: &serde_json::Value) -> &'static str {
+	let obj = config.as_object();
+	if obj.is_some_and(|o| o.get("socket").and_then(|v| v.as_str()).is_some()) {
+		"socket"
+	} else if obj.is_some_and(|o| o.get("url").and_then(|v| v.as_str()).is_some()) {
+		"http"
+	} else {
+		"stdio"
+	}
+}
+
+/// Merges all layers (low → high precedence, per-field shallow merge like the
+/// adapter) and returns the effective server list.
+pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerEntry>, String> {
+	let mut merged: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+	// Track which layer last defined each server.
+	let mut top: std::collections::HashMap<String, (&'static str, PathBuf, bool)> =
+		std::collections::HashMap::new();
+	for layer in mcp_layers(project) {
+		let servers = read_mcp_servers(&layer.path)?;
+		for (name, def) in servers {
+			if !def.is_object() {
+				continue;
+			}
+			let base = merged
+				.get(&name)
+				.and_then(|v| v.as_object())
+				.cloned()
+				.unwrap_or_default();
+			let mut next = base;
+			for (k, v) in def.as_object().unwrap() {
+				next.insert(k.clone(), v.clone());
+			}
+			merged.insert(name.clone(), serde_json::Value::Object(next));
+			top.insert(name, (layer.id, layer.path.clone(), layer.editable));
+		}
+	}
+	let mut out: Vec<McpServerEntry> = merged
+		.into_iter()
+		.filter_map(|(name, config)| {
+			let (source, path, editable) = top.get(&name)?;
+			let disabled = config
+				.get("disabled")
+				.and_then(|v| v.as_bool())
+				.unwrap_or(false);
+			Some(McpServerEntry {
+				transport: mcp_transport(&config).to_string(),
+				disabled,
+				source: source.to_string(),
+				source_path: path.display().to_string(),
+				editable: *editable,
+				name,
+				config,
+			})
+		})
+		.collect();
+	out.sort_by(|a, b| a.name.cmp(&b.name));
+	Ok(out)
+}
+
+#[tauri::command]
+pub fn pi_mcp_servers(project: Option<String>) -> Result<Vec<McpServerEntry>, String> {
+	merged_mcp_servers(project.as_deref())
+}
+
+fn validate_mcp_server(name: &str, config: &serde_json::Value) -> Result<(), String> {
+	if name.trim().is_empty() {
+		return Err("server name must not be empty".into());
+	}
+	let obj = config
+		.as_object()
+		.ok_or("server config must be an object")?;
+	let has_command = obj
+		.get("command")
+		.and_then(|v| v.as_str())
+		.is_some_and(|s| !s.trim().is_empty());
+	let has_url = obj
+		.get("url")
+		.and_then(|v| v.as_str())
+		.is_some_and(|s| !s.trim().is_empty());
+	let has_socket = obj
+		.get("socket")
+		.and_then(|v| v.as_str())
+		.is_some_and(|s| !s.trim().is_empty());
+	if !has_command && !has_url && !has_socket {
+		return Err("server config requires a command, url or socket".into());
+	}
+	Ok(())
+}
+
+fn mcp_write_path(scope: &str, project: Option<&str>) -> Result<PathBuf, String> {
+	match scope {
+		"global" => Ok(pi_agent_dir().join("mcp.json")),
+		"project" => {
+			let raw = project
+				.filter(|p| !p.trim().is_empty())
+				.ok_or_else(|| "no project open; cannot write project scope".to_string())?;
+			let dir = PathBuf::from(raw);
+			// Containment guard: only ever drop `.mcp.json` inside a real,
+			// existing directory.
+			if !dir.is_dir() {
+				return Err(format!("not a directory: {raw}"));
+			}
+			let dir = std::fs::canonicalize(&dir)
+				.map_err(|e| format!("cannot resolve project directory: {e}"))?;
+			Ok(dir.join(".mcp.json"))
+		}
+		_ => Err(format!("unknown scope '{scope}'")),
+	}
+}
+
+#[tauri::command]
+pub fn pi_mcp_upsert_server(
+	scope: String,
+	project: Option<String>,
+	name: String,
+	config: serde_json::Value,
+) -> Result<(), String> {
+	let name = name.trim().to_string();
+	validate_mcp_server(&name, &config)?;
+	let path = mcp_write_path(&scope, project.as_deref())?;
+	let _guard = MCP_MUTEX
+		.lock()
+		.map_err(|e| format!("mcp lock poisoned: {e}"))?;
+	update_mcp_file(&path, |map| {
+		map.insert(name, config);
+		Ok(())
+	})
+}
+
+#[tauri::command]
+pub fn pi_mcp_remove_server(
+	scope: String,
+	project: Option<String>,
+	name: String,
+) -> Result<(), String> {
+	let path = mcp_write_path(&scope, project.as_deref())?;
+	let _guard = MCP_MUTEX
+		.lock()
+		.map_err(|e| format!("mcp lock poisoned: {e}"))?;
+	update_mcp_file(&path, |map| {
+		map.remove(&name);
+		Ok(())
+	})
+}
+
+/// Enables/disables a server. Writes the `disabled` flag into the server's
+/// top layer when the GUI owns it (pi-global / shared-project / pi-project);
+/// for read-only shared layers it writes an override flag into the highest
+/// writable layer (project .pi/mcp.json when a project is open, else the Pi
+/// global file) — mirroring the adapter's `/mcp enable|disable` semantics
+/// without ever rewriting shared source files.
+#[tauri::command]
+pub fn pi_mcp_set_disabled(
+	name: String,
+	disabled: bool,
+	project: Option<String>,
+) -> Result<(), String> {
+	let _guard = MCP_MUTEX
+		.lock()
+		.map_err(|e| format!("mcp lock poisoned: {e}"))?;
+	let layers = mcp_layers(project.as_deref());
+	let mut merged: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+	let mut top_index: Option<usize> = None;
+	let mut disabled_below: Vec<bool> = Vec::new();
+	for (i, layer) in layers.iter().enumerate() {
+		let servers = read_mcp_servers(&layer.path)?;
+		if let Some(def) = servers.get(&name).filter(|d| d.is_object()) {
+			for (k, v) in def.as_object().unwrap() {
+				merged.insert(k.clone(), v.clone());
+			}
+			top_index = Some(i);
+		}
+		disabled_below.push(
+			merged
+				.get("disabled")
+				.and_then(|v| v.as_bool())
+				.unwrap_or(false),
+		);
+	}
+	let Some(top_index) = top_index else {
+		return Err(format!("MCP server '{name}' not found"));
+	};
+	let top_layer = &layers[top_index];
+	let disabled_below_index = |i: usize| -> bool {
+		if i == 0 {
+			false
+		} else {
+			disabled_below[i - 1]
+		}
+	};
+	let (target_path, lower_disabled) = if top_layer.editable || top_layer.id == "pi-project" {
+		(top_layer.path.clone(), disabled_below_index(top_index))
+	} else if let Some(pos) = layers.iter().position(|l| l.id == "pi-project") {
+		(layers[pos].path.clone(), disabled_below_index(pos))
+	} else {
+		let pos = layers
+			.iter()
+			.position(|l| l.id == "pi-global")
+			.expect("pi-global layer always exists");
+		(layers[pos].path.clone(), disabled_below_index(pos))
+	};
+	update_mcp_file(&target_path, |map| {
+		if disabled {
+			let entry = map
+				.entry(name.clone())
+				.or_insert_with(|| serde_json::json!({}));
+			let obj = entry
+				.as_object_mut()
+				.ok_or("server entry must be an object")?;
+			obj.insert("disabled".to_string(), serde_json::Value::Bool(true));
+		} else {
+			let remove_entry = match map.get_mut(&name).and_then(|e| e.as_object_mut()) {
+				Some(obj) => {
+					if lower_disabled {
+						obj.insert("disabled".to_string(), serde_json::Value::Bool(false));
+						false
+					} else {
+						obj.remove("disabled");
+						obj.is_empty()
+					}
+				}
+				None => {
+					if lower_disabled {
+						map.insert(name.clone(), serde_json::json!({ "disabled": false }));
+					}
+					false
+				}
+			};
+			if remove_entry {
+				map.remove(&name);
+			}
+		}
+		Ok(())
+	})
+}

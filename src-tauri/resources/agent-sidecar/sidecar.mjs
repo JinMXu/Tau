@@ -1,21 +1,29 @@
-// Tau SDK sidecar — a small Node entry that runs on the vendored runtime and
-// exposes pi SDK APIs to the Rust host as JSONL over stdio.
+// Tau Agent Daemon — single long-lived Node process on the vendored runtime
+// that serves BOTH SDK utility RPCs AND multiplexed AgentSessionRuntime
+// channels over one JSONL stdio stream.
 //
 // Spawned by src-tauri/src/sidecar.rs with:
 //   TAU_PI_PKG=<abs path to pi-coding-agent/dist/index.js> node sidecar.mjs
 //
-// Protocol: one JSON object per line.
-//   → {"id":1,"method":"ping","params":{}}
-//   ← {"id":1,"ok":true,"result":{...}}   |   {"id":1,"ok":false,"error":"..."}
+// Wire protocol (LF-delimited JSONL on stdin/stdout; stdout is taken over so
+// stray console.log calls from extensions/dependencies go to stderr):
 //
-// The pi package is loaded by absolute file URL (not a bare specifier) so the
-// sidecar can live anywhere — ESM resolution of the package's own relative
-// chunks and its nested dependencies still works because they resolve from
-// the package's own location.
+//   Request:   {"id": 1, "method": "ping", "params": {...}}
+//   Response:  {"id": 1, "ok": true, "result": {...}}
+//            | {"id": 1, "ok": false, "error": "..."}
+//
+//   Unsolicited session push frames (no "id" field):
+//     {"push": "pi_event",  "key": "<window>\u0001<chan>", "ev": {...}}
+//     {"push": "pi_stderr", "key": "<window>\u0001<chan>", "line": "..."}
+//     {"push": "pi_exit",   "key": "<window>\u0001<chan>", "reason": "..."}
 
-import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import {
+	createSessionController,
+	createStdioJsonlTransport,
+	initSessionSdk,
+} from "./session-controller.mjs";
 
 const pkgIndex = process.env.TAU_PI_PKG;
 if (!pkgIndex) {
@@ -23,7 +31,9 @@ if (!pkgIndex) {
 	process.exit(1);
 }
 
-const pi = await import(pathToFileURL(pkgIndex));
+const transport = createStdioJsonlTransport();
+const sdk = await initSessionSdk(pkgIndex);
+const pi = sdk.pi;
 
 // The HTML exporter is not re-exported from the package index — deep-import
 // it relative to the SDK entry (…/dist/index.js → …/dist/core/export-html/).
@@ -52,13 +62,23 @@ function countByType(entries) {
 	return counts;
 }
 
-// --- OAuth login flows -----------------------------------------------------
-//
-// modelRuntime.login() is long-running (device polling / loopback server), so
-// it never fits one JSONL round-trip. oauth.begin starts it in the background
-// and returns a flowId; the host drives the flow with oauth.status polling
-// plus oauth.prompt_response / oauth.cancel.
+// --- Built-in provider catalog (single source of truth from pi SDK) ----------
+// modelsPath: null + refreshOnCreate: false returns the pure built-in catalog
+// (without user models.json overlays or network requests) in a few ms, so the
+// Rust backend no longer needs hardcoded OAUTH_PROVIDERS or node_modules JSON
+// sniffing.
+let builtinCatalogRuntimePromise = null;
+function builtinCatalogRuntime() {
+	if (!builtinCatalogRuntimePromise) {
+		builtinCatalogRuntimePromise = pi.ModelRuntime.create({
+			modelsPath: null,
+			refreshOnCreate: false,
+		});
+	}
+	return builtinCatalogRuntimePromise;
+}
 
+// --- OAuth login flows -------------------------------------------------------
 let modelRuntimePromise = null;
 function modelRuntime() {
 	if (!modelRuntimePromise) modelRuntimePromise = pi.ModelRuntime.create();
@@ -98,7 +118,7 @@ async function handleOAuth(method, params) {
 							flow.event = event ?? null;
 						},
 						prompt: (p) =>
-							new Promise((resolve, reject) => {
+							new Promise((resolvePrompt, rejectPrompt) => {
 								flow.phase = "awaiting_prompt";
 								flow.prompt = {
 									message: p.message,
@@ -106,8 +126,8 @@ async function handleOAuth(method, params) {
 									options: p.options ?? null,
 									placeholder: p.placeholder ?? null,
 								};
-								flow.promptResolve = resolve;
-								flow.promptReject = reject;
+								flow.promptResolve = resolvePrompt;
+								flow.promptReject = rejectPrompt;
 								p.signal?.addEventListener(
 									"abort",
 									() => {
@@ -115,7 +135,7 @@ async function handleOAuth(method, params) {
 										flow.promptResolve = null;
 										flow.promptReject = null;
 										if (flow.phase === "awaiting_prompt") flow.phase = "running";
-										reject(new Error("prompt cancelled"));
+										rejectPrompt(new Error("prompt cancelled"));
 									},
 									{ once: true },
 								);
@@ -141,8 +161,6 @@ async function handleOAuth(method, params) {
 				prompt: flow.prompt,
 				error: flow.error,
 			};
-			// Terminal flows are single-read: hand the final state to the
-			// poller once, then drop the entry so finished flows can't pile up.
 			if (flow.phase === "done" || flow.phase === "error" || flow.phase === "cancelled") {
 				oauthFlows.delete(String(params?.flowId ?? ""));
 			}
@@ -151,12 +169,12 @@ async function handleOAuth(method, params) {
 		case "oauth.prompt_response": {
 			const flow = oauthFlow(params);
 			if (!flow.promptResolve) throw new Error("flow has no pending prompt");
-			const resolve = flow.promptResolve;
+			const resolvePrompt = flow.promptResolve;
 			flow.prompt = null;
 			flow.promptResolve = null;
 			flow.promptReject = null;
 			flow.phase = "running";
-			resolve(String(params?.value ?? ""));
+			resolvePrompt(String(params?.value ?? ""));
 			return {};
 		}
 		case "oauth.cancel": {
@@ -175,6 +193,92 @@ async function handleOAuth(method, params) {
 	}
 }
 
+// --- Multiplexed session channels --------------------------------------------
+const channels = new Map();
+
+async function stopChannel(key) {
+	const existing = channels.get(key);
+	if (!existing) return false;
+	channels.delete(key);
+	await existing.dispose();
+	return true;
+}
+
+async function handleSession(method, params) {
+	switch (method) {
+		case "session.start": {
+			const key = String(params?.key ?? "");
+			if (!key) throw new Error("params.key is required");
+			const workspace = String(params?.workspace ?? "");
+			if (!workspace) throw new Error("params.workspace is required");
+			// Replace any stale channel on the same key before creating the new runtime.
+			if (channels.has(key)) {
+				await stopChannel(key);
+			}
+			const controller = await createSessionController(
+				sdk,
+				{
+					cwd: workspace,
+					sessionDir: params?.sessionDir || undefined,
+					sessionFile: params?.sessionFile || undefined,
+					forkOf: params?.forkOf || undefined,
+					sessionName: params?.sessionName || undefined,
+					systemPrompt: params?.systemPrompt || undefined,
+					appendSystemPrompt: params?.appendSystemPrompt || undefined,
+					tools: params?.tools ?? null,
+					excludedTools: params?.excludedTools ?? [],
+					models: params?.models || undefined,
+					extensionPaths: params?.extensionPaths ?? [],
+					offlineMode: params?.offlineMode,
+				},
+				{
+					emitEvent: (ev) => transport.writeJson({ push: "pi_event", key, ev }),
+					emitStderr: (line) => transport.writeJson({ push: "pi_stderr", key, line }),
+					waitForBackpressure: () => transport.waitForBackpressure(),
+					onShutdownRequested: async () => {
+						if (channels.get(key) === controller) {
+							channels.delete(key);
+							await controller.dispose();
+							transport.writeJson({ push: "pi_exit", key, reason: "shutdown_requested" });
+						}
+					},
+				},
+			);
+			channels.set(key, controller);
+			return {
+				started: true,
+				sessionFile: controller.sessionFile ?? null,
+			};
+		}
+		case "session.send": {
+			const key = String(params?.key ?? "");
+			const controller = channels.get(key);
+			if (!controller) throw new Error(`session channel is not running: ${key}`);
+			// Dispatch without awaiting full turn execution (matching stdio write
+			// semantics: responses arrive asynchronously as pi_event frames).
+			void controller.dispatchParsed(params?.command);
+			return { accepted: true };
+		}
+		case "session.stop": {
+			const keys = Array.isArray(params?.keys)
+				? params.keys.map((k) => String(k))
+				: params?.key
+					? [String(params.key)]
+					: [];
+			let stopped = 0;
+			for (const key of keys) {
+				if (await stopChannel(key)) stopped += 1;
+			}
+			return { stopped };
+		}
+		case "session.list": {
+			return { keys: [...channels.keys()] };
+		}
+		default:
+			throw new Error(`unknown method: ${method}`);
+	}
+}
+
 async function handle(method, params) {
 	switch (method) {
 		case "ping":
@@ -182,9 +286,37 @@ async function handle(method, params) {
 				pi: pi.VERSION,
 				node: process.version,
 				agentDir: pi.getAgentDir(),
+				channels: channels.size,
 			};
 		case "agent.paths":
 			return { agentDir: pi.getAgentDir(), configDir: pi.CONFIG_DIR_NAME };
+		case "providers.list": {
+			const runtime = await builtinCatalogRuntime();
+			const providers = runtime
+				.getProviders()
+				.map((p) => ({
+					id: p.id,
+					name: p.name ?? p.id,
+					oauth: Boolean(p.auth?.oauth),
+				}))
+				.sort((a, b) => a.id.localeCompare(b.id));
+			return { providers };
+		}
+		case "providers.models": {
+			const provider = String(params?.provider ?? "").trim();
+			if (!provider) throw new Error("params.provider is required");
+			const runtime = await builtinCatalogRuntime();
+			const rawModels = runtime.getModels(provider) ?? [];
+			const models = rawModels.map((m) => ({
+				id: m.id,
+				name: m.name ?? m.id,
+				reasoning: Boolean(m.reasoning),
+				image: Array.isArray(m.input) && m.input.includes("image"),
+				contextWindow: Number(m.contextWindow) || 0,
+				maxTokens: Number(m.maxTokens) || 0,
+			}));
+			return { models };
+		}
 		case "session.parse": {
 			const path = String(params?.path ?? "");
 			if (!path) throw new Error("params.path is required");
@@ -206,8 +338,6 @@ async function handle(method, params) {
 			if (typeof mod.exportFromFile === "function") {
 				produced = await mod.exportFromFile(path, outPath || undefined);
 			} else {
-				// SDK builds without exportFromFile: same work by hand, like
-				// the TUI's /export (SessionManager + exportSessionToHtml).
 				const sm = pi.SessionManager.open(path);
 				produced = await mod.exportSessionToHtml(sm, undefined, outPath || undefined);
 			}
@@ -234,27 +364,87 @@ async function handle(method, params) {
 		case "oauth.prompt_response":
 		case "oauth.cancel":
 			return handleOAuth(method, params);
+		case "session.start":
+		case "session.send":
+		case "session.stop":
+		case "session.list":
+			return handleSession(method, params);
 		default:
 			throw new Error(`unknown method: ${method}`);
 	}
 }
 
-const rl = createInterface({ input: process.stdin });
-for await (const line of rl) {
-	if (!line.trim()) continue;
+let shuttingDown = false;
+let detachInput = () => {};
+const signalCleanupHandlers = [];
+
+async function shutdown(exitCode = 0, signal) {
+	if (shuttingDown) {
+		process.exit(exitCode);
+	}
+	shuttingDown = true;
+	for (const cleanup of signalCleanupHandlers) {
+		cleanup();
+	}
+	detachInput();
+	const active = [...channels.values()];
+	channels.clear();
+	await Promise.allSettled(active.map((c) => c.dispose()));
+	sdk.killTrackedDetachedChildren();
+	process.stdin.pause();
+	if (signal !== "SIGTERM") {
+		await transport.flushStdout();
+	}
+	process.exit(exitCode);
+}
+
+const signals = ["SIGTERM"];
+if (process.platform !== "win32") {
+	signals.push("SIGHUP");
+}
+for (const signal of signals) {
+	const handler = () => {
+		void shutdown(signal === "SIGHUP" ? 129 : 143, signal);
+	};
+	process.on(signal, handler);
+	signalCleanupHandlers.push(() => process.off(signal, handler));
+}
+
+async function handleLine(line) {
+	if (!line.trim()) return;
 	let req;
 	try {
 		req = JSON.parse(line);
 	} catch {
-		continue;
+		return;
 	}
 	const { id, method, params } = req ?? {};
 	try {
 		const result = await handle(method, params ?? {});
-		process.stdout.write(JSON.stringify({ id, ok: true, result }) + "\n");
+		transport.writeJson({ id, ok: true, result });
+		await transport.waitForBackpressure();
 	} catch (err) {
 		const error = err?.message ?? String(err);
-		process.stdout.write(JSON.stringify({ id, ok: false, error }) + "\n");
+		transport.writeJson({ id, ok: false, error });
+		await transport.waitForBackpressure();
 	}
 }
-process.exit(0);
+
+detachInput = transport.attachStdinLines(
+	(line) => {
+		// Dispatch concurrently so a long-running call (package.install,
+		// session.start) never stalls other channels or windows.
+		void handleLine(line);
+	},
+	() => {
+		void shutdown(0);
+	},
+);
+
+process.on("uncaughtException", (err) => {
+	transport.stderr(`[tau-sidecar] uncaughtException: ${err?.stack ?? err}`);
+	process.exit(1);
+});
+process.on("unhandledRejection", (reason) => {
+	transport.stderr(`[tau-sidecar] unhandledRejection: ${reason?.stack ?? reason}`);
+});

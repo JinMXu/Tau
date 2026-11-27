@@ -57,6 +57,9 @@ impl PiState {
 pub(crate) struct PiProcess {
 	pub child: Option<Child>,
 	pub stdin: Option<ChildStdin>,
+	/// When set, this session channel is multiplexed inside the single warm
+	/// Node Agent Daemon (`crate::sidecar`) instead of owning a dedicated child.
+	pub daemon_key: Option<String>,
 	pub workspace: Option<PathBuf>,
 	pub session_file: Option<PathBuf>,
 	/// Set when the current child is stopped on purpose (`pi_stop`, or being
@@ -66,6 +69,39 @@ pub(crate) struct PiProcess {
 	/// Frontend-facing channel id (without the window-label prefix). Tagged
 	/// onto every emitted event so the webview can route events per session.
 	pub chan_id: String,
+}
+
+impl PiProcess {
+	pub(crate) fn is_live(&self) -> bool {
+		self.daemon_key.is_some() || self.child.is_some()
+	}
+}
+
+/// Slim + cap oversized event payloads before forwarding them to the webview.
+/// Shared by both the multiplexed Agent Daemon (`sidecar.rs`) and legacy
+/// per-channel child processes so OOM bounds stay identical.
+pub(crate) fn slim_event_payload(payload: Value, line_len: usize) -> Value {
+	let mut payload = if payload.get("type").and_then(|x| x.as_str()) == Some("response")
+		&& payload.get("command").and_then(|x| x.as_str()) == Some("get_tree")
+	{
+		slim_get_tree_payload(&payload)
+	} else {
+		payload
+	};
+	if line_len > 4 * 1024 * 1024 {
+		cap_strings(&mut payload, 1024 * 1024);
+	}
+	payload
+}
+
+/// Whether sessions should be multiplexed inside the single long-lived Node
+/// Agent Daemon (`sidecar.mjs`). `TAU_PI_RPC=cli` (legacy CLI) and
+/// `TAU_PI_RPC=isolated` (one `session-host.mjs` per channel) opt out.
+pub(crate) fn use_daemon_mode() -> bool {
+	!matches!(
+		std::env::var("TAU_PI_RPC").as_deref(),
+		Ok("cli") | Ok("isolated")
+	)
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -615,22 +651,7 @@ impl PiProcess {
 				}
 				let line_len = line.len();
 				let payload: Value = serde_json::from_str(&line).unwrap_or(Value::String(line));
-				// Best-effort slim for get_tree responses (deeply nested pi trees
-				// usually fail serde_json's default 128-level parse, so the
-				// frontend reads trees from the JSONL file via pi_read_tree).
-				let mut payload = if payload.get("type").and_then(|x| x.as_str())
-					== Some("response")
-					&& payload.get("command").and_then(|x| x.as_str()) == Some("get_tree")
-				{
-					slim_get_tree_payload(&payload)
-				} else {
-					payload
-				};
-				// Cap huge payloads before emitting: a single oversized line must
-				// not be serialized to the webview at its full size.
-				if line_len > 4 * 1024 * 1024 {
-					cap_strings(&mut payload, 1024 * 1024);
-				}
+				let payload = slim_event_payload(payload, line_len);
 				// Envelope: tag every event with the session channel so a window
 				// running several sessions can route each event to its own UI.
 				let envelope = serde_json::json!({ "chan": chan_thread, "ev": payload });
@@ -754,6 +775,9 @@ impl PiProcess {
 		// stdout reader doesn't report a crash to the frontend.
 		self.explicit_stop.store(true, Ordering::Relaxed);
 		self.stdin.take();
+		if let Some(key) = self.daemon_key.take() {
+			crate::sidecar::daemon_session_stop(&[key]);
+		}
 		if let Some(mut child) = self.child.take() {
 			// When spawned via `cmd /C`, killing only the cmd process would orphan
 			// the node child, so kill the whole process tree on Windows.
@@ -812,6 +836,49 @@ pub(crate) fn is_running_session(state: &PiState, path: &Path) -> bool {
 	})
 }
 
+/// Clear session occupancy for daemon-backed channels that exited unexpectedly
+/// (invoked from `sidecar.rs`'s daemon exit hook).
+pub(crate) fn clear_daemon_channels(
+	inner: &Arc<Mutex<HashMap<String, PiProcess>>>,
+	keys: &[String],
+) {
+	let mut map = lock_state(inner);
+	for key in keys {
+		if let Some(p) = map.get_mut(key) {
+			if p.daemon_key.is_some() {
+				p.daemon_key = None;
+				p.session_file = None;
+				p.workspace = None;
+			}
+		}
+	}
+}
+
+/// Stop a batch of detached `PiProcess` entries outside the map lock. Daemon
+/// channels are torn down in a single batched RPC round-trip; legacy child
+/// processes fall back to per-child tree kills.
+fn stop_processes(procs: Vec<PiProcess>) {
+	let mut daemon_keys: Vec<String> = Vec::new();
+	let mut children: Vec<PiProcess> = Vec::new();
+	for mut p in procs {
+		if let Some(key) = p.daemon_key.take() {
+			p.explicit_stop.store(true, Ordering::Relaxed);
+			p.workspace = None;
+			p.session_file = None;
+			daemon_keys.push(key);
+		}
+		if p.child.is_some() {
+			children.push(p);
+		}
+	}
+	if !daemon_keys.is_empty() {
+		crate::sidecar::daemon_session_stop(&daemon_keys);
+	}
+	for mut p in children {
+		p.kill();
+	}
+}
+
 /// Kill every pi process belonging to a window label (called when a window
 /// is destroyed). Takes the cloned process-map handle so window-destroy
 /// handlers can outlive the borrowed `State`.
@@ -821,10 +888,7 @@ pub(crate) fn kill_window_process_inner(
 ) {
 	// Remove the entries under the lock (a destroyed window's processes are
 	// gone for good — this also keeps the map from growing without bound) and
-	// kill outside it: kill() waits for the child to exit and must not block
-	// other windows' RPC commands. lock_state recovers a poisoned mutex — an
-	// `.unwrap_or_default()` here would silently skip the kill and leak the
-	// window's pi processes.
+	// stop outside it so teardown never blocks other windows' RPC commands.
 	let prefix = window_prefix(label);
 	let procs: Vec<PiProcess> = {
 		let mut map = lock_state(inner);
@@ -835,9 +899,7 @@ pub(crate) fn kill_window_process_inner(
 			.collect();
 		keys.iter().filter_map(|k| map.remove(k)).collect()
 	};
-	for mut p in procs {
-		p.kill();
-	}
+	stop_processes(procs);
 }
 
 /// Kill every pi process in the map (app-exit fallback). Window-destroy
@@ -848,9 +910,7 @@ pub(crate) fn kill_all_processes(inner: &Arc<Mutex<HashMap<String, PiProcess>>>)
 		let mut map = lock_state(inner);
 		map.drain().map(|(_, p)| p).collect()
 	};
-	for mut p in procs {
-		p.kill();
-	}
+	stop_processes(procs);
 }
 
 /// Monotonic sequence so window labels stay unique even when two windows
@@ -1069,10 +1129,12 @@ pub fn pi_start_inner(
 	if let Some(mut old) = old {
 		old.kill();
 	}
+	let daemon_mode = use_daemon_mode();
 	crate::runtime_log::log_info(
 		window.app_handle(),
 		&format!(
-			"pi_start window={label} channel={chan} workspace={workspace} session={} fork={} tools={}",
+			"pi_start mode={} window={label} channel={chan} workspace={workspace} session={} fork={} tools={}",
+			if daemon_mode { "daemon" } else { "process" },
 			session_file.as_deref().unwrap_or("<new>"),
 			fork_of.as_deref().unwrap_or(""),
 			tools
@@ -1081,36 +1143,58 @@ pub fn pi_start_inner(
 				.unwrap_or_else(|| "default".into()),
 		),
 	);
-	// Spawn OUTSIDE the process-map lock. `cmd.spawn()` can block for a second
-	// or more on a cold start (Windows Defender scanning the vendored
-	// node.exe), and holding the global map lock across it would stall every
-	// other window's pi_send / pi_status / pi_stop for the same duration. The
-	// session-file reservation taken in the critical section above — not this
-	// lock — is what keeps two channels off the same JSONL.
+	// Start OUTSIDE the process-map lock so startup (cold daemon boot or
+	// child spawn) never stalls other windows' pi_send / pi_status / pi_stop.
+	// The session-file reservation taken in the critical section above is what
+	// keeps two channels off the same JSONL.
 	let mut fresh = PiProcess::default();
-	let spawned = fresh.spawn(
-		&info,
-		workspace,
-		session_file.as_deref(),
-		fork_of.as_deref(),
-		session_name.as_deref(),
-		system_prompt.as_deref(),
-		append_system_prompt.as_deref(),
-		tools.as_deref(),
-		excluded_tools.as_deref(),
-		models.as_deref(),
-		inner.clone(),
-		key.clone(),
-		chan.to_string(),
-		window,
-	);
-	if let Err(e) = spawned {
-		// Drop the placeholder so a failed spawn can't shadow later conflict
-		// checks (its session_file would look "already open"). The previous
-		// process of this channel was already killed above, so the entry
-		// cannot hold a live child here.
+	let started = if daemon_mode {
+		let extension_paths: Vec<String> = crate::sidecar::tau_extension_paths()
+			.map(|(ext, _)| vec![ext.to_string_lossy().into_owned()])
+			.unwrap_or_default();
+		let params = serde_json::json!({
+			"key": key,
+			"workspace": workspace,
+			"sessionDir": default_session_dir().to_string_lossy().into_owned(),
+			"sessionFile": session_file,
+			"forkOf": fork_of,
+			"sessionName": session_name,
+			"systemPrompt": system_prompt,
+			"appendSystemPrompt": append_system_prompt,
+			"tools": tools,
+			"excludedTools": excluded_tools.unwrap_or_default(),
+			"models": models,
+			"extensionPaths": extension_paths,
+		});
+		crate::sidecar::daemon_session_start(&key, chan, window, params).map(|_| {
+			fresh.daemon_key = Some(key.clone());
+			fresh.workspace = Some(PathBuf::from(workspace));
+			fresh.session_file = session_file.map(PathBuf::from);
+			fresh.chan_id = chan.to_string();
+		})
+	} else {
+		fresh.spawn(
+			&info,
+			workspace,
+			session_file.as_deref(),
+			fork_of.as_deref(),
+			session_name.as_deref(),
+			system_prompt.as_deref(),
+			append_system_prompt.as_deref(),
+			tools.as_deref(),
+			excluded_tools.as_deref(),
+			models.as_deref(),
+			inner.clone(),
+			key.clone(),
+			chan.to_string(),
+			window,
+		)
+	};
+	if let Err(e) = started {
+		// Drop the placeholder so a failed start can't shadow later conflict
+		// checks (its session_file would look "already open").
 		let mut map = lock_state(inner);
-		if map.get(&key).is_some_and(|p| p.child.is_none()) {
+		if map.get(&key).is_some_and(|p| !p.is_live()) {
 			map.remove(&key);
 		}
 		return Err(e);
@@ -1118,12 +1202,7 @@ pub fn pi_start_inner(
 	let mut to_install = Some(fresh);
 	{
 		let mut map = lock_state(inner);
-		// A concurrent pi_start on this same channel may have installed a live
-		// process while we were spawning. Never clobber it: the newer process
-		// wins and ours is stopped below instead of being leaked. (The
-		// frontend hands out a fresh channel id per start, so this is
-		// belt-and-braces rather than a path the UI can reach today.)
-		if map.get(&key).is_none_or(|p| p.child.is_none()) {
+		if map.get(&key).is_none_or(|p| !p.is_live()) {
 			if let Some(p) = to_install.take() {
 				map.insert(key.clone(), p);
 			}
@@ -1142,11 +1221,6 @@ pub fn pi_stop(
 	chan: Option<String>,
 ) -> Result<(), String> {
 	let label = window.label().to_string();
-	// Remove the process under the lock, then kill it after the lock is
-	// released: kill() waits for the child to exit, and doing that while
-	// holding the map lock would stall every other window's RPC commands.
-	// With a channel: stop just that session. Without: every channel of the
-	// window (window-close semantics).
 	let procs: Vec<PiProcess> = {
 		let mut map = lock_state(&state.inner);
 		match chan.as_deref() {
@@ -1162,9 +1236,7 @@ pub fn pi_stop(
 			}
 		}
 	};
-	for mut p in procs {
-		p.kill();
-	}
+	stop_processes(procs);
 	Ok(())
 }
 
@@ -1213,8 +1285,12 @@ pub async fn pi_send(
 	command: Value,
 	chan: Option<String>,
 ) -> Result<(), String> {
-	let kind = command.get("type").and_then(|x| x.as_str()).unwrap_or("");
-	if !ALLOWED_RPC_TYPES.contains(&kind) {
+	let kind = command
+		.get("type")
+		.and_then(|x| x.as_str())
+		.unwrap_or("")
+		.to_string();
+	if !ALLOWED_RPC_TYPES.contains(&kind.as_str()) {
 		return Err(format!("unknown pi command type: {kind}"));
 	}
 	let label = window.label().to_string();
@@ -1228,7 +1304,7 @@ pub async fn pi_send(
 			let prefix = window_prefix(&label);
 			let live: Vec<String> = map
 				.iter()
-				.filter(|(k, p)| k.starts_with(&prefix) && p.child.is_some())
+				.filter(|(k, p)| k.starts_with(&prefix) && p.is_live())
 				.map(|(k, _)| k.clone())
 				.collect();
 			if live.len() != 1 {
@@ -1237,60 +1313,53 @@ pub async fn pi_send(
 			live.into_iter().next().unwrap()
 		}
 	};
-	// Take the stdin handle out of the map so the write doesn't hold the global
-	// process-map lock: a blocked write (pi busy, pipe buffer full) would
-	// otherwise stall every other window's RPC commands.
-	let stdin = {
+	enum SendTarget {
+		Daemon(String),
+		Pipe(ChildStdin),
+	}
+	let target = {
 		let mut map = lock_state(&state.inner);
 		let p = map.get_mut(&key).ok_or("pi is not running")?;
-		p.stdin.take().ok_or("pi is not running")?
+		if let Some(dkey) = p.daemon_key.clone() {
+			SendTarget::Daemon(dkey)
+		} else {
+			SendTarget::Pipe(p.stdin.take().ok_or("pi is not running")?)
+		}
 	};
-	let mut line = serde_json::to_string(&command).map_err(|e| e.to_string())?;
-	line.push('\n');
-	// The pipe write can block for as long as pi stays busy without reading
-	// stdin (large prompts overflow the 64KB pipe buffer). On the blocking
-	// pool that at worst parks one worker thread; as a sync command it used to
-	// run on the MAIN thread and froze every window into "(Not Responding)".
 	let t0 = std::time::Instant::now();
 	crate::runtime_log::log_info(
 		window.app_handle(),
 		&format!("pi_send begin type={kind} window={label}"),
 	);
-	// The handle is restored INSIDE the blocking task, not after the await: if
-	// this future is dropped (webview reload, disconnect) the code after the
-	// await never runs, and the closure would drop the handle at its end —
-	// leaving the channel with p.stdin = None while pi_status still reports
-	// running, so every later pi_send fails with "pi is not running" on a
-	// perfectly live session. A spawned_blocking task always runs to
-	// completion, so restoring there is drop-safe. (A still-blocked write
-	// keeps the handle out of the map until it finishes, which is correct:
-	// two concurrent writers on one pipe would interleave.)
-	let inner_for_restore = state.inner.clone();
-	let key_for_restore = key.clone();
-	let result = run_blocking(move || {
-		let mut stdin = stdin;
-		match stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()) {
-			Ok(()) => {
-				let mut map = lock_state(&inner_for_restore);
-				if let Some(p) = map.get_mut(&key_for_restore) {
-					if p.stdin.is_none() {
-						p.stdin = Some(stdin);
-					}
-				}
-				Ok(())
-			}
-			// A failed write means the pipe is dead (EPIPE): drop the handle
-			// rather than restoring it, so the next attempt reports the real
-			// state (the reader thread's exit cleanup) instead of failing the
-			// same way one more time.
-			Err(e) => Err(format!("failed to write to pi stdin: {e}")),
+	let result = match target {
+		SendTarget::Daemon(daemon_key) => {
+			run_blocking(move || crate::sidecar::daemon_session_send(&daemon_key, command)).await
 		}
-	})
-	.await;
+		SendTarget::Pipe(stdin) => {
+			let mut line = serde_json::to_string(&command).map_err(|e| e.to_string())?;
+			line.push('\n');
+			let inner_for_restore = state.inner.clone();
+			let key_for_restore = key.clone();
+			run_blocking(move || {
+				let mut stdin = stdin;
+				match stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()) {
+					Ok(()) => {
+						let mut map = lock_state(&inner_for_restore);
+						if let Some(p) = map.get_mut(&key_for_restore) {
+							if p.stdin.is_none() {
+								p.stdin = Some(stdin);
+							}
+						}
+						Ok(())
+					}
+					Err(e) => Err(format!("failed to write to pi stdin: {e}")),
+				}
+			})
+			.await
+		}
+	};
 	{
 		let elapsed = t0.elapsed().as_millis();
-		// Fast writes are the norm; only log completions that were slow or
-		// failed, so a healthy session doesn't double the log volume.
 		if elapsed > 250 || result.is_err() {
 			crate::runtime_log::log_info(
 				window.app_handle(),
@@ -1312,11 +1381,8 @@ pub fn pi_status(
 ) -> Result<PiStatus, String> {
 	let label = window.label().to_string();
 	let map = lock_state(&state.inner);
-	// A window that never started pi (fresh multi-window) reports idle
-	// instead of an error so the frontend startup probe stays clean.
 	let lookup = |key: &str| map.get(key);
 	if let Some(c) = chan.as_deref() {
-		// Per-channel status.
 		let Some(p) = lookup(&channel_key(&label, c)) else {
 			return Ok(PiStatus {
 				running: false,
@@ -1325,7 +1391,7 @@ pub fn pi_status(
 			});
 		};
 		return Ok(PiStatus {
-			running: p.child.is_some(),
+			running: p.is_live(),
 			workspace: p
 				.workspace
 				.as_ref()
@@ -1336,13 +1402,10 @@ pub fn pi_status(
 				.map(|p| p.to_string_lossy().into_owned()),
 		});
 	}
-	// Aggregate for the window: running when any channel's process is alive;
-	// workspace/session from a live channel (startup restore only cares that
-	// SOMETHING is running after a webview reload).
 	let prefix = window_prefix(&label);
 	let any = map
 		.iter()
-		.filter(|(k, p)| k.starts_with(&prefix) && p.child.is_some())
+		.filter(|(k, p)| k.starts_with(&prefix) && p.is_live())
 		.map(|(_, p)| p)
 		.next();
 	let Some(p) = any else {

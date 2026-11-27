@@ -35,18 +35,26 @@ use session_store::*;
 // The rest of the crate reaches these through `crate::pi::…`, unchanged.
 pub(crate) use crate::pi_session::MAX_JSONL_LINE;
 pub(crate) use misc_cmds::agent_dir;
+#[cfg(windows)]
+pub(crate) use pi_process::CREATE_NO_WINDOW_KILL;
 #[cfg(test)]
 pub(crate) use pi_process::ENV_GUARD;
 pub(crate) use pi_process::{
-	is_running_session, kill_all_processes, kill_window_process_inner, pi_new_window,
-	vendored_layout, vendored_runtime_dirs, PiState,
+	clear_daemon_channels, is_running_session, kill_all_processes, kill_window_process_inner,
+	pi_new_window, slim_event_payload, vendored_layout, vendored_runtime_dirs, PiState,
+	MAX_EVENT_LINE,
 };
 pub(crate) use session_store::{home_dir, require_session_path};
 pub(crate) use util::{no_console_window, unique_suffix};
 
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+	let pi_state = PiState::default();
+	let inner_for_daemon = pi_state.handle();
+	crate::sidecar::set_daemon_exit_hook(move |keys| {
+		clear_daemon_channels(&inner_for_daemon, &keys);
+	});
 	builder
-		.manage(PiState::default())
+		.manage(pi_state)
 		.invoke_handler(tauri::generate_handler![
 			pi_new_window,
 			pi_binary,
