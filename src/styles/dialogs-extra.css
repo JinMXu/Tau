@@ -1,0 +1,816 @@
+/* ---- session tree dialog ---- */
+.tree-dialog,
+.session-info-dialog,
+.hotkeys-dialog,
+.scoped-models-dialog {
+	width: min(680px, calc(100vw - 80px));
+	max-height: min(72vh, 620px);
+	display: flex;
+	flex-direction: column;
+}
+
+.tree-dialog-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-bottom: 8px;
+}
+
+.tree-dialog-header h3 {
+	margin: 0;
+}
+
+.tree-toolbar {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.tree-search {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 1;
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	padding: 0 8px;
+	color: var(--text-3);
+}
+
+.tree-search input {
+	flex: 1;
+	background: transparent;
+	border: none;
+	outline: none;
+	padding: 6px 0;
+	font-size: var(--fs-sm);
+	color: var(--text-1);
+}
+
+.tree-filter {
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	color: var(--text-1);
+	font-size: var(--fs-xs);
+	padding: 0 6px;
+	outline: none;
+}
+
+.tree-list {
+	flex: 1;
+	overflow-y: auto;
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	background: var(--input-bg);
+	min-height: 180px;
+	max-height: 46vh;
+	padding: 4px 0;
+}
+
+.tree-empty {
+	padding: 18px;
+	text-align: center;
+	color: var(--text-3);
+	font-size: var(--fs-sm);
+}
+
+.tree-node {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px;
+	cursor: pointer;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	border-radius: 4px;
+	user-select: none;
+}
+
+.tree-node:hover {
+	background: var(--hover);
+}
+
+.tree-node.selected {
+	background: var(--accent-soft, var(--hover));
+	color: var(--text-1);
+}
+
+.tree-node.leaf {
+	color: var(--text-1);
+}
+
+.tree-chevron {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 14px;
+	flex-shrink: 0;
+	color: var(--text-3);
+}
+
+.tree-role-icon {
+	display: inline-flex;
+	align-items: center;
+	width: 14px;
+	flex-shrink: 0;
+	color: var(--text-3);
+}
+
+.tree-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	display: inline-block;
+}
+
+.tree-dot.user {
+	background: var(--link);
+}
+
+.tree-dot.assistant {
+	background: var(--text-3);
+}
+
+.tree-node-label {
+	flex: 1;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tree-node-tag {
+	font-size: 10px;
+	padding: 1px 6px;
+	border-radius: 8px;
+	background: var(--accent-soft, var(--hover));
+	color: var(--link);
+	flex-shrink: 0;
+}
+
+.tree-leaf-mark {
+	color: var(--link);
+	font-size: 10px;
+	flex-shrink: 0;
+}
+
+.tree-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-top: 10px;
+	min-height: 34px;
+}
+
+.tree-actions-hint {
+	flex: 1;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tree-actions-hint.muted {
+	color: var(--text-3);
+}
+
+.tree-actions-buttons {
+	display: flex;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.tree-actions-buttons .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+/* ---- session info dialog ---- */
+.session-info-body {
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.session-info-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 4px 0;
+	font-size: var(--fs-sm);
+}
+
+.session-info-label {
+	color: var(--text-3);
+	flex-shrink: 0;
+	width: 110px;
+	text-align: right;
+}
+
+.session-info-value {
+	flex: 1;
+	color: var(--text-1);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.session-info-value.mono {
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+}
+
+.session-info-copy {
+	flex-shrink: 0;
+	opacity: 0;
+	transition: opacity var(--dur) var(--ease);
+}
+
+.session-info-row:hover .session-info-copy {
+	opacity: 1;
+}
+
+.session-info-sep {
+	height: 1px;
+	background: var(--menu-border);
+	margin: 6px 0;
+}
+
+.mono {
+	font-family: var(--font-mono);
+}
+
+/* ---- hotkeys dialog ---- */
+.hotkeys-body {
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.hotkeys-group-title {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--text-3);
+	margin-bottom: 6px;
+}
+
+.hotkeys-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 3px 0;
+	font-size: var(--fs-sm);
+	color: var(--text-2);
+}
+
+.hotkeys-keys {
+	display: flex;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+.hotkeys-keys kbd {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-bottom-width: 2px;
+	border-radius: 5px;
+	padding: 1px 6px;
+	color: var(--text-1);
+}
+
+/* ---- scoped models dialog ---- */
+.scoped-models-input {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.scoped-models-input input {
+	flex: 1;
+}
+
+.scoped-models-input .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.scoped-models-list {
+	max-height: 220px;
+	overflow-y: auto;
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	background: var(--input-bg);
+	padding: 4px;
+	margin-bottom: 12px;
+}
+
+.scoped-models-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 5px 8px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-xs);
+	color: var(--text-1);
+}
+
+.scoped-models-item:hover {
+	background: var(--hover);
+}
+
+.scoped-models-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+}
+
+.scoped-models-count {
+	flex: 1;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ---- compact dialog textarea ---- */
+.compact-textarea {
+	width: 100%;
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	color: var(--text-1);
+	font-size: var(--fs-sm);
+	font-family: inherit;
+	padding: 8px 10px;
+	resize: vertical;
+	outline: none;
+	box-sizing: border-box;
+}
+
+.compact-textarea:focus {
+	border-color: var(--link);
+}
+
+/* ---- share dialog ---- */
+.share-url {
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	padding: 8px 10px;
+	font-size: var(--fs-xs);
+	color: var(--link);
+	word-break: break-all;
+	margin-bottom: 12px;
+	max-height: 120px;
+	overflow-y: auto;
+}
+
+/* ---- excluded tools (settings) ---- */
+.excluded-tools {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	justify-content: flex-end;
+}
+
+.excluded-tool-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 3px 9px;
+	border-radius: 12px;
+	border: 1px solid var(--menu-border);
+	background: var(--input-bg);
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	cursor: pointer;
+	user-select: none;
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.excluded-tool-chip input {
+	accent-color: var(--link);
+	margin: 0;
+}
+
+.excluded-tool-chip.excluded {
+	background: var(--danger-soft, var(--hover));
+	color: var(--text-1);
+	border-color: var(--danger, #e5484d);
+}
+
+/* ---- llama settings (settings page) ---- */
+.llama-settings-row {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.llama-settings-row input {
+	background: var(--input-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--r-md);
+	padding: var(--sp-1) var(--sp-2);
+	font-size: var(--fs-sm);
+	color: var(--app-fg);
+	outline: none;
+	font-family: var(--font-mono);
+	transition: border-color var(--dur) var(--ease);
+}
+
+.llama-settings-row input::placeholder {
+	color: var(--app-muted);
+}
+
+.llama-settings-row input:focus {
+	border-color: var(--link);
+}
+
+.llama-settings-row .llama-url-input {
+	flex: 1 1 150px;
+	min-width: 130px;
+}
+
+.llama-settings-row .llama-key-input {
+	flex: 1 1 110px;
+	min-width: 100px;
+}
+
+.llama-settings-row .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+/* ---- trust (settings page) ---- */
+.trust-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.trust-project {
+	flex: 1;
+	min-width: 100px;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.trust-buttons {
+	display: flex;
+	gap: 6px;
+}
+
+.trust-buttons .btn.small {
+	padding: 3px 10px;
+	font-size: var(--fs-xs);
+}
+
+.trust-default {
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	color: var(--text-1);
+	font-size: var(--fs-xs);
+	padding: 3px 6px;
+	outline: none;
+}
+
+/* ---- provider OAuth help ---- */
+.provider-actions {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+
+
+/* ---- llama dialog ---- */
+.llama-dialog {
+	width: min(520px, calc(100vw - 80px));
+}
+
+.tree-dialog-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.llama-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.dot-status {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--text-3);
+}
+
+.llama-status.on .dot-status {
+	background: #30a46c;
+}
+
+.llama-models {
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	background: var(--input-bg);
+	padding: 6px;
+	margin-bottom: 10px;
+	max-height: 240px;
+	overflow-y: auto;
+}
+
+.llama-models-label {
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--text-3);
+	padding: 4px 6px;
+}
+
+.llama-empty {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+	justify-content: center;
+}
+
+.llama-model-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 8px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-xs);
+	color: var(--text-1);
+}
+
+.llama-model-row:hover {
+	background: var(--hover);
+}
+
+.llama-model-name {
+	flex: 1;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.llama-load-row {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.llama-load-row input {
+	flex: 1;
+}
+
+.llama-load-row .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+/* ---- extensions reload button ---- */
+.settings-section-title-row .settings-section-actions {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+}
+
+.settings-section-title-row .link-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* ---- animated header-row action buttons (refresh / reload / check now) ----
+ * Ghost pill: transparent at rest, hover fills with --hover (the motion
+ * component animates backgroundColor; this class carries the resting look,
+ * sizing and the text/icon slots' swap geometry). */
+.icon-action-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	border: none;
+	background: transparent;
+	color: var(--app-muted);
+	font-size: var(--fs-xs);
+	padding: 4px 10px;
+	border-radius: 999px;
+	cursor: pointer;
+	white-space: nowrap;
+	transition: color 0.15s ease;
+}
+
+.icon-action-btn:hover:not(:disabled) {
+	color: var(--text-1);
+}
+
+.icon-action-btn:disabled {
+	cursor: default;
+	opacity: 0.8;
+}
+
+.icon-action-btn:focus-visible {
+	outline: 2px solid var(--link);
+	outline-offset: 1px;
+}
+
+.icon-action-slot {
+	display: inline-grid;
+	place-items: center;
+	width: 14px;
+	height: 14px;
+}
+
+.icon-action-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	grid-area: 1 / 1;
+}
+
+.icon-action-text {
+	display: inline-block;
+	position: relative;
+	overflow: hidden;
+}
+
+.icon-action-label {
+	display: inline-block;
+	white-space: nowrap;
+}
+
+/* ---- external editor error hint (composer) ---- */
+.ext-editor-error {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	background: var(--danger-soft, var(--hover));
+	border: 1px solid var(--danger, #e5484d);
+	border-radius: var(--r-sm);
+	padding: 6px 10px;
+	margin-bottom: 8px;
+	font-size: var(--fs-xs);
+	color: var(--text-1);
+	word-break: break-all;
+}
+
+/* custom provider dialog */
+
+.custom-provider-dialog {
+	width: min(640px, calc(100vw - 40px));
+	max-height: calc(100vh - 160px);
+	overflow-y: auto;
+}
+
+.custom-provider-dialog select {
+	width: 100%;
+	background: var(--input-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--r-md);
+	padding: var(--sp-2) var(--sp-3);
+	font-size: var(--fs-sm);
+	outline: none;
+	color: inherit;
+}
+
+.custom-provider-dialog select:focus {
+	border-color: var(--app-muted);
+}
+
+.cp-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-bottom: var(--sp-3);
+}
+
+.cp-label {
+	font-size: var(--fs-xs);
+	font-weight: 600;
+	color: var(--text-2, var(--app-muted));
+}
+
+.cp-note {
+	margin: 0;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.cp-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: var(--sp-3);
+}
+
+.cp-models-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: var(--sp-2);
+}
+
+.cp-models-head .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.cp-models {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.cp-model-row {
+	border: 1px solid var(--card-border);
+	border-radius: var(--r-md);
+	padding: var(--sp-2);
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.cp-model-line {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+}
+
+.cp-model-id {
+	flex: 1 1 45%;
+	min-width: 0;
+}
+
+.cp-model-name {
+	flex: 1 1 30%;
+	min-width: 0;
+}
+
+.cp-model-meta {
+	flex-wrap: wrap;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.cp-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+
+.cp-num {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+
+.cp-num input {
+	width: 90px;
+	padding: 2px var(--sp-2);
+	font-size: var(--fs-xs);
+}
+

@@ -1,16 +1,5 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import type {
-	Attachment,
-	AutoRetryState,
-	ChatMessage,
-	QueuedChatMessage,
-	SendBehavior,
-	SessionStats,
-} from "../chat-types";
-import type { AgentToolName } from "../settings";
-import type { PiCommand } from "../pi";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
-import type { GitBranchState, PiSessionInfo, SubagentRun } from "../pi";
 import {
 	ArchiveIcon,
 	BarChartIcon,
@@ -33,13 +22,15 @@ import {
 	TrashIcon,
 	XIcon,
 } from "../icons";
-import { Composer, type ModelEntry } from "./Composer";
+import { Composer } from "./Composer";
 import { MessageList, SubagentLivePanel } from "./MessageList";
 import { TodoPanel } from "./TodoPanel";
 import { DiffSidebar, type DiffScope } from "./DiffSidebar";
 import { deriveTurnChanges, extractTodos } from "./chat-rows";
 import { searchMessages } from "./message-utils";
-import { isMac } from "../platform";
+import { projectNameFromPath } from "../format";
+import { MOD_KEY, MOD_KEY_SEP, isMac } from "../platform";
+import { useChatActions, useChatStore } from "../stores/chat-store";
 
 function greeting(t: MessageCatalog): string {
 	const h = new Date().getHours();
@@ -117,175 +108,88 @@ function CollapsedActions({
 	);
 }
 
-export const ChatArea = memo(function ChatArea({
-	t,
-	session,
-	messages,
-	stream,
-	streaming,
-	textStreaming,
-	working,
-	autoRetry,
-	subagentRuns,
-	connected,
-	busy,
-	error,
-	models,
-	model,
-	onModelChange,
-	thinkingLevel,
-	thinkingLevels,
-	onThinkingLevelChange,
-	sendDuringRun,
-	onSendDuringRunChange,
-	onSubmit,
-	onAbort,
-	aborting,
-	onCompact,
-	onCopy,
-	onExport,
-	onExportHtml,
-	onRename,
-	onArchive,
-	onDelete,
-	onCompactImages,
-	onReveal,
-	onTree,
-	onSessionInfo,
-	onShare,
-	onImport,
-	onHotkeys,
-	composerFocusRequest,
-	showTurnWait,
-	gitState,
-	onCheckoutBranch,
-	onCreateBranch,
-	stats,
-	workspace,
-	workspaces,
-	onPickWorkspace,
-	onSelectWorkspace,
-	queuedMessages,
-	queuePaused,
-	editingQueueId,
-	onQueueSendNow,
-	onQueueEdit,
-	onQueueDelete,
-	onQueueReorder,
-	onQueueCancelEdit,
-	sidebarCollapsed,
-	onToggleSidebar,
-	onNewTask,
-	onBack,
-	onForward,
-	canGoBack,
-	canGoForward,
-	customTools,
-	onCustomToolsChange,
-	showContextUsage,
-	modelsLoading,
-	commands,
-	extensionWidgets,
-	extensionStatus,
-	externalDraft,
-	onExternalDraftConsumed,
-	onCycleThinking,
-	onCopyMessage,
-	onRecallMessage,
-	onForkMessage,
-	onRetryMessage,
-	onCompactSession,
-	openSettings,
-}: {
-	t: MessageCatalog;
-	session: PiSessionInfo | null;
-	messages: ChatMessage[];
-	/** The in-flight pi message (kept out of `messages`; see App.tsx). */
-	stream: ChatMessage | null;
-	streaming: boolean;
-	/** Assistant TEXT streaming (see App) — ends the live group instantly. */
-	textStreaming?: boolean;
-	working: boolean;
-	/** pi auto-retry backoff window (null when the run is not retrying). */
-	autoRetry?: AutoRetryState | null;
-	subagentRuns: SubagentRun[];
-	connected: boolean;
-	busy: boolean;
-	error: string | null;
-	models: ModelEntry[];
-	model: string;
-	onModelChange: (value: string) => void;
-	thinkingLevel: string;
-	thinkingLevels: string[];
-	onThinkingLevelChange: (value: string) => void;
-	sendDuringRun: "steer" | "followUp";
-	onSendDuringRunChange: (value: "steer" | "followUp") => void;
-	onSubmit: (
-		text: string,
-		attachments: Attachment[],
-		behavior: SendBehavior,
-		editingQueueId?: string | null,
-	) => Promise<boolean>;
-	onAbort: () => void;
-	aborting: boolean;
-	onCompact: () => void;
-	onCopy: () => Promise<boolean>;
-	onExport: (format: "markdown" | "jsonl") => void;
-	onExportHtml: () => void;
-	onRename: () => void;
-	onArchive: () => void;
-	onDelete: () => void;
-	onCompactImages: () => void;
-	onReveal: () => void;
-	onTree: () => void;
-	onSessionInfo: () => void;
-	onShare: () => void;
-	onImport: () => void;
-	onHotkeys: () => void;
-	composerFocusRequest: number;
-	showTurnWait: boolean;
-	gitState: GitBranchState | null;
-	onCheckoutBranch: (name: string) => void;
-	onCreateBranch: (name: string) => void;
-	stats: SessionStats | null;
-	workspace: string | null;
-	workspaces: string[];
-	onPickWorkspace: () => void;
-	onSelectWorkspace: (path: string) => void;
-	queuedMessages: QueuedChatMessage[];
-	queuePaused: boolean;
-	editingQueueId: string | null;
-	onQueueSendNow: (id: string) => void;
-	onQueueEdit: (item: QueuedChatMessage) => void;
-	onQueueDelete: (id: string) => void;
-	onQueueReorder: (activeId: string, overId: string) => void;
-	onQueueCancelEdit: () => void;
-	sidebarCollapsed: boolean;
-	onToggleSidebar: () => void;
-	onNewTask: () => void;
-	onBack: () => void;
-	onForward: () => void;
-	canGoBack: boolean;
-	canGoForward: boolean;
-	customTools: AgentToolName[];
-	onCustomToolsChange: (tools: AgentToolName[]) => void;
-	showContextUsage: boolean;
-	modelsLoading: boolean;
-	commands: PiCommand[];
-	extensionWidgets: Record<string, { lines: string[]; placement: "aboveEditor" | "belowEditor" }>;
-	extensionStatus: string[];
-	externalDraft: string | null;
-	onExternalDraftConsumed: () => void;
-	onCycleThinking: () => void;
-	/** Copy a single message's plain text (separate from copying the whole conversation). */
-	onCopyMessage: (text: string) => void;
-	/** Recall (drop) the last user message and put its text back in the composer. */
-	onRecallMessage: (msg: ChatMessage) => void;
-	onForkMessage: (msg: ChatMessage) => void;
-	onRetryMessage: (msg: ChatMessage) => void;
-	onCompactSession: () => void;
-	openSettings: () => void;
-}) {
+export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
+	const {
+		session,
+		messages,
+		stream,
+		streaming,
+		textStreaming,
+		working,
+		autoRetry,
+		subagentRuns,
+		connected,
+		busy,
+		error,
+		models,
+		model,
+		thinkingLevel,
+		thinkingLevels,
+		sendDuringRun,
+		aborting,
+		composerFocusRequest,
+		showTurnWait,
+		gitState,
+		stats,
+		workspace,
+		workspaces,
+		queuedMessages,
+		queuePaused,
+		editingQueueId,
+		sidebarCollapsed,
+		canGoBack,
+		canGoForward,
+		customTools,
+		showContextUsage,
+		modelsLoading,
+		commands,
+		extensionWidgets,
+		extensionStatus,
+		externalDraft,
+	} = useChatStore((s) => s);
+	const {
+		onModelChange,
+		onThinkingLevelChange,
+		onSendDuringRunChange,
+		onSubmit,
+		onAbort,
+		onCompact,
+		onCopy,
+		onExport,
+		onExportHtml,
+		onRename,
+		onArchive,
+		onDelete,
+		onCompactImages,
+		onReveal,
+		onTree,
+		onSessionInfo,
+		onShare,
+		onImport,
+		onHotkeys,
+		onCheckoutBranch,
+		onCreateBranch,
+		onPickWorkspace,
+		onSelectWorkspace,
+		onQueueSendNow,
+		onQueueEdit,
+		onQueueDelete,
+		onQueueReorder,
+		onQueueCancelEdit,
+		onToggleSidebar,
+		onNewTask,
+		onBack,
+		onForward,
+		onCustomToolsChange,
+		onExternalDraftConsumed,
+		onCycleThinking,
+		onCopyMessage,
+		onRecallMessage,
+		onForkMessage,
+		onRetryMessage,
+		onCompactSession,
+		openSettings,
+	} = useChatActions();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const menuId = useId();
 	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -338,11 +242,29 @@ export const ChatArea = memo(function ChatArea({
 	// ---- task list + turn changes + diff sidebar (Percho ports) ----
 	// Todos: the latest `todo` tool call in the stream (empty → panel hidden).
 	const todos = useMemo(() => extractTodos(liveMessages), [liveMessages]);
-	// Per-turn file changes: one derivation shared by the turn footer rows
-	// and the diff sidebar.
+	// Per-turn file changes: one derivation shared by the turn footer rows,
+	// the quiet header diff chip, and the diff sidebar.
 	const turnChanges = useMemo(() => deriveTurnChanges(liveMessages), [liveMessages]);
+	const diffTotals = useMemo(() => {
+		const files = new Set(turnChanges.flatMap((c) => c.files.map((f) => f.path))).size;
+		const added = turnChanges.reduce((n, c) => n + c.totalAdded, 0);
+		const removed = turnChanges.reduce((n, c) => n + c.totalRemoved, 0);
+		return { files, added, removed };
+	}, [turnChanges]);
 	const [diffOpen, setDiffOpen] = useState(false);
 	const [diffScope, setDiffScope] = useState<DiffScope>("all");
+	// Starter prompt prefill on the welcome screen, layered cleanly with
+	// extension-driven externalDraft without interfering with it.
+	const [starterDraft, setStarterDraft] = useState<string | null>(null);
+	const effectiveExternalDraft = externalDraft ?? starterDraft;
+	const handleExternalDraftConsumed = useCallback(() => {
+		if (externalDraft != null) onExternalDraftConsumed();
+		else setStarterDraft(null);
+	}, [externalDraft, onExternalDraftConsumed]);
+	const projectLabel = useMemo(() => {
+		const dir = session?.project ?? workspace;
+		return dir ? projectNameFromPath(dir) : null;
+	}, [session?.project, workspace]);
 	// Split once per render instead of twice inline (above/below the composer).
 	const aboveEditorWidgets = useMemo(
 		() => Object.values(extensionWidgets).filter((w) => w.placement === "aboveEditor"),
@@ -435,14 +357,20 @@ export const ChatArea = memo(function ChatArea({
 			showContextUsage={showContextUsage}
 			stats={stats}
 			workspacePath={workspace}
-			externalDraft={externalDraft}
-			onExternalDraftConsumed={onExternalDraftConsumed}
+			externalDraft={effectiveExternalDraft}
+			onExternalDraftConsumed={handleExternalDraftConsumed}
 			onCycleThinking={onCycleThinking}
 			t={t}
 		/>
 	);
 
 	if (liveMessages.length === 0) {
+		const starters = [
+			{ label: t.chat.starterReview, prompt: t.chat.starterReviewPrompt },
+			{ label: t.chat.starterArch, prompt: t.chat.starterArchPrompt },
+			{ label: t.chat.starterFix, prompt: t.chat.starterFixPrompt },
+		];
+		const mod = `${MOD_KEY}${MOD_KEY_SEP}`;
 		return (
 			<main className="chat">
 				{sidebarCollapsed && (
@@ -478,8 +406,62 @@ export const ChatArea = memo(function ChatArea({
 				)}
 				<div className="chat-scroll welcome">
 					<div className="empty-chat">
-						<p className="empty-chat-greeting">{greeting(t)}</p>
+						<div className="welcome-hero">
+							<div className="welcome-emblem" aria-hidden="true">
+								<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+									<circle
+										cx="16"
+										cy="16"
+										r="12"
+										stroke="rgba(255,255,255,0.22)"
+										strokeWidth="1.2"
+									/>
+									<path
+										d="M16 4 A12 12 0 0 1 26.8 11"
+										stroke="#E58055"
+										strokeWidth="1.8"
+										strokeLinecap="round"
+									/>
+									<path
+										d="M9.5 11.5 H22.5 M15.5 11.5 V20.5 C15.5 23.2 17.5 24.5 20.5 24.5 C23.2 24.5 25.4 22.6 26.2 18"
+										stroke="#F4F1EB"
+										strokeWidth="2.5"
+										strokeLinecap="round"
+										strokeLinejoin="round"
+									/>
+									<circle cx="26.2" cy="13.5" r="2.4" fill="#E58055" />
+								</svg>
+							</div>
+							<p className="empty-chat-greeting">{greeting(t)}</p>
+							<p className="welcome-tagline">{t.chat.welcomeTagline}</p>
+						</div>
 						{composerEl}
+						<div className="welcome-starters">
+							{starters.map((s) => (
+								<button
+									key={s.label}
+									type="button"
+									className="welcome-starter-chip"
+									disabled={!connected && !workspace}
+									onClick={() => setStarterDraft(s.prompt)}
+								>
+									{s.label}
+								</button>
+							))}
+						</div>
+						<div className="welcome-hotkeys" aria-hidden="true">
+							<span>
+								<kbd>{mod}K</kbd> {t.app.search}
+							</span>
+							<span className="welcome-hotkeys-dot">·</span>
+							<span>
+								<kbd>{mod}N</kbd> {t.sidebar.newTask}
+							</span>
+							<span className="welcome-hotkeys-dot">·</span>
+							<span>
+								<kbd>{mod}B</kbd> {t.sidebar.collapse}
+							</span>
+						</div>
 					</div>
 				</div>
 			</main>
@@ -502,6 +484,16 @@ export const ChatArea = memo(function ChatArea({
 							onNewTask={onNewTask}
 						/>
 					)}
+					{projectLabel && (
+						<>
+							<span className="chat-breadcrumb-proj" title={session?.project ?? workspace ?? undefined}>
+								{projectLabel}
+							</span>
+							<span className="chat-breadcrumb-sep" aria-hidden="true">
+								/
+							</span>
+						</>
+					)}
 					<h1 className="chat-title" title={session?.path}>
 						{session?.title ?? t.app.newSession}
 					</h1>
@@ -520,8 +512,26 @@ export const ChatArea = memo(function ChatArea({
 							))}
 						</div>
 					)}
-					<span className={`dot ${connected ? "on" : ""}`} />
-					{connected && <span className="conn-label">{t.app.connected}</span>}
+					{diffTotals.files > 0 && (
+						<button
+							type="button"
+							className={`header-diff-btn${diffOpen ? " active" : ""}`}
+							aria-pressed={diffOpen}
+							title={t.diff.title}
+							onClick={() => setDiffOpen((v) => !v)}
+						>
+							<span className="turn-diff-added">+{diffTotals.added}</span>
+							<span className="turn-diff-removed">−{diffTotals.removed}</span>
+							<span className="header-diff-files">
+								· {t.diff.filesSummary.replace("{count}", String(diffTotals.files))}
+							</span>
+						</button>
+					)}
+					<span
+						className={`dot ${connected ? "on" : ""}`}
+						title={connected ? t.app.connected : undefined}
+						aria-label={connected ? t.app.connected : undefined}
+					/>
 					<div className="header-menu" ref={menuRef}>
 						<button
 							className="icon-btn"

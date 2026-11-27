@@ -4,8 +4,8 @@ import { usageStats, type PiUsageEntry } from "../pi";
 import { IconActionButton } from "./motion/button";
 import { RefreshIcon } from "../icons";
 
-/** Series colors for the trend/donut charts (legible on both themes). */
-const MODEL_COLORS = ["#4c8dff", "#34c98e", "#f5a623", "#a67cf5", "#ef6a6a", "#3bbfd9"];
+/** Series colors for the trend/donut charts (warm editorial palette, legible on both themes). */
+const MODEL_COLORS = ["#c85a32", "#3e8e63", "#d18b34", "#4d7ea8", "#8d6cab", "#3f979b"];
 const MAX_SERIES = 5;
 const MAX_DONUT = 6;
 

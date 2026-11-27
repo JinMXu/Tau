@@ -1,0 +1,286 @@
+/* ============================ Composer ============================ */
+.composer-wrap {
+	padding: 8px var(--chat-gutter) 18px;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+.composer {
+	width: 100%;
+	max-width: var(--chat-max-width);
+	background: var(--card-bg);
+	border: 1px solid var(--dsh-border-l2);
+	border-radius: 18px;
+	padding: 10px 12px 8px;
+	box-shadow: var(--composer-shadow);
+	transition:
+		border-color var(--dur) var(--ease),
+		box-shadow var(--dur) var(--ease);
+	position: relative;
+}
+
+.composer:focus-within {
+	border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+	box-shadow:
+		var(--composer-shadow),
+		0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+ * Composer input highlight layer 鈥?the textarea's text is transparent and
+ * an overlay re-renders it on top, tinting known `/command` words with the
+ * link color. During IME composition the overlay hides and the textarea
+ * text becomes visible again (composition rendering can't be tinted).
+ * ------------------------------------------------------------------------- */
+
+.composer-input-wrap {
+	position: relative;
+}
+
+.composer-highlight {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	padding: 4px 6px; /* must match .composer textarea */
+	font-size: var(--ousia-chat-font-size);
+	line-height: var(--ousia-chat-line-height);
+	color: var(--dsh-fg-primary);
+	text-align: left; /* the welcome hero centers text; the input must not */
+	z-index: 2;
+}
+
+.composer-highlight mark.slash-highlight {
+	color: var(--dsh-brand);
+	background: transparent;
+}
+
+.composer textarea {
+	position: relative;
+	z-index: 1;
+	width: 100%;
+	background: transparent;
+	border: none;
+	resize: none;
+	outline: none;
+	padding: 4px 6px;
+	font-size: var(--ousia-chat-font-size);
+	line-height: var(--ousia-chat-line-height);
+	text-align: left; /* the welcome hero centers text; the input must not */
+	/* The overlay renders the visible text; keep the native text invisible
+	 * so the caret and selection still work while the tinted command words
+	 * show through from above. */
+	color: transparent;
+	caret-color: var(--dsh-brand);
+	/* Keep at least two visible lines even when the auto-size shrink
+	 * logic collapses an empty/one-line draft. */
+	min-height: calc(var(--ousia-chat-font-size) * var(--ousia-chat-line-height) * 2 + 8px);
+	max-height: 180px;
+	overflow-y: auto;
+	display: block;
+}
+
+.composer textarea::selection {
+	background: var(--selection);
+	color: transparent;
+}
+
+.composer textarea:disabled {
+	opacity: 0.55;
+}
+
+.composer textarea:disabled ~ .composer-highlight {
+	opacity: 0.55;
+}
+
+/* IME composition: fall back to native rendering (overlay hidden, text
+ * visible) so candidate text and underlines render correctly. */
+.composer-input-wrap.composing textarea {
+	color: var(--dsh-fg-primary);
+}
+
+.composer-input-wrap.composing .composer-highlight {
+	visibility: hidden;
+}
+
+.composer textarea::placeholder {
+	color: var(--dsh-fg-caption);
+}
+
+.composer-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 4px;
+	padding: 0 4px;
+}
+
+.composer-left,
+.composer-right {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+}
+
+.hidden-input {
+	display: none;
+}
+
+.model-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: linear-gradient(135deg, #d9c9a8, #b9a27c);
+	flex-shrink: 0;
+}
+
+.composer-model-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The composer dropdown menus (model / thinking / tools / workspace /
+   branch) render inside beUI MorphPopoverContent, which portals to the
+   body and provides the surface: border, radius, shadow, clipping and the
+   corner-morph open animation. These classes only carry sizing and the
+   menu-background tone. */
+.model-menu {
+	width: min(300px, calc(100vw - 40px));
+	background: var(--menu-bg);
+}
+
+.model-menu-list {
+	max-height: 320px;
+	overflow-y: auto;
+	padding: var(--sp-1);
+}
+
+.model-group-label {
+	padding: 7px 9px 3px;
+	font-size: var(--fs-xs);
+	font-weight: 650;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--text-3);
+}
+
+.model-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: 7px 9px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+}
+
+.model-item:hover,
+.model-item.active {
+	background: var(--hover);
+}
+
+.model-item-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-item-id {
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+	max-width: 90px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.model-menu-empty {
+	padding: 14px;
+	text-align: center;
+	font-size: var(--fs-sm);
+	color: var(--text-3);
+}
+
+.send-mode {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	background: var(--hover);
+	border-radius: var(--r-md);
+	padding: 2px;
+}
+
+.mode-btn {
+	padding: 3px 8px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	white-space: nowrap;
+}
+
+.mode-btn.active {
+	background: var(--card-bg);
+	color: var(--text-1);
+	box-shadow: var(--shadow-1);
+}
+
+.attachment-strip {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 0 4px 6px;
+}
+
+.attachment-chip {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	background: var(--hover);
+	border-radius: var(--r-md);
+	padding: 3px 5px 3px 3px;
+	font-size: var(--fs-sm);
+	max-width: 220px;
+}
+
+.attachment-thumb {
+	width: 26px;
+	height: 26px;
+	border-radius: var(--r-sm);
+	object-fit: cover;
+}
+
+.attachment-file-icon {
+	width: 26px;
+	height: 26px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-3);
+}
+
+.attachment-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.attachment-size {
+	font-size: 10px;
+	color: var(--app-muted);
+	flex-shrink: 0;
+}
+
+.attachment-remove {
+	width: 18px;
+	height: 18px;
+}
+

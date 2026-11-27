@@ -1,12 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-	authSetKey,
-	authStatus,
 	binaryInfo,
-	checkForUpdates,
 	exportChat,
 	exportHtml,
 	fetchSubagentRuns,
@@ -14,7 +11,6 @@ import {
 	gitCheckoutBranch,
 	gitCreateBranch,
 	importSession,
-	llamaSetKey,
 	listArchivedSessions,
 	listSessions,
 	newWindow,
@@ -28,29 +24,18 @@ import {
 	start,
 	status,
 	stop,
-	trustDefaultGet,
-	trustDefaultSet,
-	trustGet,
 	forkSessionAt,
-	trustSet,
-	type AuthProviderStatus,
 	type GitBranchState,
 	type PiArchivedSession,
 	type PiCommand,
 	type PiEvent,
 	type PiSessionInfo,
 	type SubagentRun,
-	type UpdateInfo,
 } from "./pi";
 import { getMessages } from "./i18n";
 import { stripAnsi } from "./lib/ansi";
-import {
-	loadSettings,
-	resolveTheme,
-	saveSettings,
-	type AgentToolName,
-	type AppSettings,
-} from "./settings";
+import { attachmentsToImages, attachmentsToText } from "./lib/attachments";
+import { loadSettings, type AgentToolName, type AppSettings } from "./settings";
 import type {
 	Attachment,
 	AutoRetryState,
@@ -88,7 +73,7 @@ import type { ModelEntry } from "./components/Composer";
 // Tailwind entry: layered tailwind + preflight + App.css + shadcn token
 // bridge for the beUI components. See beui.css for the layer ordering.
 import "./beui.css";
-import { isMac, isWin, sameSessionPath } from "./platform";
+import { isWin, sameSessionPath } from "./platform";
 import { RESPONSE_TIMEOUTS, STORAGE_KEYS } from "./app-constants";
 import { keepStreamedText } from "./session-merge";
 import { flagCodec, stringSetCodec, usePersistedState } from "./hooks/use-persisted-state";
@@ -96,6 +81,13 @@ import { useToasts } from "./hooks/use-toasts";
 import { useSessionNav } from "./hooks/use-session-nav";
 import { useDialogs } from "./hooks/use-dialogs";
 import { useSessionActions } from "./hooks/use-session-actions";
+import { useFullscreenState } from "./hooks/use-fullscreen-state";
+import { useSettingsEffects } from "./hooks/use-settings-effects";
+import { useApiKeyGate } from "./hooks/use-api-key-gate";
+import { useStreamTranscript } from "./hooks/use-stream-transcript";
+import { useTrustAndUpdates } from "./hooks/use-trust-and-updates";
+import { useAppShortcuts } from "./hooks/use-app-shortcuts";
+import { ChatActionsContext, chatStore, type ChatWorkspaceActions } from "./stores/chat-store";
 
 let nextId = 1;
 
@@ -137,16 +129,20 @@ export default function App() {
 	const [pendingSession, setPendingSession] = useState<PiSessionInfo | null>(null);
 	const [archived, setArchived] = useState<PiArchivedSession[]>([]);
 	const [selectedSessionPath, setSelectedSessionPath] = useState<string | null>(null);
-	const [messages, setMessages] = useState<ChatMessage[]>([]);
-	// The in-flight pi message lives outside the committed transcript (percho's
-	// StreamingState container): text/thinking/tool deltas only ever touch this
-	// object, so `messages` keeps its identity for the whole stream.
-	const [stream, setStream] = useState<ChatMessage | null>(null);
-	const streamRef = useRef<ChatMessage | null>(null);
-	// Latest-value mirror for the event handlers. They run after a render, so
-	// the ref always holds the current in-flight message — commitStream reads it
-	// synchronously while setState is still in flight.
-	streamRef.current = stream;
+	const {
+		messages,
+		setMessages,
+		stream,
+		pendingDeltaRef,
+		deltaGenRef,
+		clearPendingDeltas,
+		scheduleDeltaFlush,
+		patchStream,
+		startStream,
+		commitStream,
+		clearStream,
+		clearTranscript,
+	} = useStreamTranscript();
 	const [streaming, setStreaming] = useState(false);
 	// Assistant TEXT streaming (percho streaming.text): true from text_start
 	// until message_end / settle. Distinct from `streaming`, which is already
@@ -176,11 +172,6 @@ export default function App() {
 	);
 	const [error, setError] = useState<string | null>(null);
 	const [aborting, setAborting] = useState(false);
-	// Software update state is owned here (not in the panel) so the background
-	// startup check's result and the check-in-flight flag survive closing and
-	// reopening Settings.
-	const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-	const [checkingUpdates, setCheckingUpdates] = useState(false);
 	const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState<boolean>(
 		STORAGE_KEYS.collapsed,
 		false,
@@ -195,45 +186,7 @@ export default function App() {
 			return w >= 200 && w <= 340 ? w : 280;
 		},
 	});
-	// Fullscreen: macOS hides the traffic lights natively, so the header
-	// buttons move into their spot (CSS via the `.app.fullscreen` class). The
-	// transition shows the old + new window states simultaneously, which
-	// would duplicate the buttons, so the Rust side forwards the native
-	// fullscreen notifications:
-	//   "will-enter"/"will-exit" — before the animation: fade the buttons out;
-	//   "enter"/"exit" — when it finishes: flip the layout and fade them in.
-	const [fullscreen, setFullscreen] = useState(false);
-	const [fsTransitioning, setFsTransitioning] = useState(false);
-	useEffect(() => {
-		let mounted = true;
-		const unlisten = listen<string>("window://fullscreen", (e) => {
-			if (!mounted) return;
-			switch (e.payload) {
-				case "will-enter":
-				case "will-exit":
-					setFsTransitioning(true);
-					break;
-				case "enter":
-					setFsTransitioning(false);
-					setFullscreen(true);
-					break;
-				case "exit":
-					setFsTransitioning(false);
-					setFullscreen(false);
-					break;
-			}
-		});
-		// Initial state (e.g. app relaunched while still in fullscreen).
-		void getCurrentWindow()
-			.isFullscreen()
-			.then((fs) => {
-				if (mounted) setFullscreen(fs);
-			});
-		return () => {
-			mounted = false;
-			void unlisten.then((f) => f());
-		};
-	}, []);
+	const { fullscreen, fsTransitioning } = useFullscreenState();
 	// ---- session navigation history (back / forward) ----
 	const { canGoBack, canGoForward, pushNav, stepNav } = useSessionNav();
 	const [expandedProjects, setExpandedProjects] = usePersistedState<Set<string>>(
@@ -313,8 +266,16 @@ export default function App() {
 	const activeBashRef = useRef<{ id: string; messageId: number } | null>(null);
 	// ---- /reload (restart pi to reload extensions/skills/prompts) ----
 	// ---- /trust (project trust decisions) ----
-	const [trustDecision, setTrustDecision] = useState<boolean | null>(null);
-	const [trustDefault, setTrustDefault] = useState<string>("ask");
+	// ---- /trust & software updates ----
+	const {
+		trustDecision,
+		trustDefault,
+		setProjectTrust,
+		setDefaultTrust,
+		updateInfo,
+		checkingUpdates,
+		handleCheckUpdates,
+	} = useTrustAndUpdates({ workspace, t, tRef, toast, setError });
 
 	// ---- follow-up / steering queue (managed locally, delivered one at a time) ----
 	const [queuedMessages, setQueuedMessages] = useState<QueuedChatMessage[]>([]);
@@ -377,8 +338,12 @@ export default function App() {
 	const statsRef = useRef<SessionStats | null>(null);
 
 	// ---- provider API-key gate (chat-time key dialog) ----
-	const [, setAuthProviders] = useState<AuthProviderStatus[]>([]);
-	const apiKeyResolversRef = useRef<((saved: boolean) => void)[]>([]);
+	const { ensureProviderKey, handleApiKeySave, handleApiKeyCancel } = useApiKeyGate({
+		model,
+		t,
+		toast,
+		setApiKeyDialog,
+	});
 
 	useEffect(() => {
 		queuedRef.current = queuedMessages;
@@ -399,156 +364,18 @@ export default function App() {
 		statsRef.current = stats;
 	}, [stats]);
 
-	// Hot-apply the auto-retry toggle without reconnecting (to the displayed
-	// session's channel).
-	useEffect(() => {
-		if (!connected) return;
-		send(
-			{ type: "set_auto_retry", enabled: settings.autoRetryOnFailure },
-			undefined,
-			chanRef.current,
-		).catch(() => {
-			/* older pi */
-		});
-	}, [settings.autoRetryOnFailure, connected]);
-
-	// Hot-apply queue delivery modes + auto-compaction without reconnecting.
-	useEffect(() => {
-		if (!connected) return;
-		send(
-			{ type: "set_steering_mode", mode: settings.steeringMode },
-			undefined,
-			chanRef.current,
-		).catch(() => {
-			/* older pi */
-		});
-	}, [settings.steeringMode, connected]);
-	useEffect(() => {
-		if (!connected) return;
-		send(
-			{ type: "set_follow_up_mode", mode: settings.followUpMode },
-			undefined,
-			chanRef.current,
-		).catch(() => {
-			/* older pi */
-		});
-	}, [settings.followUpMode, connected]);
-	useEffect(() => {
-		if (!connected) return;
-		send(
-			{ type: "set_auto_compaction", enabled: settings.autoCompaction },
-			undefined,
-			chanRef.current,
-		).catch(() => {
-			/* older pi */
-		});
-	}, [settings.autoCompaction, connected]);
+	useSettingsEffects({
+		settings,
+		setSettings,
+		connected,
+		chanRef,
+		setSendDuringRun,
+	});
 
 	const pendingRef = useRef(new Map<string, (v: unknown) => void>());
 	const sessionPathRef = useRef<string | null>(null);
 	const isNewSessionRef = useRef(false);
 
-	// ---- streaming delta coalescing ----
-	// pi delivers one event per token; applying each delta to React state
-	// re-renders (and re-parses markdown for) the whole message, which can
-	// pin the webview's CPU for long answers and spike memory when the
-	// message completes. Deltas are buffered and applied once per animation
-	// frame instead.
-	const pendingDeltaRef = useRef<{
-		text?: string;
-		thinking?: string;
-		tool?: string;
-	} | null>(null);
-	const deltaFlushRef = useRef<{ raf: number | null; timer: number | null } | null>(null);
-	// Generation counter for buffered deltas. Deltas are applied inside
-	// startTransition (low priority), so a batch that was already taken out of
-	// the buffer can still commit AFTER a terminal event (text_end /
-	// message_end / agent_end) replaced the block with pi's authoritative
-	// content. React applies the urgent update first and the transition
-	// updater on top of it, which appended the stale delta to the final text
-	// (duplicated tail). The next authoritative rewrite then SHRANK the text,
-	// and markstream treats a non-prefix content change as a hard reset —
-	// the whole answer re-rendered in one frame. Bumping the generation on
-	// every terminal event makes the stale batch a no-op instead.
-	const deltaGenRef = useRef(0);
-	const clearPendingDeltas = useCallback(() => {
-		const pending = deltaFlushRef.current;
-		if (pending) {
-			if (pending.raf !== null) cancelAnimationFrame(pending.raf);
-			if (pending.timer !== null) window.clearTimeout(pending.timer);
-			deltaFlushRef.current = null;
-		}
-		pendingDeltaRef.current = null;
-		deltaGenRef.current += 1;
-	}, []);
-	/** Apply the buffered deltas (whichever of the rAF callback / the fallback
-	 *  timer fires first wins; the other is cancelled). */
-	const flushDeltas = useCallback(() => {
-		const pending = deltaFlushRef.current;
-		if (!pending) return;
-		if (pending.raf !== null) cancelAnimationFrame(pending.raf);
-		if (pending.timer !== null) window.clearTimeout(pending.timer);
-		deltaFlushRef.current = null;
-		const gen = deltaGenRef.current;
-		const d = pendingDeltaRef.current;
-		pendingDeltaRef.current = null;
-		if (!d) return;
-		// Mark as a transition so React can yield to the browser mid-render
-		// (keeping input / scroll responsive) and drop stale renders when
-		// deltas arrive faster than the parse can keep up.
-		startTransition(() => {
-			setStream((cur) => {
-				// Drop a batch that a terminal event has already superseded.
-				if (gen !== deltaGenRef.current) return cur;
-				if (!cur) return cur;
-				const blocks = [...cur.blocks];
-				if (d.text) {
-					const last = blocks[blocks.length - 1];
-					if (last?.kind === "text") {
-						blocks[blocks.length - 1] = { kind: "text", text: last.text + d.text };
-					} else {
-						blocks.push({ kind: "text", text: d.text });
-					}
-				}
-				if (d.thinking) {
-					const last = blocks[blocks.length - 1];
-					if (last?.kind === "thinking") {
-						blocks[blocks.length - 1] = {
-							kind: "thinking",
-							text: last.text + d.thinking,
-						};
-					} else {
-						blocks.push({ kind: "thinking", text: d.thinking });
-					}
-				}
-				if (d.tool) {
-					const last = blocks[blocks.length - 1];
-					if (last?.kind === "tool") {
-						blocks[blocks.length - 1] = {
-							kind: "tool",
-							name: last.name,
-							args: last.args + d.tool,
-						};
-					} else {
-						blocks.push({ kind: "tool", name: "…", args: d.tool });
-					}
-				}
-				return { ...cur, blocks };
-			});
-		});
-	}, []);
-	/** rAF is the fast path (one commit per frame). A hidden/occluded window
-	 *  freezes rAF completely (measured: zero callbacks over several seconds),
-	 *  which would leave the buffered deltas — and the text on screen — stuck
-	 *  until the next unrelated event. A timer therefore arms the same flush as
-	 *  a fallback; whichever fires first wins. */
-	const scheduleDeltaFlush = useCallback(() => {
-		if (deltaFlushRef.current !== null) return;
-		deltaFlushRef.current = {
-			raf: requestAnimationFrame(flushDeltas),
-			timer: window.setTimeout(flushDeltas, 80),
-		};
-	}, [flushDeltas]);
 	// Guards against overlapping connect() calls (double clicks, racing
 	// auto-connect effects): the second caller awaits the in-flight attempt.
 	const connectInFlightRef = useRef<Promise<boolean> | null>(null);
@@ -562,107 +389,6 @@ export default function App() {
 	// after spawn counts as a connect failure (see the pi://exit handler) so
 	// the exponential backoff engages instead of hammering out new processes.
 	const piLastSpawnAtRef = useRef(0);
-
-	// ---- settings side effects ----
-	useEffect(() => {
-		const mq = window.matchMedia("(prefers-color-scheme: dark)");
-		const apply = () => {
-			const theme = resolveTheme(settings.theme, mq.matches);
-			document.documentElement.dataset.theme = theme;
-			document.documentElement.dataset.platform = isMac ? "macos" : "other";
-			document.documentElement.dataset.colorScale = settings.colorScale;
-			document.documentElement.dataset.density = settings.density;
-			// Keep the document language in sync with the UI language
-			// (spell-check, screen readers, `<html lang>`).
-			document.documentElement.lang = settings.language === "zh" ? "zh-CN" : "en";
-			document.documentElement.style.setProperty(
-				"--ousia-chat-font-size",
-				`${settings.fontSize}px`,
-			);
-			// Typography tokens (chat column).
-			const widthMap: Record<string, string> = {
-				standard: "760px",
-				wide: "920px",
-				extraWide: "1080px",
-			};
-			const lineMap: Record<string, string> = {
-				compact: "1.45",
-				standard: "1.65",
-				relaxed: "1.9",
-			};
-			const fontMap: Record<string, string> = {
-				system: "var(--font-sans)",
-				lxgwWenkai: '"LXGW WenKai", "霞鹜文楷", var(--font-sans)',
-				zhuqueFangsong: '"Zhuque Fangsong", "朱雀仿宋", var(--font-sans)',
-			};
-			document.documentElement.style.setProperty(
-				"--chat-max-width",
-				widthMap[settings.chatContentWidth] ?? "760px",
-			);
-			document.documentElement.style.setProperty(
-				"--ousia-chat-line-height",
-				lineMap[settings.chatLineSpacing] ?? "1.65",
-			);
-			document.documentElement.style.setProperty(
-				"--chat-font",
-				fontMap[settings.chatFontFamily] ?? "var(--font-sans)",
-			);
-		};
-		apply();
-		mq.addEventListener("change", apply);
-		return () => mq.removeEventListener("change", apply);
-	}, [
-		settings.theme,
-		settings.colorScale,
-		settings.density,
-		settings.language,
-		settings.fontSize,
-		settings.chatContentWidth,
-		settings.chatLineSpacing,
-		settings.chatFontFamily,
-	]);
-
-	// Persist settings separately, debounced: typing in a settings editor
-	// (system prompt, append prompt) must not JSON-serialize the whole object
-	// to localStorage on every keystroke.
-	useEffect(() => {
-		const id = window.setTimeout(() => saveSettings(settings), 250);
-		return () => window.clearTimeout(id);
-	}, [settings]);
-
-	// One-time migration: the llama.cpp router key used to live in localStorage
-	// (plaintext inside the WebView2 profile). Move it to the backend store and
-	// scrub it from the persisted settings.
-	useEffect(() => {
-		const stored = settings.llamaApiKey;
-		if (!stored) return;
-		let cancelled = false;
-		void llamaSetKey(stored)
-			.then(() => {
-				if (!cancelled) setSettings((s) => ({ ...s, llamaApiKey: "" }));
-			})
-			.catch(() => {
-				/* keep the value; the next save attempt re-migrates */
-			});
-		return () => {
-			cancelled = true;
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- migration runs once on mount
-	}, []);
-
-	// Settings-page changes to the default send mode also update the live
-	// toggle (runtime composer switches only touch the state, not settings).
-	// The write back to localStorage is handled by usePersistedState.
-	useEffect(() => {
-		setSendDuringRun(settings.sendDuringRunMode === "queue" ? "followUp" : "steer");
-	}, [settings.sendDuringRunMode, setSendDuringRun]);
-
-	// Rebuild the native menu when the interface language changes.
-	useEffect(() => {
-		invoke("rebuild_menu", { lang: settings.language }).catch(() => {
-			/* ignore */
-		});
-	}, [settings.language]);
 
 	// ---- persistence of misc UI state ----
 	// The fields above persist themselves through usePersistedState; only
@@ -777,48 +503,6 @@ export default function App() {
 	);
 
 	// ---- pi event handling ----
-	// ---- in-flight message (percho's StreamingState) ----
-	// The message pi is currently producing lives OUTSIDE the committed
-	// transcript: deltas mutate only this object, so `messages` keeps its
-	// identity for the whole stream. Every derivation keyed on it (in-session
-	// search, per-turn diffs/timings, todos, the row items) therefore stops
-	// re-running per token, and committed rows keep their memo identity. It is
-	// committed with the SAME id at message_end / run end, so the row never
-	// remounts and markstream's smooth-streaming controller survives the
-	// streaming → committed hand-off (percho finalizeStreaming).
-	const patchStream = useCallback((fn: (m: ChatMessage) => ChatMessage) => {
-		setStream((cur) => (cur ? fn(cur) : cur));
-	}, []);
-	/** Start a new in-flight message; a stale one is committed first so content
-	 *  can never be dropped when pi skips a message_end (aborted runs). */
-	const startStream = useCallback((msg: ChatMessage) => {
-		const stale = streamRef.current;
-		streamRef.current = msg;
-		setStream(msg);
-		if (stale) setMessages((prev) => [...prev, stale]);
-	}, []);
-	/** Commit the in-flight message into the transcript (same id → same row
-	 *  key). `fallback` covers a message_end whose message_start was missed. */
-	const commitStream = useCallback(
-		(fn?: (m: ChatMessage) => ChatMessage, fallback?: () => ChatMessage) => {
-			const cur = streamRef.current;
-			streamRef.current = null;
-			setStream(null);
-			if (cur) setMessages((prev) => [...prev, fn ? fn(cur) : cur]);
-			else if (fallback) setMessages((prev) => [...prev, fallback()]);
-		},
-		[],
-	);
-	const clearStream = useCallback(() => {
-		streamRef.current = null;
-		setStream(null);
-	}, []);
-	/** Drop the transcript AND the in-flight message (session switch / new task
-	 *  / fork / compaction replay). */
-	const clearTranscript = useCallback(() => {
-		clearStream();
-		setMessages([]);
-	}, [clearStream]);
 
 	const handleResponse = useCallback(
 		async (
@@ -990,29 +674,6 @@ export default function App() {
 		return () => window.clearInterval(id);
 	}, [connected, pageVisible, working, streaming, refreshStats]);
 
-	// Serialize attachments into pi's ImageContent format.
-	const attachmentsToImages = useCallback((attachments: Attachment[]) => {
-		return attachments
-			.filter((a) => a.kind === "image" && a.dataUrl)
-			.map((a) => {
-				const parts = a.dataUrl!.split(",");
-				const mimeType = a.dataUrl!.split(";")[0].split(":").slice(1).join(":") || "image/png";
-				return { type: "image", mimeType, data: parts[1] ?? "" };
-			});
-	}, []);
-
-	const attachmentsToText = useCallback((attachments: Attachment[]) => {
-		let fullText = "";
-		for (const a of attachments.filter((x) => x.kind === "file")) {
-			if (a.text != null) {
-				fullText += `\n<file name="${a.name}">\n${a.text}\n</file>`;
-			} else {
-				fullText += `\n<file name="${a.path ?? a.name}"></file>`;
-			}
-		}
-		return fullText;
-	}, []);
-
 	// Send one already-dequeued message: push the optimistic user message
 	// (displayed channel only — a background channel's transcript is rebuilt
 	// from the session file on re-attach), bump the run epoch, mark the
@@ -1062,7 +723,7 @@ export default function App() {
 				});
 			}
 		},
-		[attachmentsToImages, attachmentsToText, setChanWorking],
+		[setChanWorking, setMessages],
 	);
 
 	// Take the first queued message of one channel and send it to that
@@ -1649,6 +1310,9 @@ export default function App() {
 		toast,
 		clearPendingDeltas,
 		scheduleDeltaFlush,
+		deltaGenRef,
+		pendingDeltaRef,
+		setMessages,
 		setChanWorking,
 		discoverNewSession,
 	],
@@ -1935,7 +1599,7 @@ useEffect(() => {
 				setError(t.chat.sessionLoadFailed);
 			}
 		},
-		[reuseRenderedMessages, clearStream, clearTranscript, t.chat.sessionLoadFailed],
+		[reuseRenderedMessages, clearStream, clearTranscript, setMessages, t.chat.sessionLoadFailed],
 	);
 
 	// Attach the UI to an already-running background channel: rebuild the
@@ -2579,53 +2243,6 @@ useEffect(() => {
 		}
 	}, [connected, handleResponse, setError, setThinkingLevel]);
 
-	// Ask the user for the selected provider's API key when it's missing,
-	// right in the chat. Returns true when sending may proceed.
-	const ensureProviderKey = useCallback(async (): Promise<boolean> => {
-		if (!model) return true;
-		const slash = model.indexOf("/");
-		const provider = slash > 0 ? model.slice(0, slash) : "";
-		if (!provider) return true;
-		let statuses: AuthProviderStatus[];
-		try {
-			statuses = await authStatus();
-			setAuthProviders(statuses);
-		} catch {
-			return true; // cannot check — let pi surface the error
-		}
-		if (statuses.some((s) => s.provider === provider && s.hasKey)) {
-			return true;
-		}
-		return new Promise<boolean>((resolve) => {
-			// Queue the resolver instead of storing a single slot: two
-			// overlapping sends (Enter + click, queued delivery racing a manual
-			// send) each push a resolver, and save/cancel resolves all of them —
-			// the first send can no longer hang forever.
-			apiKeyResolversRef.current.push(resolve);
-			setApiKeyDialog({ provider });
-		});
-	}, [model, setApiKeyDialog]);
-
-	const handleApiKeySave = useCallback(
-		async (provider: string, key: string) => {
-			await authSetKey(provider, key); // throws on failure
-			setAuthProviders(await authStatus());
-			const resolvers = apiKeyResolversRef.current;
-			apiKeyResolversRef.current = [];
-			for (const r of resolvers) r(true);
-			setApiKeyDialog(null);
-			toast(t.keyDialog.saved);
-		},
-		[t, toast, setApiKeyDialog],
-	);
-
-	const handleApiKeyCancel = useCallback(() => {
-		const resolvers = apiKeyResolversRef.current;
-		apiKeyResolversRef.current = [];
-		for (const r of resolvers) r(false);
-		setApiKeyDialog(null);
-	}, [setApiKeyDialog]);
-
 	/** Committed transcript + the in-flight message: what the user sees (copy /
 	 *  export paths read this, everything else keeps the two apart). */
 	const transcript = useMemo(() => (stream ? [...messages, stream] : messages), [messages, stream]);
@@ -2763,7 +2380,7 @@ useEffect(() => {
 				setChanWorking(c, false);
 			}
 		},
-		[handleResponse, setChanWorking],
+		[handleResponse, setChanWorking, setMessages],
 	);
 
 	const submit = useCallback(
@@ -2921,14 +2538,13 @@ useEffect(() => {
 			connect,
 			discoverNewSession,
 			ensureProviderKey,
-			attachmentsToImages,
-			attachmentsToText,
 			working,
 			sendDuringRun,
 			runBash,
 			setQueueFor,
 			setQueuePausedFor,
 			setChanWorking,
+			setMessages,
 		],
 	);
 
@@ -3049,7 +2665,7 @@ useEffect(() => {
 			});
 			if (text) setExternalDraft(text);
 		},
-		[working, streaming, abort],
+		[working, streaming, abort, setMessages],
 	);
 
 	useEffect(() => {
@@ -3318,52 +2934,6 @@ useEffect(() => {
 		void reload();
 	}, [connected, streaming, working, reload, toast, t]);
 
-	// ---- /trust: current project decision + global fallback ----
-	const refreshTrust = useCallback(async () => {
-		try {
-			const [decision, def] = await Promise.all([
-				workspace ? trustGet(workspace) : Promise.resolve(null),
-				trustDefaultGet(),
-			]);
-			setTrustDecision(decision);
-			setTrustDefault(def);
-		} catch {
-			/* trust store may not exist yet */
-		}
-	}, [workspace]);
-	useEffect(() => {
-		void refreshTrust();
-	}, [refreshTrust]);
-
-	const setProjectTrust = useCallback(
-		async (decision: boolean | null) => {
-			if (!workspace) return;
-			try {
-				await trustSet(workspace, decision);
-				setTrustDecision(decision);
-				toast(
-					decision === null ? t.chat.trustCleared : decision ? t.chat.trusted : t.chat.trustDenied,
-				);
-			} catch (e) {
-				setError(String(e));
-			}
-		},
-		[workspace, t, toast],
-	);
-
-	const setDefaultTrust = useCallback(
-		async (value: string) => {
-			try {
-				await trustDefaultSet(value);
-				setTrustDefault(value);
-				toast(t.chat.trustDefaultSaved);
-			} catch (e) {
-				setError(String(e));
-			}
-		},
-		[t, toast],
-	);
-
 	const handleCheckoutBranch = useCallback(
 		async (name: string) => {
 			if (!workspace) return;
@@ -3395,43 +2965,7 @@ useEffect(() => {
 
 	const toggleSidebar = useCallback(() => setSidebarCollapsed((v) => !v), [setSidebarCollapsed]);
 
-	// Central opener: `page` picks the initial settings page (menu commands
-	// jump to About); null means the panel's default (General).
-	// `openSettings` / `toggleSettings` come from useDialogs.
-
-	// Manual update check (Settings → About and the "Check for Updates…" menu
-	// item). Always forces a live GitHub query; the result lives in App state
-	// so the About page can still render it after a close/reopen.
-	const handleCheckUpdates = useCallback(async () => {
-		setCheckingUpdates(true);
-		try {
-			const info = await checkForUpdates(true);
-			setUpdateInfo(info);
-			if (info.available) {
-				toast(`${tRef.current.settings.updateAvailableToast} ${info.latest}`);
-			}
-		} catch (e) {
-			toast(`${tRef.current.settings.updateCheckFailed}: ${String(e)}`);
-		} finally {
-			setCheckingUpdates(false);
-		}
-	}, [toast]);
-
-	// Background startup check result (Rust emits `update://available` at most
-	// once per launch once the cache window elapsed). Surface it softly: a
-	// toast plus persistent state for the About page.
-	useEffect(() => {
-		const unlisten = listen<UpdateInfo>("update://available", (e) => {
-			setUpdateInfo(e.payload);
-			toast(`${tRef.current.settings.updateAvailableToast} ${e.payload.latest}`);
-		});
-		return () => {
-			void unlisten.then((f) => f());
-		};
-	}, [toast]);
-
-	// Native system menu commands (macOS menu bar) forwarded from Rust. "New
-	// Window" is handled in Rust; everything else is renderer-side state.
+	// Native system menu commands (macOS menu bar) forwarded from Rust.
 	useEffect(() => {
 		const unlisten = listen<string>("menu://command", (e) => {
 			switch (e.payload) {
@@ -3465,10 +2999,7 @@ useEffect(() => {
 		if (hash === "#search") setSearchOpen(true);
 	}, [openSettings, setSearchOpen]);
 
-	// Auto-connect / auto-resume: whenever the app is idle and a workspace is
-	// known, (re)connect to the current/last session (or a fresh one).
-	// Failures back off exponentially (3s, 6s, 12s… capped at 30s) instead of
-	// giving up permanently.
+	// Auto-connect / auto-resume with exponential backoff.
 	useEffect(() => {
 		if (connected || busy || !workspace) return;
 		const st = autoConnectStateRef.current;
@@ -3481,130 +3012,25 @@ useEffect(() => {
 		return () => clearTimeout(timer);
 	}, [connected, busy, workspace, connect]);
 
-	// Escape interrupts the running turn (like the pi TUI). Skipped while
-	// typing in an input or when a dialog/search overlay is open.
-	useEffect(() => {
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
-			const el = e.target as HTMLElement | null;
-			if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) {
-				return;
-			}
-			// useDialogs owns every open surface, so one flag replaces the
-			// 12-way disjunction this used to be — adding a dialog can no longer
-			// silently make Escape abort the run instead of closing it.
-			if (anyOverlayOpen) return;
-			if (!workingRef.current || !connected) return;
-			e.preventDefault();
-			void abort();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [anyOverlayOpen, connected, abort]);
-
-	// ---- keyboard shortcuts ----
-	useEffect(() => {
-		const onKeyDown = (e: KeyboardEvent) => {
-			// Don't fire app-level shortcuts while typing in an input/textarea
-			// (composer, settings editors, menu search boxes) — Ctrl+N would
-			// otherwise tear down the current session and draft mid-keystroke.
-			const el = e.target as HTMLElement | null;
-			if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) {
-				return;
-			}
-			const mod = e.metaKey || e.ctrlKey;
-			if (!mod) return;
-			const key = e.key.toLowerCase();
-			if (key === "k") {
-				e.preventDefault();
-				toggleSearch();
-			} else if (key === "n") {
-				e.preventDefault();
-				if (e.shiftKey) {
-					// Ctrl+Shift+N: new window (own pi process + session).
-					void newWindow().catch((err) => setError(String(err)));
-				} else if (busy) {
-					// A connect is in flight; newTask would kill the process it
-					// just spawned and wedge the UI (the sidebar button is
-					// disabled while busy, the shortcut needs the same guard).
-					toast(t.chat.busyToast);
-				} else {
-					void newTask();
-				}
-			} else if (e.key === ",") {
-					e.preventDefault();
-					toggleSettings();
-				}
-				// Ctrl/⌘+B (toggle sidebar) is handled by AnimatedSidebarProvider —
-				// it owns the same shortcut, and binding it here too would toggle
-				// the sidebar twice (a no-op).
-				else if (key === "[" && !e.shiftKey) {
-					e.preventDefault();
-					void navGo(-1);
-				} else if (key === "]" && !e.shiftKey) {
-				e.preventDefault();
-				void navGo(1);
-			} else if (key === "l") {
-				e.preventDefault();
-				focusComposer();
-			} else if (e.shiftKey && key === "a") {
-				e.preventDefault();
-				void archiveCurrent();
-			} else if (key === "p" && !e.shiftKey) {
-				// Ctrl+P: cycle to the next model (TUI ctrl+p).
-				e.preventDefault();
-				void cycleModel();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [
-		newTask,
-		toggleSidebar,
-		focusComposer,
-		archiveCurrent,
+	const { startResize } = useAppShortcuts({
+		anyOverlayOpen,
+		connected,
+		workingRef,
+		abort,
 		busy,
-		toast,
 		t,
-		cycleModel,
-		navGo,
+		toast,
+		setError,
 		toggleSearch,
 		toggleSettings,
-	]);
-
-	// ---- sidebar resize ----
-	const resizeRef = useRef<{ startX: number; startW: number } | null>(null);
-	const startResize = useCallback(
-		(e: React.PointerEvent) => {
-			resizeRef.current = { startX: e.clientX, startW: sidebarWidth };
-			// Throttle to one update per animation frame: pointermove can fire far
-			// faster than a frame, and each setSidebarWidth re-renders the whole
-			// App (the memoized children skip, but the shell still runs).
-			let raf = 0;
-			let pendingW = 0;
-			const onMove = (ev: PointerEvent) => {
-				if (!resizeRef.current) return;
-				pendingW = Math.min(
-					340,
-					Math.max(200, resizeRef.current.startW + ev.clientX - resizeRef.current.startX),
-				);
-				if (raf) return;
-				raf = requestAnimationFrame(() => {
-					raf = 0;
-					setSidebarWidth(pendingW);
-				});
-			};
-			const onUp = () => {
-				if (raf) cancelAnimationFrame(raf);
-				resizeRef.current = null;
-				window.removeEventListener("pointermove", onMove);
-				window.removeEventListener("pointerup", onUp);
-			};
-			window.addEventListener("pointermove", onMove);
-			window.addEventListener("pointerup", onUp);
-		},
-		[sidebarWidth, setSidebarWidth],
-	);
+		newTask,
+		navGo,
+		focusComposer,
+		archiveCurrent,
+		cycleModel,
+		sidebarWidth,
+		setSidebarWidth,
+	});
 
 	const openSessionDir = useCallback(async () => {
 		try {
@@ -3743,6 +3169,173 @@ useEffect(() => {
 		</AnimatedSidebar>
 	);
 
+	useLayoutEffect(() => {
+		chatStore.setState({
+			session: selectedSession,
+			messages,
+			stream,
+			streaming,
+			textStreaming,
+			working,
+			autoRetry,
+			subagentRuns,
+			connected,
+			busy,
+			error,
+			models,
+			model,
+			thinkingLevel,
+			thinkingLevels,
+			sendDuringRun,
+			aborting,
+			composerFocusRequest,
+			showTurnWait,
+			gitState,
+			stats,
+			workspace,
+			workspaces,
+			queuedMessages,
+			queuePaused,
+			editingQueueId,
+			sidebarCollapsed,
+			canGoBack,
+			canGoForward,
+			customTools: settings.customTools,
+			showContextUsage: settings.showContextUsage,
+			modelsLoading,
+			commands,
+			extensionWidgets,
+			extensionStatus: extensionStatusList,
+			externalDraft,
+		});
+	}, [
+		selectedSession,
+		messages,
+		stream,
+		streaming,
+		textStreaming,
+		working,
+		autoRetry,
+		subagentRuns,
+		connected,
+		busy,
+		error,
+		models,
+		model,
+		thinkingLevel,
+		thinkingLevels,
+		sendDuringRun,
+		aborting,
+		composerFocusRequest,
+		showTurnWait,
+		gitState,
+		stats,
+		workspace,
+		workspaces,
+		queuedMessages,
+		queuePaused,
+		editingQueueId,
+		sidebarCollapsed,
+		canGoBack,
+		canGoForward,
+		settings.customTools,
+		settings.showContextUsage,
+		modelsLoading,
+		commands,
+		extensionWidgets,
+		extensionStatusList,
+		externalDraft,
+	]);
+
+	const chatActions = useMemo<ChatWorkspaceActions>(
+		() => ({
+			onModelChange: changeModel,
+			onThinkingLevelChange: changeThinkingLevel,
+			onSendDuringRunChange: setSendDuringRun,
+			onSubmit: submit,
+			onAbort: abort,
+			onCompact: openCompactDialog,
+			onCopy: copyConversation,
+			onExport: exportSession,
+			onExportHtml: exportSessionHtml,
+			onRename: openRenameDialog,
+			onArchive: archiveCurrent,
+			onDelete: deleteCurrent,
+			onCompactImages: handleCompactImages,
+			onReveal: revealCurrent,
+			onTree: openTree,
+			onSessionInfo: openSessionInfo,
+			onShare: share,
+			onImport: importSessionCmd,
+			onHotkeys: openHotkeysDialog,
+			onCheckoutBranch: handleCheckoutBranch,
+			onCreateBranch: handleCreateBranch,
+			onPickWorkspace: pickWorkspace,
+			onSelectWorkspace: selectWorkspace,
+			onQueueSendNow: handleQueueSendNow,
+			onQueueEdit: handleQueueEdit,
+			onQueueDelete: handleQueueDelete,
+			onQueueReorder: handleQueueReorder,
+			onQueueCancelEdit: cancelQueueEdit,
+			onToggleSidebar: toggleSidebar,
+			onNewTask: handleNewTask,
+			onBack: handleNavBack,
+			onForward: handleNavForward,
+			onCustomToolsChange: handleCustomToolsChange,
+			onExternalDraftConsumed: consumeExternalDraft,
+			onCycleThinking: cycleThinkingLevel,
+			onCopyMessage: copyMessage,
+			onRecallMessage: recallMessage,
+			onForkMessage: handleForkMessageClick,
+			onRetryMessage: retryLastUserMessage,
+			onCompactSession: handleCompactSession,
+			openSettings,
+		}),
+		[
+			changeModel,
+			changeThinkingLevel,
+			setSendDuringRun,
+			submit,
+			abort,
+			openCompactDialog,
+			copyConversation,
+			exportSession,
+			exportSessionHtml,
+			openRenameDialog,
+			archiveCurrent,
+			deleteCurrent,
+			handleCompactImages,
+			revealCurrent,
+			openTree,
+			openSessionInfo,
+			share,
+			importSessionCmd,
+			openHotkeysDialog,
+			handleCheckoutBranch,
+			handleCreateBranch,
+			pickWorkspace,
+			selectWorkspace,
+			handleQueueSendNow,
+			handleQueueEdit,
+			handleQueueDelete,
+			handleQueueReorder,
+			cancelQueueEdit,
+			toggleSidebar,
+			handleNewTask,
+			handleNavBack,
+			handleNavForward,
+			handleCustomToolsChange,
+			consumeExternalDraft,
+			cycleThinkingLevel,
+			copyMessage,
+			recallMessage,
+			handleForkMessageClick,
+			retryLastUserMessage,
+			handleCompactSession,
+			openSettings,
+		],
+	);
+
 	return (
 		<div
 			className={`app${fullscreen ? " fullscreen" : ""}${fsTransitioning ? " fs-transitioning" : ""}`}
@@ -3780,86 +3373,9 @@ useEffect(() => {
 				)}
 
 				<div className={`chat-area-shell${settingsOpen ? " hidden" : ""}`}>
-					<ChatArea
-						t={t}
-						session={selectedSession}
-						messages={messages}
-						stream={stream}
-						streaming={streaming}
-						textStreaming={textStreaming}
-						working={working}
-						autoRetry={autoRetry}
-						subagentRuns={subagentRuns}
-						connected={connected}
-						busy={busy}
-						error={error}
-						models={models}
-						model={model}
-						onModelChange={changeModel}
-						thinkingLevel={thinkingLevel}
-						thinkingLevels={thinkingLevels}
-						onThinkingLevelChange={changeThinkingLevel}
-						sendDuringRun={sendDuringRun}
-						onSendDuringRunChange={setSendDuringRun}
-						onSubmit={submit}
-						onAbort={abort}
-						aborting={aborting}
-						onCompact={openCompactDialog}
-						onCopy={copyConversation}
-						onExport={exportSession}
-						onExportHtml={exportSessionHtml}
-						onRename={openRenameDialog}
-						onArchive={archiveCurrent}
-						onDelete={deleteCurrent}
-						onCompactImages={handleCompactImages}
-						onReveal={revealCurrent}
-						onTree={openTree}
-						onSessionInfo={openSessionInfo}
-						onShare={share}
-						onImport={importSessionCmd}
-						onHotkeys={openHotkeysDialog}
-						composerFocusRequest={composerFocusRequest}
-						showTurnWait={showTurnWait}
-						gitState={gitState}
-						onCheckoutBranch={handleCheckoutBranch}
-						onCreateBranch={handleCreateBranch}
-						stats={stats}
-						workspace={workspace}
-						workspaces={workspaces}
-						onPickWorkspace={pickWorkspace}
-						onSelectWorkspace={selectWorkspace}
-						queuedMessages={queuedMessages}
-						queuePaused={queuePaused}
-						editingQueueId={editingQueueId}
-						onQueueSendNow={handleQueueSendNow}
-						onQueueEdit={handleQueueEdit}
-						onQueueDelete={handleQueueDelete}
-						onQueueReorder={handleQueueReorder}
-						onQueueCancelEdit={cancelQueueEdit}
-						sidebarCollapsed={sidebarCollapsed}
-						onToggleSidebar={toggleSidebar}
-						onNewTask={handleNewTask}
-						onBack={handleNavBack}
-						onForward={handleNavForward}
-						canGoBack={canGoBack}
-						canGoForward={canGoForward}
-						customTools={settings.customTools}
-						onCustomToolsChange={handleCustomToolsChange}
-						showContextUsage={settings.showContextUsage}
-						modelsLoading={modelsLoading}
-						commands={commands}
-						extensionWidgets={extensionWidgets}
-						extensionStatus={extensionStatusList}
-						externalDraft={externalDraft}
-						onExternalDraftConsumed={consumeExternalDraft}
-						onCycleThinking={cycleThinkingLevel}
-						onCopyMessage={copyMessage}
-						onRecallMessage={recallMessage}
-						onForkMessage={handleForkMessageClick}
-						onRetryMessage={retryLastUserMessage}
-						onCompactSession={handleCompactSession}
-						openSettings={openSettings}
-					/>
+					<ChatActionsContext.Provider value={chatActions}>
+						<ChatArea t={t} />
+					</ChatActionsContext.Provider>
 				</div>
 				{settingsOpen && (
 					<SettingsPanel

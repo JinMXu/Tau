@@ -1,0 +1,165 @@
+import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { llamaSetKey, send } from "../pi";
+import { isMac } from "../platform";
+import { resolveTheme, saveSettings, type AppSettings } from "../settings";
+
+const WIDTH_MAP: Record<string, string> = {
+	standard: "760px",
+	wide: "920px",
+	extraWide: "1080px",
+};
+
+const LINE_MAP: Record<string, string> = {
+	compact: "1.45",
+	standard: "1.65",
+	relaxed: "1.9",
+};
+
+const FONT_MAP: Record<string, string> = {
+	system: "var(--font-sans)",
+	lxgwWenkai: '"LXGW WenKai", "霞鹜文楷", var(--font-sans)',
+	zhuqueFangsong: '"Zhuque Fangsong", "朱雀仿宋", var(--font-sans)',
+};
+
+/**
+ * Syncs AppSettings to the document root (theme, color scale, density,
+ * typography), debounces localStorage persistence, migrates legacy llama
+ * router keys to backend storage, rebuilds the native menu on language
+ * changes, and hot-applies runtime pi RPC flags without reconnecting.
+ */
+export function useSettingsEffects({
+	settings,
+	setSettings,
+	connected,
+	chanRef,
+	setSendDuringRun,
+}: {
+	settings: AppSettings;
+	setSettings: Dispatch<SetStateAction<AppSettings>>;
+	connected: boolean;
+	chanRef: MutableRefObject<string | null>;
+	setSendDuringRun: (mode: "steer" | "followUp") => void;
+}) {
+	// DOM theme / scale / density / typography variables.
+	useEffect(() => {
+		const mq = window.matchMedia("(prefers-color-scheme: dark)");
+		const apply = () => {
+			const theme = resolveTheme(settings.theme, mq.matches);
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.dataset.platform = isMac ? "macos" : "other";
+			document.documentElement.dataset.colorScale = settings.colorScale;
+			document.documentElement.dataset.density = settings.density;
+			document.documentElement.lang = settings.language === "zh" ? "zh-CN" : "en";
+			document.documentElement.style.setProperty(
+				"--ousia-chat-font-size",
+				`${settings.fontSize}px`,
+			);
+			document.documentElement.style.setProperty(
+				"--chat-max-width",
+				WIDTH_MAP[settings.chatContentWidth] ?? "760px",
+			);
+			document.documentElement.style.setProperty(
+				"--ousia-chat-line-height",
+				LINE_MAP[settings.chatLineSpacing] ?? "1.65",
+			);
+			document.documentElement.style.setProperty(
+				"--chat-font",
+				FONT_MAP[settings.chatFontFamily] ?? "var(--font-sans)",
+			);
+		};
+		apply();
+		mq.addEventListener("change", apply);
+		return () => mq.removeEventListener("change", apply);
+	}, [
+		settings.theme,
+		settings.colorScale,
+		settings.density,
+		settings.language,
+		settings.fontSize,
+		settings.chatContentWidth,
+		settings.chatLineSpacing,
+		settings.chatFontFamily,
+	]);
+
+	// Debounced persistence so editing prompt text doesn't serialize on every keystroke.
+	useEffect(() => {
+		const id = window.setTimeout(() => saveSettings(settings), 250);
+		return () => window.clearTimeout(id);
+	}, [settings]);
+
+	// One-time migration: move legacy llamaApiKey out of localStorage to backend store.
+	useEffect(() => {
+		const stored = settings.llamaApiKey;
+		if (!stored) return;
+		let cancelled = false;
+		void llamaSetKey(stored)
+			.then(() => {
+				if (!cancelled) setSettings((s) => ({ ...s, llamaApiKey: "" }));
+			})
+			.catch(() => {
+				/* keep value; next mount retries migration */
+			});
+		return () => {
+			cancelled = true;
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- migration runs once on mount
+	}, []);
+
+	// Sync default send mode setting to the live composer toggle.
+	useEffect(() => {
+		setSendDuringRun(settings.sendDuringRunMode === "queue" ? "followUp" : "steer");
+	}, [settings.sendDuringRunMode, setSendDuringRun]);
+
+	// Rebuild native application menu when interface language changes.
+	useEffect(() => {
+		invoke("rebuild_menu", { lang: settings.language }).catch(() => {
+			/* ignore */
+		});
+	}, [settings.language]);
+
+	// Hot-apply runtime pi toggles without reconnecting.
+	useEffect(() => {
+		if (!connected) return;
+		send(
+			{ type: "set_auto_retry", enabled: settings.autoRetryOnFailure },
+			undefined,
+			chanRef.current,
+		).catch(() => {
+			/* older pi */
+		});
+	}, [settings.autoRetryOnFailure, connected, chanRef]);
+
+	useEffect(() => {
+		if (!connected) return;
+		send(
+			{ type: "set_steering_mode", mode: settings.steeringMode },
+			undefined,
+			chanRef.current,
+		).catch(() => {
+			/* older pi */
+		});
+	}, [settings.steeringMode, connected, chanRef]);
+
+	useEffect(() => {
+		if (!connected) return;
+		send(
+			{ type: "set_follow_up_mode", mode: settings.followUpMode },
+			undefined,
+			chanRef.current,
+		).catch(() => {
+			/* older pi */
+		});
+	}, [settings.followUpMode, connected, chanRef]);
+
+	useEffect(() => {
+		if (!connected) return;
+		send(
+			{ type: "set_auto_compaction", enabled: settings.autoCompaction },
+			undefined,
+			chanRef.current,
+		).catch(() => {
+			/* older pi */
+		});
+	}, [settings.autoCompaction, connected, chanRef]);
+}

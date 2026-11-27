@@ -1,0 +1,1360 @@
+/* ============================ Chat panel ============================ */
+.chat {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--dsh-bg-base);
+}
+
+.chat-header {
+	height: var(--titlebar-h);
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 14px;
+	border-bottom: 1px solid var(--dsh-border-l2);
+	background: var(--dsh-bg-base);
+}
+
+.chat-header-left {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	flex: 1;
+	/* Smooth transition for the collapsed/fullscreen padding change. */
+	transition: padding-left 0.2s var(--ease);
+}
+
+/* In-app menu bar (Windows): brand name + App/Edit/View dropdown menus, shown
+   inside the custom window title bar (see .titlebar) so the menu bar shares
+   the same row as the minimize / zoom / close window controls. */
+.app-menu-bar {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+.app-brand {
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--text-1);
+	letter-spacing: 0.02em;
+	margin-right: 6px;
+	user-select: none;
+}
+
+.app-menu {
+	position: relative;
+	display: flex;
+}
+
+.app-menu-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 26px;
+	line-height: 1;
+	padding: 0 8px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+	color: var(--text-2);
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.app-menu-btn:hover,
+.app-menu-btn.open {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.app-menu-pop {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	min-width: 200px;
+	background: var(--menu-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-lg);
+	box-shadow: var(--shadow-2);
+	padding: 4px;
+	z-index: 1000;
+	animation: menu-pop-in 0.1s var(--ease);
+}
+
+.app-menu-pop button {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	padding: 6px 9px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+	text-align: left;
+	color: var(--text-1);
+	transition: background var(--dur) var(--ease);
+}
+
+.app-menu-pop button:hover {
+	background: var(--hover);
+}
+
+.app-menu-pop kbd {
+	margin-left: auto;
+	padding-left: 24px;
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.menu-sep {
+	height: 1px;
+	margin: 4px 6px;
+	background: var(--dsh-border-l2);
+}
+
+@keyframes menu-pop-in {
+	from {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* ==================== Custom window title bar (Windows) ====================
+   The Windows windows are undecorated; this bar IS the title bar. The menu
+   bar (brand + App/Edit/View) sits on the left, sharing the same row as the
+   minimize / zoom / close window controls on the right. */
+.titlebar {
+	height: var(--titlebar-h);
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	background: var(--app-bg);
+	border-bottom: 1px solid var(--border-1);
+	user-select: none;
+}
+
+.titlebar-left {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 0 var(--sp-2);
+}
+
+.titlebar-drag {
+	flex: 1;
+	align-self: stretch;
+}
+
+.titlebar-controls {
+	display: flex;
+	align-items: stretch;
+	align-self: stretch;
+}
+
+.win-btn {
+	width: 44px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-2);
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.win-btn:hover {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.win-btn.close:hover {
+	background: var(--status-err);
+	color: #fff;
+}
+
+/* Invisible edge strips that give the borderless window native resizing. */
+.resize-edge {
+	position: fixed;
+	z-index: 999;
+}
+
+/* Collapsed sidebar: the expand / back / forward / new-task buttons move
+   into the chat header (the whole page becomes the chat). The buttons sit
+   exactly where the expanded sidebar brand had them 鈥?right after the
+   traffic lights, vertically aligned with them. They fade in slightly after
+   the collapse starts so the sidebar's own buttons and these don't visually
+   stack. */
+.collapsed-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-shrink: 0;
+	transition: opacity 0.12s var(--ease);
+	animation: collapsed-actions-in 0.2s var(--ease) 0.12s both;
+}
+
+@keyframes collapsed-actions-in {
+	from {
+		opacity: 0;
+		transform: translateX(-4px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+html[data-platform="macos"] .shell.collapsed .chat-header-left {
+	height: 100%;
+	/* 14px header padding + 78px = 92px: same x as the expanded brand */
+	padding-left: 78px;
+}
+
+/* Match the chat header (task title bar): 26px buttons top-aligned so
+   their center (y23) lines up with the title bar's vertically centered
+   content. */
+html[data-platform="macos"] .shell.collapsed .collapsed-actions {
+	align-self: flex-start;
+	padding-top: 10px;
+}
+
+/* Welcome view (no messages 鈫?no chat header): the collapsed buttons get a
+   standalone top strip so they survive collapsing before the first message. */
+.collapsed-actions-bar {
+	height: var(--titlebar-h);
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	padding: 0 14px;
+	background: var(--dsh-bg-base);
+	border-bottom: 1px solid var(--dsh-border-l2);
+	/* Smooth transition for the fullscreen padding change. */
+	transition: padding-left 0.2s var(--ease);
+}
+
+/* During the fullscreen transition AppKit shows the old and new window
+   states simultaneously; hiding the header buttons while it plays prevents
+   them from appearing as two rows / overlapping the traffic lights.
+
+   A 0s animation (not a transition) does the hiding: animations outrank
+   both normal declarations AND transitions in the cascade, so this beats
+   the .collapsed-actions mount animation and applies instantly regardless
+   of the current transition state. The fade-back-in at the end runs via the
+   base opacity transition once this class is removed. */
+.app.fs-transitioning .sidebar-brand,
+.app.fs-transitioning .collapsed-actions {
+	animation: fs-hide 0s linear forwards;
+}
+
+@keyframes fs-hide {
+	to {
+		opacity: 0;
+	}
+}
+
+html[data-platform="macos"] .collapsed-actions-bar {
+	padding-left: 92px;
+	align-items: flex-start;
+}
+
+.chat-breadcrumb-proj {
+	font-size: var(--fs-sm);
+	color: var(--text-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 160px;
+	flex-shrink: 0;
+}
+
+.chat-breadcrumb-sep {
+	font-size: var(--fs-sm);
+	color: var(--text-3);
+	opacity: 0.55;
+	flex-shrink: 0;
+	user-select: none;
+}
+
+.chat-title {
+	margin: 0;
+	font-size: var(--fs-md);
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.session-model-badge {
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	background: var(--tool-bg);
+	border: 1px solid var(--border-1);
+	padding: 2px 8px;
+	border-radius: 999px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 180px;
+}
+
+.session-model-badge.neutral {
+	color: var(--text-3);
+}
+
+.chat-header-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.header-diff-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 26px;
+	padding: 0 9px;
+	border-radius: var(--r-md);
+	border: 1px solid var(--border-1);
+	background: var(--tool-bg);
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+	font-variant-numeric: tabular-nums;
+	transition:
+		border-color var(--dur) var(--ease),
+		background var(--dur) var(--ease);
+}
+
+.header-diff-btn:hover {
+	background: var(--hover);
+	border-color: var(--border-2);
+}
+
+.header-diff-btn.active {
+	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+	background: var(--accent-soft);
+}
+
+.header-diff-files {
+	font-family: var(--font-sans);
+	color: var(--text-2);
+}
+
+.conn-label {
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.header-menu {
+	position: relative;
+}
+
+.header-menu-pop {
+	position: absolute;
+	right: 0;
+	top: calc(100% + 6px);
+	min-width: 200px;
+	background: var(--menu-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-lg);
+	box-shadow: var(--shadow-2);
+	padding: var(--sp-1);
+	z-index: 50;
+}
+
+.header-menu-pop button {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: 7px 9px;
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+	text-align: left;
+}
+
+.header-menu-pop button:hover {
+	background: var(--hover);
+}
+
+.header-menu-pop button.menu-danger {
+	color: var(--status-err);
+}
+
+.menu-sep {
+	height: 1px;
+	background: var(--menu-border);
+	margin: var(--sp-1) 6px;
+}
+
+.error-banner {
+	background: var(--err-bg);
+	color: var(--status-err);
+	padding: 7px 14px;
+	font-size: var(--fs-sm);
+	white-space: pre-wrap;
+	flex-shrink: 0;
+}
+
+.chat-scroll {
+	flex: 1;
+	overflow-y: auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.messages {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: var(--chat-spacing);
+	padding: 24px var(--chat-gutter) 12px;
+	max-width: var(--chat-max-width);
+	width: 100%;
+	margin: 0 auto;
+}
+
+.empty-chat {
+	margin: auto;
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 20px;
+	color: var(--text-3);
+	text-align: center;
+	padding: var(--sp-5);
+}
+
+.welcome-hero {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+}
+
+.welcome-emblem {
+	width: 44px;
+	height: 44px;
+	border-radius: 13px;
+	background: #161513;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-shadow:
+		0 2px 8px rgba(38, 34, 28, 0.16),
+		inset 0 1px 0 rgba(255, 255, 255, 0.08);
+	margin-bottom: 6px;
+}
+
+.chat-scroll.welcome {
+	position: relative;
+}
+
+.empty-chat-greeting {
+	position: relative;
+	margin: 0;
+	font-size: 22px;
+	font-weight: 600;
+	color: var(--text-1);
+	letter-spacing: -0.01em;
+}
+
+.welcome-tagline {
+	margin: 0;
+	font-size: var(--fs-sm);
+	color: var(--text-3);
+}
+
+.empty-chat .composer-wrap {
+	position: relative;
+	width: 100%;
+	padding: 0 var(--chat-gutter);
+}
+
+.welcome-starters {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+	max-width: var(--chat-max-width);
+}
+
+.welcome-starter-chip {
+	padding: 6px 13px;
+	border-radius: 999px;
+	border: 1px solid var(--border-1);
+	background: var(--tool-bg);
+	color: var(--text-2);
+	font-size: var(--fs-sm);
+	transition:
+		background var(--dur) var(--ease),
+		border-color var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.welcome-starter-chip:hover:not(:disabled) {
+	background: var(--card-bg);
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--border-2));
+	color: var(--text-1);
+}
+
+.welcome-hotkeys {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+	margin-top: 8px;
+	opacity: 0.85;
+}
+
+.welcome-hotkeys kbd {
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+	padding: 1px 5px;
+	border-radius: 5px;
+	background: var(--hover);
+	margin-right: 2px;
+}
+
+.welcome-hotkeys-dot {
+	opacity: 0.5;
+}
+
+/* ---------------------------------------------------------------------------
+ * Messages 鈥?DeepSeek Harness conversation layout: assistant content sits in
+ * a centered content column with no bubble, user turns are right-aligned
+ * soft bubbles, tool/thinking blocks are borderless disclosure rows.
+ * ------------------------------------------------------------------------- */
+
+.message {
+	width: 100%;
+}
+
+.message.user {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 6px;
+}
+
+/* Percho 鐢ㄦ埛娑堟伅鍥剧墖缃戞牸锛? 寮?contain锛?-3 寮?96px 鏂瑰潡锛?-6 寮?80px锛屾洿澶?64px */
+.msg-images {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	max-width: min(525px, 82%);
+}
+
+.msg-img-btn {
+	padding: 0;
+	border: 1px solid var(--border-1);
+	border-radius: 12px;
+	overflow: hidden;
+	background: none;
+	cursor: zoom-in;
+	display: block;
+}
+
+.msg-img {
+	display: block;
+}
+
+.msg-img.single {
+	max-height: 144px;
+	max-width: 192px;
+	object-fit: contain;
+}
+
+.msg-img.md {
+	width: 96px;
+	height: 96px;
+	object-fit: cover;
+}
+
+.msg-img.sm {
+	width: 80px;
+	height: 80px;
+	object-fit: cover;
+}
+
+.msg-img.xs {
+	width: 64px;
+	height: 64px;
+	object-fit: cover;
+}
+
+/* 鍏ㄥ睆鍥剧墖棰勮锛氱偣浠绘剰澶勫叧闂紝鈫?鈫?鍒囨崲锛孍sc 鍏抽棴 */
+.img-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	background: rgba(0, 0, 0, 0.82);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	cursor: zoom-out;
+	animation: dsh-block-in 0.15s var(--dsh-ease);
+}
+
+.img-overlay img {
+	max-width: 92vw;
+	max-height: 92vh;
+	object-fit: contain;
+	border-radius: 6px;
+}
+
+.img-overlay-count {
+	position: fixed;
+	bottom: 20px;
+	left: 50%;
+	transform: translateX(-50%);
+	color: rgba(255, 255, 255, 0.85);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	background: rgba(0, 0, 0, 0.4);
+	padding: 4px 10px;
+	border-radius: 999px;
+}
+
+/* DSH user bubble: radius 22, 16/24 text, soft blue tint */
+.message.user .text-block {
+	background: var(--dsh-bubble);
+	color: var(--dsh-fg-primary);
+	border-radius: 22px;
+	padding: 10px 16px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-width: min(525px, 82%);
+	font-size: 16px;
+	line-height: 24px;
+}
+
+.message-meta {
+	margin-top: 4px;
+	font-size: 11px;
+	color: var(--dsh-fg-caption);
+	opacity: 0;
+	transition: opacity var(--dur) var(--ease);
+}
+
+.message.user:hover .message-meta {
+	opacity: 1;
+}
+
+.assistant-footer {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin-bottom: 6px;
+}
+
+.assistant-name {
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--dsh-fg-caption);
+}
+
+.replay-badge {
+	font-size: 10px;
+	color: var(--dsh-fg-caption);
+	background: var(--hover);
+	padding: 1px 6px;
+	border-radius: 999px;
+	letter-spacing: 0.02em;
+}
+
+.text-block {
+	font-family: var(--chat-font, var(--font-sans));
+	font-size: var(--md-base-size);
+	line-height: var(--md-line-height);
+	overflow-wrap: break-word;
+	color: var(--dsh-fg-primary);
+}
+
+/* ---------------------------------------------------------------------------
+ * Stream coherence 鈥?blocks that appear while output streams fade in gently
+ * instead of popping into existence, so the stream reads as continuous
+ * growth rather than a series of discrete refreshes. Applies on mount only;
+ * growing content inside a block never re-animates.
+ * ------------------------------------------------------------------------- */
+/* 鍏ュ満娣″叆鍙粰銆屽嚭鐜板嵆瀹氱銆嶇殑鍧楋細鎶樺彔缁勬潯鐩€佸伐鍏峰崱銆侀敊璇潯锛屼互鍙婄敤鎴锋皵娉°€?
+   鍔╂墜姝ｆ枃鍧楋紙.text-block锛夊埢鎰忎笉鍦ㄨ繖閲?鈥斺€?瀹冩槸娴佸紡鐢熼暱鐨勶細
+     路 鍧楃骇 opacity 0鈫? 鍙簲鍦ㄣ€屽厓绱犲垰鎸傝浇銆嶆椂鎾竴娆★紱
+     路 浣嗕换浣曟寕鍦ㄤ細缈昏浆鐨勭被涓婄殑鍔ㄧ敾锛堜緥濡傛浘缁忕敤杩囩殑 `.text-block:not(.streaming)`锛?
+       浼氬湪 streaming 鏍囪鐢?true鈫抐alse锛? 杈撳嚭瀹氱锛夐偅涓€甯т粠 animation:none
+       鍙樻垚 dsh-block-in锛屾祻瑙堝櫒褰撳満閲嶆柊鎾斁鏁村潡娣″叆 鈥斺€?瀹炴祴锛氬畾绋跨灛闂?
+       opacity 鎺夊埌 0.31锛屾暣娈靛洖绛斻€屽張娓叉煋浜嗕竴閬嶃€嶏紱
+     路 姝ｆ枃鑷韩鐨勬贰鍏ョ敱 markstream 鐨勮妭鐐圭骇 fade / text-delta fade 璐熻矗
+       锛坧ercho 瀵规鏂囧潡鍚屾牱娌℃湁杩欑被鍏ュ満鍔ㄧ敾锛夈€?
+   鐢ㄦ埛姘旀场鐨勭被涓嶄細缈昏浆锛屾墍浠ュ彲浠ュ畨鍏ㄤ繚鐣欍€?*/
+.think-row,
+.tool-card,
+.tool-io-card,
+.tool-diffs,
+.msg-error,
+.message.user .text-block {
+	animation: dsh-block-in 0.18s var(--dsh-ease);
+}
+
+@keyframes dsh-block-in {
+	from {
+		opacity: 0;
+		transform: translateY(3px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.think-card,
+	.tool-card,
+	.tool-io-card,
+	.tool-diffs,
+	.msg-error,
+	.message.user .text-block {
+		animation: none;
+	}
+}
+
+/* Degraded plain-text rendering for oversized messages. */
+.markdown-plain {
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: var(--font-mono);
+	font-size: var(--fs-sm);
+	line-height: 1.6;
+	color: var(--text-2);
+}
+
+/* Per-message render failure (MessageBoundary): one message degrades to plain
+   text instead of the whole app unmounting at the root boundary. */
+.markdown-error {
+	border: 1px solid var(--danger, #c0392b);
+	border-radius: var(--r-md, 8px);
+	padding: 10px 12px;
+	background: color-mix(in srgb, var(--danger, #c0392b) 6%, transparent);
+}
+
+.markdown-error-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--danger, #c0392b);
+}
+
+.markdown-error-retry {
+	font-size: var(--fs-xs, 11px);
+	font-weight: 500;
+	padding: 3px 10px;
+	border: 1px solid currentColor;
+	border-radius: var(--r-sm, 6px);
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+
+.markdown-error-retry:hover {
+	background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.markdown-error .markdown-plain {
+	margin-top: 8px;
+	max-height: 40vh;
+	overflow: auto;
+}
+
+/* ---------------------------------------------------------------------------
+ * Thinking + tool call rows 鈥?DeepSeek Harness disclosure rows: borderless
+ * one-liners (icon + name + dot separator + summary), a sweeping shimmer
+ * while the block is the streaming tail, and a code-surface io card when
+ * expanded.
+ * ------------------------------------------------------------------------- */
+
+/* shared sweep shimmer for the running row */
+@keyframes dsh-row-sweep {
+	0% {
+		left: -300px;
+	}
+	90%,
+	100% {
+		left: 100%;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.think-card.running .think-head::after,
+	.tool-card.running .tool-head::after {
+		animation: none;
+	}
+}
+
+/* --- thinking (reasoning disclosure) --- */
+.think-row {
+	min-width: 0;
+}
+
+.think-row-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 2px 0;
+	border: none;
+	background: none;
+	cursor: pointer;
+	user-select: none;
+	list-style: none;
+	text-align: left;
+}
+
+.think-row-head::-webkit-details-marker {
+	display: none;
+}
+
+/* label: 13px semibold, dim 鈫?brightens on hover (percho text-ink-faint 鈫?ink) */
+.think-row-label {
+	flex: none;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-3);
+	transition: color 140ms ease;
+}
+
+.think-row-head:hover .think-row-label {
+	color: var(--text-1);
+}
+
+/* arrow: hidden until hover, rotates 90掳 when the row is open */
+.think-row-arrow {
+	flex: none;
+	color: var(--text-3);
+	opacity: 0;
+	transform: rotate(0deg);
+	transition:
+		opacity 140ms ease,
+		transform 180ms ease,
+		color 140ms ease;
+}
+
+.think-row-head:hover .think-row-arrow {
+	opacity: 1;
+	color: var(--text-2);
+}
+
+.think-row[open] .think-row-arrow {
+	transform: rotate(90deg);
+}
+
+/* body: raw text, indented, dim */
+.think-row-text {
+	padding: 4px 0 4px 16px;
+	color: var(--text-3);
+	font-size: 13px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	word-break: break-word;
+	user-select: text;
+}
+
+/* --- tool call row --- */
+.tool-card {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.tool-head {
+	position: relative;
+	overflow: hidden;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 2px 0;
+	border: none;
+	background: none;
+	color: var(--dsh-fg-secondary);
+	font-size: 14px;
+	line-height: 24px;
+	text-align: left;
+	cursor: pointer;
+	user-select: none;
+}
+
+.tool-card.running .tool-head::after {
+	content: none; /* Percho锛氳繍琛屼腑鐢ㄥ悕瀛?shimmer + 鈥溾€︹€濆悗缂€锛屼笉鐢ㄦ暣琛屾壂鍏?*/
+}
+
+.tool-icon {
+	display: none; /* Percho 宸ュ叿琛屾棤鍥炬爣 */
+}
+
+.tool-name {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--dsh-fg-tertiary);
+	transition: color 150ms ease;
+}
+
+.tool-head:hover .tool-name {
+	color: var(--dsh-fg-primary);
+}
+
+/* Percho 鎽樿锛氱瓑瀹?12px銆佸崟琛屻€佹孩鍑烘椂鍙充晶娓愰殣锛堜笉鐢ㄧ渷鐣ュ彿锛?*/
+.tool-summary {
+	position: relative;
+	flex: none;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	color: var(--dsh-fg-tertiary);
+	transition: color 150ms ease;
+}
+
+.tool-summary.of {
+	flex: 1 1 auto;
+}
+
+.tool-summary-fade {
+	pointer-events: none;
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	right: 0;
+	width: 40px;
+	background: linear-gradient(to left, var(--dsh-bg-base), transparent);
+}
+
+.tool-ellipsis {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	color: var(--dsh-fg-tertiary);
+}
+
+.tool-head:hover .tool-summary,
+.tool-head:hover .tool-ellipsis {
+	color: var(--dsh-fg-secondary);
+}
+
+/* Percho 绠ご锛氭偓鍋滄诞鐜帮紝灞曞紑鏃嬭浆 90掳 */
+.tool-chevron {
+	margin-left: auto;
+	flex: none;
+	color: var(--dsh-fg-tertiary);
+	opacity: 0;
+	transition:
+		opacity 150ms ease,
+		transform var(--dsh-dur) var(--dsh-ease),
+		color 150ms ease;
+}
+
+.tool-head:hover .tool-chevron {
+	opacity: 1;
+	color: var(--dsh-fg-secondary);
+}
+
+.tool-card.open .tool-chevron,
+.tool-chevron.open {
+	transform: rotate(90deg);
+	opacity: 1;
+}
+
+/* 灞曞紑浣擄細缂╄繘 + 鍘熷 args / output pre锛圥ercho drawer-details 鍚屾瀯锛?*/
+.tool-body {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 4px 0 4px 16px;
+}
+
+.tool-pre {
+	margin: 0;
+	max-height: 224px;
+	overflow-y: auto;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.625;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.tool-pre.args {
+	color: var(--dsh-fg-tertiary);
+}
+
+.tool-pre.output {
+	color: var(--dsh-fg-secondary);
+}
+
+.tool-pre.output.err {
+	color: var(--dsh-err);
+}
+
+/* running 鍚嶅瓧鎵厜锛圥ercho shimmer-sweep 鍚屾锛?*/
+.shimmer-sweep {
+	background-image: linear-gradient(
+		90deg,
+		currentColor 0%,
+		color-mix(in srgb, currentColor 75%, var(--shimmer-highlight)) 28%,
+		color-mix(in srgb, currentColor 30%, var(--shimmer-highlight)) 46%,
+		color-mix(in srgb, var(--shimmer-highlight) 90%, currentColor) 50%,
+		color-mix(in srgb, currentColor 30%, var(--shimmer-highlight)) 54%,
+		color-mix(in srgb, currentColor 75%, var(--shimmer-highlight)) 72%,
+		currentColor 100%
+	);
+	background-size: 200% 100%;
+	background-position: 200% 0;
+	-webkit-background-clip: text;
+	background-clip: text;
+	-webkit-text-fill-color: transparent;
+	animation: shimmer-sweep 3.6s linear infinite;
+}
+
+@keyframes shimmer-sweep {
+	from {
+		background-position: 200% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.shimmer-sweep {
+		animation: none;
+	}
+}
+
+/* quiet tools (read/grep/ls/cd鈥? stay dimmer so the stream keeps its focus */
+.tool-card.result.quiet .tool-head {
+	opacity: 0.8;
+}
+
+.tool-card.result.quiet .tool-head:hover {
+	opacity: 1;
+}
+
+/* --- io card: expanded call arguments + result (DSH ToolRow io sections) --- */
+.tool-io-card {
+	display: flex;
+	flex-direction: column;
+	margin: 4px 0 4px 4px;
+	border: 1px solid var(--dsh-border-l1);
+	background: var(--dsh-code-block);
+	border-radius: 12px;
+	overflow: hidden;
+}
+
+.io-section {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	align-items: baseline;
+	column-gap: 14px;
+	max-height: 150px;
+	padding: 12px 16px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+/* slim scrollbar for the streaming output area */
+.io-section::-webkit-scrollbar {
+	width: 9px;
+}
+
+.io-section::-webkit-scrollbar-thumb {
+	background: var(--scrollbar-thumb);
+	background-clip: padding-box;
+	border: 2px solid transparent;
+	border-radius: 6px;
+}
+
+.io-section::-webkit-scrollbar-track {
+	margin: 6px 0;
+	background: transparent;
+}
+
+.io-label {
+	align-self: start;
+	position: sticky;
+	top: 0;
+	color: var(--dsh-fg-caption);
+	font-size: 12px;
+	line-height: 18px;
+}
+
+.io-divider {
+	flex: none;
+	height: 1px;
+	background: var(--dsh-border-l2);
+}
+
+.io-text {
+	min-width: 0;
+	color: var(--dsh-fg-secondary);
+	font: var(--md-code-block-small);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.io-text[data-error] {
+	color: var(--dsh-err);
+}
+
+/* open-file quick action under the call args */
+.tool-file-actions {
+	display: flex;
+	padding: 0 16px 12px;
+}
+
+.tool-file-actions button {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0;
+	color: var(--dsh-fg-secondary);
+	font-size: 13px;
+	line-height: 20px;
+	text-decoration: underline;
+	text-decoration-color: var(--dsh-fg-caption);
+	text-underline-offset: 3px;
+	text-align: left;
+}
+
+.tool-file-actions button:hover {
+	color: var(--dsh-fg-primary);
+	text-decoration-color: currentColor;
+}
+
+/* --- diff blocks (edit/write call changes): DSH diff card --- */
+.tool-diffs {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 4px 0 4px 4px;
+}
+
+.tool-diff {
+	border-radius: 12px;
+	background: var(--dsh-code-block);
+	overflow: hidden;
+}
+
+.diff-label {
+	padding: 9px 14px;
+	background: var(--dsh-code-banner);
+	font-size: 12px;
+	line-height: 18px;
+	font-weight: 500;
+	color: var(--dsh-fg-tertiary);
+	user-select: none;
+}
+
+.tool-diff pre {
+	margin: 0;
+	padding: 12px 14px;
+	font: var(--md-code-block);
+	color: var(--dsh-fg-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	overflow-x: auto;
+}
+
+.diff-line {
+	display: block;
+	min-height: 22px;
+	white-space: pre;
+	padding-right: 6px;
+}
+
+.diff-line .diff-sign {
+	display: inline-block;
+	width: 1em;
+	margin-right: 4px;
+	color: var(--dsh-fg-caption);
+	user-select: none;
+}
+
+.diff-line.del {
+	background: color-mix(in srgb, var(--dsh-err) 9%, transparent);
+}
+
+.diff-line.del .diff-sign {
+	color: var(--dsh-err);
+}
+
+.diff-line.add {
+	background: color-mix(in srgb, var(--dsh-ok) 9%, transparent);
+}
+
+.diff-line.add .diff-sign {
+	color: var(--dsh-ok);
+}
+
+/* -del +add counts in the tool card header */
+.diff-stats {
+	display: inline-flex;
+	gap: 6px;
+	margin-left: auto;
+	font-family: var(--dsh-font-code);
+	font-size: 12px;
+	line-height: 24px;
+	flex: none;
+}
+
+.diff-stats .add {
+	color: var(--dsh-ok);
+}
+
+.diff-stats .del {
+	color: var(--dsh-err);
+}
+
+.msg-error {
+	margin-top: 8px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--dsh-err) 8%, transparent);
+	border: 1px solid color-mix(in srgb, var(--dsh-err) 30%, transparent);
+	color: var(--dsh-err);
+	font-size: 14px;
+	white-space: pre-wrap;
+}
+
+/* streaming caret 鈥?thin brand-blue bar */
+
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+/* --- live subagent run panel (pi-subagents status.json via pi_subagent_runs) --- */
+.subagent-live {
+	padding: 0 var(--chat-gutter) 10px;
+	max-width: var(--chat-max-width);
+	width: 100%;
+	margin: 0 auto;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--dsh-fg-caption);
+}
+
+.subagent-run {
+	border: 1px solid var(--border-1);
+	border-radius: 8px;
+	background: var(--surface-1);
+	padding: 6px 10px;
+}
+
+.subagent-run + .subagent-run {
+	margin-top: 6px;
+}
+
+.subagent-run-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	color: var(--dsh-fg-primary);
+}
+
+.subagent-run-mode {
+	font-weight: 400;
+	color: var(--dsh-fg-caption);
+}
+
+.subagent-step {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	margin-top: 4px;
+	white-space: nowrap;
+}
+
+.subagent-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--status-ok);
+	align-self: center;
+}
+
+.subagent-dot.running {
+	background: var(--accent);
+	animation: dsh-subagent-dot-pulse 1.6s ease-in-out infinite;
+}
+
+.subagent-dot.failed,
+.subagent-dot.error {
+	background: var(--status-err);
+}
+
+@keyframes dsh-subagent-dot-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}
+
+.subagent-step-label {
+	font-weight: 600;
+	color: var(--dsh-fg-primary);
+}
+
+.subagent-step-agent {
+	font-weight: 400;
+	color: var(--dsh-fg-caption);
+}
+
+.subagent-step-status,
+.subagent-step-counts {
+	flex: none;
+}
+
+.subagent-step-activity {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-family: var(--font-mono, monospace);
+}
+
+.spin {
+	animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+

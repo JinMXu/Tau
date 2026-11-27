@@ -1,0 +1,704 @@
+/* ============================ Settings ============================ */
+.settings-panel {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: row;
+	background: var(--panel-bg);
+}
+
+.settings-nav {
+	width: 210px;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--sidebar-bg);
+	border-right: 1px solid var(--sidebar-border);
+	color: var(--sidebar-fg);
+}
+
+.settings-back {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin: var(--sp-2) var(--sp-3) var(--sp-1);
+	padding: var(--sp-2) var(--sp-2);
+	border-radius: var(--r-md);
+	font-size: var(--fs-sm);
+	color: var(--sidebar-muted);
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.settings-back:hover {
+	background: var(--sidebar-hover);
+	color: var(--sidebar-fg);
+}
+
+/* macOS: the native traffic lights float over the settings nav's top-left
+   corner; keep the back button clear of them by placing it BELOW the lights
+   (they span y鈮?6鈥?0). In fullscreen the lights are hidden, so the button
+   returns to its normal top position. */
+html[data-platform="macos"] .settings-back {
+	margin-top: 36px;
+}
+html[data-platform="macos"] .app.fullscreen .settings-back {
+	margin-top: var(--sp-2);
+}
+
+.settings-nav-scroll {
+	flex: 1;
+	overflow-y: auto;
+	padding: var(--sp-2) var(--sp-3) var(--sp-3);
+	min-height: 0;
+}
+
+.settings-nav-group {
+	margin-bottom: var(--sp-3);
+}
+
+.settings-nav-group-label {
+	padding: var(--sp-2) var(--sp-2) var(--sp-1);
+	font-size: var(--fs-xs);
+	font-weight: 650;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	color: var(--sidebar-muted);
+}
+
+.settings-nav-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: var(--sp-2) 10px;
+	border-radius: 10px;
+	border: 1px solid transparent;
+	font-size: var(--fs-sm);
+	text-align: left;
+	color: var(--sidebar-muted);
+	transition:
+		background var(--dur) var(--ease),
+		border-color var(--dur) var(--ease),
+		box-shadow var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.settings-nav-item:hover {
+	background: var(--sidebar-hover);
+	color: var(--sidebar-fg);
+}
+
+.settings-nav-item.active {
+	background: var(--sidebar-active);
+	border-color: var(--sidebar-border);
+	box-shadow: var(--sidebar-active-shadow);
+	color: var(--sidebar-fg);
+	font-weight: 550;
+}
+
+.settings-content {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.settings-content-header {
+	flex-shrink: 0;
+	padding: 20px 28px 4px;
+	max-width: 960px;
+	width: 100%;
+	margin: 0 auto;
+}
+
+.settings-content-header h2 {
+	margin: 0;
+	font-size: var(--fs-xl);
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.settings-body {
+	flex: 1;
+	overflow-y: auto;
+	padding: 12px 28px 40px;
+	max-width: 960px;
+	width: 100%;
+	margin: 0 auto;
+}
+
+.settings-section {
+	margin-bottom: var(--sp-5);
+}
+
+.settings-section h3 {
+	margin: 0 0 var(--sp-3);
+	font-size: var(--fs-xs);
+	font-weight: 650;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	color: var(--app-muted);
+}
+
+.settings-section-title-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: var(--sp-3);
+}
+
+.settings-section-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+}
+
+.settings-section-title-row h3 {
+	margin: 0;
+}
+
+.settings-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-4);
+	padding: var(--sp-2) 0;
+	border-bottom: 1px solid var(--app-border);
+}
+
+/* Rows whose control column holds multiple/wide widgets (excluded tools,
+   llama config, trust): align to top and let the control wrap + shrink so
+   the label column never gets crushed and content never overflows. */
+.settings-row.wrap {
+	align-items: flex-start;
+}
+
+.settings-row.wrap .settings-label {
+	flex: 0 1 230px;
+	padding-top: 3px;
+}
+
+.settings-row.wrap .settings-control {
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: calc(100% - 250px);
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	row-gap: 6px;
+}
+
+.settings-label {
+	font-size: var(--fs-sm);
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+}
+
+/* Description text inside a settings row (below the label, left column). */
+.settings-label .settings-hint {
+	margin: 0;
+	font-size: var(--fs-xs);
+	line-height: 1.5;
+	color: var(--app-muted);
+	max-width: 360px;
+}
+
+.settings-control {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-shrink: 0;
+}
+
+.settings-control select {
+	background: var(--input-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--r-md);
+	padding: var(--sp-1) var(--sp-2);
+	font-size: var(--fs-sm);
+	outline: none;
+}
+
+.settings-value {
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+	font-family: var(--font-mono);
+}
+
+/* Settings 鈫?About 鈫?software update status. */
+.update-control {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.update-status {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--sp-2);
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+}
+
+.update-status.available {
+	color: var(--link);
+	font-weight: 500;
+}
+
+/* Collapsible release notes shown when an update is available. */
+.update-notes {
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+}
+
+.update-notes summary {
+	cursor: pointer;
+	color: var(--link);
+	user-select: none;
+}
+
+.update-notes pre {
+	margin: var(--sp-2) 0 0;
+	padding: var(--sp-2) var(--sp-3);
+	background: var(--code-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--r-md);
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: inherit;
+	max-height: 220px;
+	overflow: auto;
+}
+
+.link-btn {
+	font-size: var(--fs-sm);
+	color: var(--link);
+	text-decoration: none;
+	display: inline-block;
+	max-width: 320px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.link-btn:hover {
+	text-decoration: underline;
+}
+
+.segmented {
+	display: flex;
+	background: var(--hover);
+	border-radius: var(--r-md);
+	padding: 2px;
+	gap: 2px;
+}
+
+.segmented button {
+	padding: var(--sp-1) var(--sp-3);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.segmented button.active {
+	background: var(--card-bg);
+	color: var(--app-fg);
+	box-shadow: var(--shadow-1);
+}
+
+.theme-preview-grid {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: var(--sp-2);
+	width: 320px;
+}
+
+.theme-preview-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 6px;
+	border: 1px solid var(--card-border);
+	border-radius: 11px;
+	background: var(--card-bg);
+	text-align: left;
+	transition:
+		border-color var(--dur) var(--ease),
+		background var(--dur) var(--ease),
+		box-shadow var(--dur) var(--ease);
+}
+
+.theme-preview-card:hover {
+	border-color: var(--dsh-border-l3);
+}
+
+.theme-preview-card.active {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.theme-thumb {
+	display: flex;
+	height: 38px;
+	border-radius: 7px;
+	overflow: hidden;
+	border: 1px solid var(--border-1);
+}
+
+.theme-thumb.light .theme-thumb-side {
+	width: 30%;
+	background: #efece6;
+	border-right: 1px solid rgba(38, 34, 28, 0.08);
+}
+
+.theme-thumb.light .theme-thumb-main {
+	flex: 1;
+	background: #faf8f5;
+	padding: 6px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.theme-thumb.light .theme-thumb-line {
+	height: 4px;
+	width: 68%;
+	border-radius: 99px;
+	background: rgba(38, 34, 28, 0.16);
+}
+
+.theme-thumb.light .theme-thumb-dot {
+	width: 10px;
+	height: 5px;
+	border-radius: 99px;
+	align-self: flex-end;
+	background: #c85a32;
+}
+
+.theme-thumb.dark .theme-thumb-side {
+	width: 30%;
+	background: #161513;
+	border-right: 1px solid rgba(255, 248, 238, 0.08);
+}
+
+.theme-thumb.dark .theme-thumb-main {
+	flex: 1;
+	background: #1c1b18;
+	padding: 6px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.theme-thumb.dark .theme-thumb-line {
+	height: 4px;
+	width: 68%;
+	border-radius: 99px;
+	background: rgba(255, 248, 238, 0.22);
+}
+
+.theme-thumb.dark .theme-thumb-dot {
+	width: 10px;
+	height: 5px;
+	border-radius: 99px;
+	align-self: flex-end;
+	background: #e58055;
+}
+
+.theme-thumb-half {
+	flex: 1;
+}
+
+.theme-thumb-half.light {
+	background: #faf8f5;
+}
+
+.theme-thumb-half.dark {
+	background: #1c1b18;
+}
+
+.theme-preview-label {
+	font-size: var(--fs-xs);
+	font-weight: 500;
+	color: var(--app-fg);
+	padding: 0 2px;
+}
+
+.color-scale-grid {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: var(--sp-2);
+	width: 320px;
+}
+
+.color-scale {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: 6px var(--sp-2);
+	border: 1px solid var(--card-border);
+	border-radius: 10px;
+	background: var(--card-bg);
+	font-size: var(--fs-sm);
+	transition:
+		border-color var(--dur) var(--ease),
+		background var(--dur) var(--ease);
+}
+
+.color-scale:hover {
+	background: var(--hover);
+	border-color: var(--dsh-border-l3);
+}
+
+.color-scale.active {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}
+
+.swatches {
+	display: flex;
+	align-items: center;
+}
+
+.swatches span {
+	width: 11px;
+	height: 11px;
+	border-radius: 999px;
+	margin-left: -3px;
+	border: 1px solid var(--border-2);
+}
+
+.swatches span:first-child {
+	margin-left: 0;
+}
+
+.scale-name {
+	font-size: var(--fs-xs);
+	font-weight: 500;
+}
+
+.settings-empty {
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+	padding: var(--sp-3) 0;
+}
+
+.settings-loading {
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+	padding: var(--sp-3) 0;
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+}
+
+.settings-loading::before {
+	content: "";
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	border: 2px solid var(--app-border);
+	border-top-color: var(--accent);
+	animation: settings-spin 0.8s linear infinite;
+	flex-shrink: 0;
+}
+
+@keyframes settings-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.archived-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.archived-list li {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	background: var(--hover);
+	border-radius: var(--r-md);
+	padding: var(--sp-2) var(--sp-3);
+}
+
+.archived-info {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.archived-title {
+	font-size: var(--fs-sm);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.archived-path {
+	font-size: var(--fs-xs);
+	color: var(--app-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.archived-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+.archived-toolbar {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin-bottom: var(--sp-4);
+}
+
+.archived-search {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	background: var(--hover);
+	/* Transparent border so its box height matches the bordered dropdowns. */
+	border: 1px solid transparent;
+	border-radius: var(--r-md);
+	padding: var(--sp-2) var(--sp-3);
+	color: var(--app-muted);
+}
+
+.archived-toolbar .mcp-scope-btn {
+	padding: var(--sp-2) var(--sp-3);
+}
+
+.archived-search input {
+	flex: 1;
+	min-width: 0;
+	background: none;
+	border: none;
+	outline: none;
+	color: var(--app-fg);
+	font-size: var(--fs-sm);
+}
+
+.archived-delete-all {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	padding: var(--sp-1) var(--sp-3);
+	font-size: var(--fs-xs);
+}
+
+.archived-group {
+	margin-bottom: var(--sp-4);
+}
+
+.archived-group-header {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	margin-bottom: var(--sp-2);
+	padding: 0 var(--sp-1);
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	color: var(--app-fg);
+}
+
+.archived-group-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.archived-group-count {
+	margin-left: auto;
+	flex-shrink: 0;
+	font-size: var(--fs-xs);
+	font-weight: 400;
+	color: var(--app-muted);
+}
+
+.archived-group-menu {
+	position: relative;
+	flex-shrink: 0;
+}
+
+.archived-group-dropdown {
+	position: absolute;
+	top: calc(100% + 6px);
+	right: 0;
+	z-index: 30;
+	min-width: 190px;
+	background: var(--menu-bg);
+	border: 1px solid var(--menu-border);
+	box-shadow: var(--shadow-2);
+	border-radius: var(--r-md);
+	padding: var(--sp-1);
+}
+
+.archived-group-dropdown-item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: var(--sp-2) var(--sp-3);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-sm);
+	color: var(--app-fg);
+	text-align: left;
+	white-space: nowrap;
+}
+
+.archived-group-dropdown-item:hover {
+	background: var(--hover);
+}
+
+.archived-group-dropdown-item.danger {
+	color: var(--err);
+}
+
+.archived-title {
+	background: none;
+	padding: 0;
+	text-align: left;
+	cursor: pointer;
+}
+
+.archived-title:hover {
+	text-decoration: underline;
+}
+
+.archived-unarchive {
+	flex-shrink: 0;
+	padding: var(--sp-1) var(--sp-3);
+	border-radius: var(--r-md);
+	background: var(--active);
+	font-size: var(--fs-xs);
+	color: var(--app-fg);
+	white-space: nowrap;
+}
+
+.archived-unarchive:hover {
+	filter: brightness(1.08);
+}
+

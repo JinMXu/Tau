@@ -3,11 +3,9 @@
 
 import { ChevronRight } from "lucide-react";
 import {
-  AnimatePresence,
   type HTMLMotionProps,
   motion,
   useReducedMotion,
-  type Variants,
 } from "motion/react";
 import {
   type ButtonHTMLAttributes,
@@ -67,48 +65,6 @@ const LABEL_EXIT_TRANSITION = {
   duration: 0.12,
   ease: EASE_OUT,
 } as const;
-
-const SUBMENU_TRANSITION = {
-  duration: 0.18,
-  ease: EASE_OUT,
-} as const;
-
-const SUBMENU_VARIANTS: Variants = {
-  closed: {
-    opacity: 0,
-    clipPath: "inset(0 0 100% 0 round 8px)",
-    transition: {
-      duration: 0.14,
-      ease: EASE_OUT,
-      staggerChildren: 0.025,
-      staggerDirection: -1,
-    },
-  },
-  open: {
-    opacity: 1,
-    clipPath: "inset(0 0 0% 0 round 8px)",
-    transition: {
-      duration: 0.2,
-      delayChildren: 0.035,
-      ease: EASE_OUT,
-      staggerChildren: 0.045,
-    },
-  },
-};
-
-const SUBMENU_ITEM_VARIANTS: Variants = {
-  closed: {
-    opacity: 0,
-    y: -6,
-    filter: "blur(3px)",
-  },
-  open: {
-    opacity: 1,
-    y: 0,
-    filter: "blur(0px)",
-    transition: SUBMENU_TRANSITION,
-  },
-};
 
 const REDUCED_TRANSITION = {
   duration: 0.16,
@@ -845,14 +801,12 @@ export const AnimatedSidebarMenu = forwardRef<
 
 export const AnimatedSidebarMenuItem = forwardRef<
   HTMLLIElement,
-  HTMLMotionProps<"li">
+  HTMLAttributes<HTMLLIElement>
 >(function AnimatedSidebarMenuItem({ className, ...props }, forwardedRef) {
   return (
-    <motion.li
+    <li
       {...props}
       ref={forwardedRef}
-      layout="position"
-      transition={SPRING_LAYOUT}
       data-slot="sidebar-menu-item"
       className={cn("relative", className)}
     />
@@ -860,7 +814,7 @@ export const AnimatedSidebarMenuItem = forwardRef<
 });
 
 export interface AnimatedSidebarMenuSubProps
-  extends Omit<HTMLMotionProps<"ul">, "children"> {
+  extends Omit<HTMLAttributes<HTMLUListElement>, "children"> {
   open: boolean;
   children?: ReactNode;
 }
@@ -872,46 +826,36 @@ export const AnimatedSidebarMenuSub = forwardRef<
   { open, children, className, ...props },
   forwardedRef,
 ) {
-  const context = useAnimatedSidebar();
   const panel = useAnimatedSidebarPanel();
 
+  if (!open || panel.collapsed) return null;
+
   return (
-    <AnimatePresence initial={false} mode="popLayout">
-      {open && !panel.collapsed ? (
-        <motion.ul
-          {...props}
-          ref={forwardedRef}
-          key="sidebar-submenu"
-          variants={context.reduce ? undefined : SUBMENU_VARIANTS}
-          initial={context.reduce ? false : "closed"}
-          animate={context.reduce ? { opacity: 1 } : "open"}
-          exit={context.reduce ? { opacity: 0 } : "closed"}
-          transition={context.reduce ? { duration: 0.12 } : undefined}
-          data-slot="sidebar-menu-sub"
-          className={cn(
-            "relative mt-1 ml-5 flex min-w-0 flex-col gap-0.5 border-border border-l pl-3",
-            className,
-          )}
-        >
-          {children}
-        </motion.ul>
-      ) : null}
-    </AnimatePresence>
+    <ul
+      {...props}
+      ref={forwardedRef}
+      data-slot="sidebar-menu-sub"
+      className={cn(
+        "relative mt-1 ml-5 flex min-w-0 flex-col gap-0.5 border-border border-l pl-3",
+        className,
+      )}
+    >
+      {children}
+    </ul>
   );
 });
 
 export const AnimatedSidebarMenuSubItem = forwardRef<
   HTMLLIElement,
-  HTMLMotionProps<"li">
+  HTMLAttributes<HTMLLIElement>
 >(function AnimatedSidebarMenuSubItem(
   { className, ...props },
   forwardedRef,
 ) {
   return (
-    <motion.li
+    <li
       {...props}
       ref={forwardedRef}
-      variants={SUBMENU_ITEM_VARIANTS}
       data-slot="sidebar-menu-sub-item"
       className={cn("relative min-w-0", className)}
     />
@@ -1108,20 +1052,16 @@ export function AnimatedSidebarMenuButton({
           {badge}
         </span>
       ) : null}
-      {ariaExpanded !== undefined ? (
-        <motion.span
+      {ariaExpanded !== undefined && !panel.collapsed ? (
+        <span
           aria-hidden="true"
-          initial={false}
-          animate={{
-            opacity: panel.collapsed ? 0 : 1,
-            rotate: ariaExpanded ? 90 : 0,
-            x: panel.collapsed ? 4 : 0,
-          }}
-          transition={context.reduce ? { duration: 0 } : SPRING_LAYOUT}
-          className="relative z-10 grid size-4 shrink-0 place-items-center text-muted-foreground"
+          className={cn(
+            "relative z-10 grid size-4 shrink-0 place-items-center text-muted-foreground",
+            ariaExpanded && "rotate-90",
+          )}
         >
           <ChevronRight className="size-3.5" />
-        </motion.span>
+        </span>
       ) : null}
     </>
   );

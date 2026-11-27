@@ -1,0 +1,485 @@
+/* ---------------------------------------------------------------------------
+ * Tau (Pi GUI) 鈥?Unified Warm Minimalism design system.
+ * Warm stone/paper surfaces in Light, warm obsidian in Dark, anchored by
+ * Tau's signature Orbital Terracotta accent (#c85a32 / #e58055) from the
+ * logo. Chrome and chat content share the exact same color scale tokens.
+ * ------------------------------------------------------------------------- */
+
+:root {
+	--font-sans:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei",
+		sans-serif;
+	--font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Liberation Mono", monospace;
+	--radius: 14px;
+	--titlebar-h: 46px;
+	--chat-max-width: 760px;
+	--ousia-chat-font-size: 14px;
+	--ousia-chat-line-height: 1.65;
+
+	/* message spacing */
+	--chat-spacing: 1.25rem;
+	--chat-spacing-tool: 0.35rem;
+	--chat-gutter: 24px;
+
+	/* surface tokens 鈥?light (Mist default) */
+	--app-bg: #f5f2ed;
+	--app-fg: #1f1d1a;
+	--app-muted: #686259;
+	--app-border: rgba(38, 34, 28, 0.09);
+	--sidebar-bg: #efece6;
+	--sidebar-fg: #1f1d1a;
+	--sidebar-muted: #6d665d;
+	--sidebar-border: rgba(38, 34, 28, 0.085);
+	--sidebar-hover: rgba(38, 34, 28, 0.048);
+	--sidebar-active: #ffffff;
+	--sidebar-active-shadow:
+		0 1px 2px rgba(38, 34, 28, 0.06), 0 4px 12px -4px rgba(38, 34, 28, 0.1),
+		inset 0 1px 0 rgba(255, 255, 255, 0.8);
+	--panel-bg: #faf8f5;
+	--card-bg: #ffffff;
+	--card-border: rgba(38, 34, 28, 0.095);
+	--input-bg: #ffffff;
+	--hover: rgba(38, 34, 28, 0.045);
+	--active: rgba(38, 34, 28, 0.08);
+	--accent: #c85a32;
+	--accent-hover: #b24c27;
+	--accent-soft: rgba(200, 90, 50, 0.11);
+	--accent-fg: #ffffff;
+	--user-bubble: #efebe3;
+	--code-bg: #f5f2ec;
+	--tool-bg: #f4f1eb;
+	--tool-border: rgba(38, 34, 28, 0.09);
+	--ok: #2d7a4d;
+	--err: #c24136;
+	--err-bg: #fbeae7;
+	--warn: #b87a28;
+	--selection: rgba(200, 90, 50, 0.18);
+	--composer-shadow:
+		0 1px 2px rgba(38, 34, 28, 0.05), 0 10px 28px -12px rgba(38, 34, 28, 0.16),
+		inset 0 1px 0 rgba(255, 255, 255, 0.8);
+	--menu-bg: #fffdfb;
+	--menu-border: rgba(38, 34, 28, 0.1);
+	--scrollbar-thumb: rgba(38, 34, 28, 0.16);
+
+	/* --- semantic tokens --- */
+	--text-1: var(--app-fg);
+	--text-2: #686259;
+	--text-3: #968f84;
+	--surface-0: var(--panel-bg);
+	--surface-1: var(--card-bg);
+	--surface-2: var(--menu-bg);
+	--border-1: var(--app-border);
+	--border-2: var(--card-border);
+	--status-ok: #2d7a4d;
+	--status-run: var(--accent);
+	--status-warn: var(--warn);
+	--status-err: var(--err);
+	--link: var(--accent);
+
+	/* type scale */
+	--fs-xs: 11px;
+	--fs-sm: 12.5px;
+	--fs-md: 14px;
+	--fs-lg: 16px;
+	--fs-xl: 20px;
+
+	/* spacing scale (4px base) */
+	--sp-1: 4px;
+	--sp-2: 8px;
+	--sp-3: 12px;
+	--sp-4: 16px;
+	--sp-5: 24px;
+	--sp-6: 32px;
+
+	/* radii */
+	--r-sm: 6px;
+	--r-md: 9px;
+	--r-lg: 14px;
+
+	/* elevation */
+	--shadow-1: 0 1px 2px rgba(38, 34, 28, 0.05), 0 3px 8px -4px rgba(38, 34, 28, 0.1);
+	--shadow-2: 0 8px 30px -10px rgba(38, 34, 28, 0.22);
+
+	/* motion */
+	--ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+	--dur: 150ms;
+
+	/* ----------------------------------------------------------------------
+	 * Content rendering tokens 鈥?unified onto Tau's warm neutral + orbital
+	 * terracotta scale so the chat area seamlessly matches the app chrome.
+	 * -------------------------------------------------------------------- */
+	--dsh-bg-base: var(--panel-bg);
+	--dsh-bg-layer: var(--card-bg);
+	--dsh-fg-primary: var(--app-fg);
+	--dsh-fg-secondary: #5c564d;
+	--dsh-fg-tertiary: #756e64;
+	--dsh-fg-caption: #968f84;
+	--dsh-brand: var(--accent);
+	--dsh-brand-hover: var(--accent-hover);
+	--dsh-code-block: var(--code-bg);
+	--dsh-code-banner: #ede9e0;
+	--dsh-inline-code: #ede8df;
+	--dsh-bubble: var(--user-bubble);
+	--dsh-border-l1: rgba(38, 34, 28, 0.06);
+	--dsh-border-l2: rgba(38, 34, 28, 0.1);
+	--dsh-border-l3: rgba(38, 34, 28, 0.14);
+	--dsh-ok: var(--ok);
+	--dsh-err: var(--err);
+	--dsh-warn: var(--warn);
+	--dsh-font-code:
+		"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier,
+		"PingFang SC", "Microsoft YaHei", monospace;
+	/* markdown typography 鈥?16/28 base expressed in em so the user's
+	 * font-size setting scales it proportionally. */
+	--md-base-size: calc(var(--ousia-chat-font-size) * 16 / 14);
+	--md-line-height: calc(var(--ousia-chat-line-height) * 1.0606); /* 28/16 @1.65 */
+	--md-h1: 700 1.5em/1.4167em var(--chat-font, var(--font-sans));
+	--md-h2: 700 1.375em/1.4545em var(--chat-font, var(--font-sans));
+	--md-h3: 700 1.25em/1.5em var(--chat-font, var(--font-sans));
+	--md-h4: 600 1em/var(--md-line-height) var(--chat-font, var(--font-sans));
+	--md-base: 400 1em/var(--md-line-height) var(--chat-font, var(--font-sans));
+	--md-base-strong: 600 1em/var(--md-line-height) var(--chat-font, var(--font-sans));
+	--md-code-inline: 400 0.875em/1.4 var(--dsh-font-code);
+	--md-code-block: 400 13px/22px var(--dsh-font-code);
+	--md-code-block-small: 400 12px/18px var(--dsh-font-code);
+	--md-table: 400 15px/25px var(--chat-font, var(--font-sans));
+	--md-table-head: 500 15px/25px var(--chat-font, var(--font-sans));
+	--dsh-xs: 400 13px/20px var(--chat-font, var(--font-sans));
+	/* motion */
+	--dsh-ease: cubic-bezier(0.4, 0, 0.2, 1);
+	--dsh-dur: 0.2s;
+
+	/* legacy fenced code block tokens */
+	--cb-bg: #29261f;
+	--cb-header-bg: #34302a;
+	--cb-fg: #e6e0d2;
+	--cb-border: #3a362e;
+	--cb-muted: #b7b0a1;
+}
+
+html[data-theme="dark"] {
+	--app-bg: #151412;
+	--app-fg: #ece8e0;
+	--app-muted: #989186;
+	--app-border: rgba(255, 248, 238, 0.085);
+	--sidebar-bg: #161513;
+	--sidebar-fg: #ece8e0;
+	--sidebar-muted: #8a8378;
+	--sidebar-border: rgba(255, 248, 238, 0.08);
+	--sidebar-hover: rgba(255, 248, 238, 0.055);
+	--sidebar-active: #272521;
+	--sidebar-active-shadow:
+		0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 248, 238, 0.05);
+	--panel-bg: #1c1b18;
+	--card-bg: #24221e;
+	--card-border: rgba(255, 248, 238, 0.09);
+	--input-bg: #201e1b;
+	--hover: rgba(255, 248, 238, 0.055);
+	--active: rgba(255, 248, 238, 0.095);
+	--accent: #e58055;
+	--accent-hover: #ee936b;
+	--accent-soft: rgba(229, 128, 85, 0.16);
+	--accent-fg: #181411;
+	--user-bubble: #2a2723;
+	--code-bg: #151412;
+	--tool-bg: #201e1b;
+	--tool-border: rgba(255, 248, 238, 0.085);
+	--ok: #58b87e;
+	--err: #e06c60;
+	--err-bg: #3a2220;
+	--warn: #dda550;
+	--selection: rgba(229, 128, 85, 0.24);
+	--composer-shadow:
+		0 0 0 1px rgba(0, 0, 0, 0.45), 0 12px 32px -12px rgba(0, 0, 0, 0.75),
+		inset 0 1px 0 rgba(255, 248, 238, 0.06);
+	--menu-bg: #262420;
+	--menu-border: rgba(255, 248, 238, 0.11);
+	--scrollbar-thumb: rgba(255, 248, 238, 0.15);
+
+	/* semantic token overrides 鈥?dark */
+	--text-2: #a39d93;
+	--text-3: #736d64;
+	--status-ok: #58b87e;
+	--status-run: var(--accent);
+	--shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+	--shadow-2: 0 8px 30px -10px rgba(0, 0, 0, 0.65);
+	--cb-bg: #151412;
+	--cb-header-bg: #1f1d1a;
+	--cb-fg: #ece8e0;
+	--cb-border: #2b2924;
+	--cb-muted: #918a80;
+
+	/* Content tokens 鈥?dark (Warm Obsidian) */
+	--dsh-bg-base: var(--panel-bg);
+	--dsh-bg-layer: var(--card-bg);
+	--dsh-fg-primary: var(--app-fg);
+	--dsh-fg-secondary: #cdc7bd;
+	--dsh-fg-tertiary: #a39d93;
+	--dsh-fg-caption: #7c766c;
+	--dsh-brand: var(--accent);
+	--dsh-brand-hover: var(--accent-hover);
+	--dsh-code-block: var(--code-bg);
+	--dsh-code-banner: #1f1d1a;
+	--dsh-inline-code: #2a2723;
+	--dsh-bubble: var(--user-bubble);
+	--dsh-border-l1: rgba(255, 248, 238, 0.06);
+	--dsh-border-l2: rgba(255, 248, 238, 0.11);
+	--dsh-border-l3: rgba(255, 248, 238, 0.16);
+	--dsh-ok: var(--ok);
+	--dsh-err: var(--err);
+	--dsh-warn: var(--warn);
+}
+
+/* --- color scales (light) --- */
+html[data-color-scale="paper"] {
+	--app-bg: #f4f4ec;
+	--panel-bg: #fbfbf5;
+	--menu-bg: #fdfdf8;
+	--sidebar-bg: #eeeee5;
+	--sidebar-active: #ffffff;
+	--user-bubble: #ecece0;
+	--code-bg: #f4f4eb;
+	--tool-bg: #f3f3ea;
+	--dsh-code-banner: #ebebe0;
+	--dsh-inline-code: #eaeae0;
+	--dsh-border-l1: rgba(60, 55, 35, 0.055);
+	--dsh-border-l2: rgba(60, 55, 35, 0.11);
+	--dsh-border-l3: rgba(60, 55, 35, 0.15);
+}
+html[data-color-scale="sand"] {
+	--app-bg: #f2ede5;
+	--panel-bg: #faf6f0;
+	--menu-bg: #fcf9f4;
+	--sidebar-bg: #ebe5dc;
+	--sidebar-active: #ffffff;
+	--user-bubble: #eae2d7;
+	--code-bg: #f3ede4;
+	--tool-bg: #f2ece3;
+	--dsh-code-banner: #eae2d7;
+	--dsh-inline-code: #eae2d6;
+	--dsh-border-l1: rgba(80, 60, 40, 0.055);
+	--dsh-border-l2: rgba(80, 60, 40, 0.11);
+	--dsh-border-l3: rgba(80, 60, 40, 0.15);
+}
+html[data-color-scale="gray"] {
+	--app-bg: #f4f4f4;
+	--panel-bg: #fafafa;
+	--menu-bg: #ffffff;
+	--sidebar-bg: #ececec;
+	--sidebar-active: #ffffff;
+	--user-bubble: #ebebeb;
+	--code-bg: #f4f4f4;
+	--tool-bg: #f3f3f3;
+	--dsh-code-banner: #eaeaea;
+	--dsh-inline-code: #ededed;
+	--dsh-border-l1: rgba(0, 0, 0, 0.055);
+	--dsh-border-l2: rgba(0, 0, 0, 0.1);
+	--dsh-border-l3: rgba(0, 0, 0, 0.14);
+}
+html[data-color-scale="forest"] {
+	--app-bg: #f1f5f0;
+	--panel-bg: #f8faf7;
+	--menu-bg: #fbfdf9;
+	--sidebar-bg: #e8eee6;
+	--sidebar-active: #ffffff;
+	--user-bubble: #e5ece2;
+	--code-bg: #eff4ed;
+	--tool-bg: #eff4ed;
+	--accent: #2f734b;
+	--accent-hover: #255d3c;
+	--accent-soft: rgba(47, 115, 75, 0.12);
+	--selection: rgba(47, 115, 75, 0.18);
+	--dsh-code-banner: #e5ece3;
+	--dsh-inline-code: #e3e9df;
+	--dsh-border-l1: rgba(40, 60, 35, 0.055);
+	--dsh-border-l2: rgba(40, 60, 35, 0.11);
+	--dsh-border-l3: rgba(40, 60, 35, 0.15);
+}
+html[data-color-scale="ocean"] {
+	--app-bg: #f0f4f7;
+	--panel-bg: #f7fafc;
+	--menu-bg: #fafcfd;
+	--sidebar-bg: #e7edf1;
+	--sidebar-active: #ffffff;
+	--user-bubble: #e4ecf1;
+	--code-bg: #eef3f6;
+	--tool-bg: #eef3f6;
+	--accent: #2f6b94;
+	--accent-hover: #24577a;
+	--accent-soft: rgba(47, 107, 148, 0.12);
+	--selection: rgba(47, 107, 148, 0.18);
+	--dsh-code-banner: #e3ebf0;
+	--dsh-inline-code: #e0e9ee;
+	--dsh-border-l1: rgba(30, 60, 80, 0.055);
+	--dsh-border-l2: rgba(30, 60, 80, 0.11);
+	--dsh-border-l3: rgba(30, 60, 80, 0.15);
+}
+
+/* --- color scales (dark) --- */
+html[data-theme="dark"][data-color-scale="paper"] {
+	--app-bg: #151512;
+	--panel-bg: #1c1c18;
+	--card-bg: #24241f;
+	--input-bg: #20201b;
+	--menu-bg: #262621;
+	--sidebar-bg: #161613;
+	--sidebar-active: #282822;
+	--user-bubble: #2b2b25;
+	--code-bg: #151512;
+	--tool-bg: #20201b;
+	--dsh-code-banner: #20201a;
+	--dsh-inline-code: #272721;
+}
+html[data-theme="dark"][data-color-scale="sand"] {
+	--app-bg: #171411;
+	--panel-bg: #1f1b17;
+	--card-bg: #28231e;
+	--input-bg: #221e1a;
+	--menu-bg: #2a241f;
+	--sidebar-bg: #181512;
+	--sidebar-active: #2c2620;
+	--user-bubble: #2f2923;
+	--code-bg: #161310;
+	--tool-bg: #221e1a;
+	--dsh-code-banner: #231e19;
+	--dsh-inline-code: #2a241e;
+}
+html[data-theme="dark"][data-color-scale="gray"] {
+	--app-bg: #141414;
+	--panel-bg: #1b1b1b;
+	--card-bg: #242424;
+	--input-bg: #202020;
+	--menu-bg: #262626;
+	--sidebar-bg: #151515;
+	--sidebar-active: #282828;
+	--user-bubble: #2a2a2a;
+	--code-bg: #141414;
+	--tool-bg: #202020;
+	--dsh-code-banner: #212121;
+	--dsh-inline-code: #272727;
+}
+html[data-theme="dark"][data-color-scale="forest"] {
+	--app-bg: #121613;
+	--panel-bg: #181d19;
+	--card-bg: #202621;
+	--input-bg: #1c221d;
+	--menu-bg: #222923;
+	--sidebar-bg: #131714;
+	--sidebar-active: #242c25;
+	--user-bubble: #262f27;
+	--code-bg: #121613;
+	--tool-bg: #1c221d;
+	--accent: #6bbf8a;
+	--accent-hover: #7fd09d;
+	--accent-soft: rgba(107, 191, 138, 0.16);
+	--accent-fg: #101913;
+	--selection: rgba(107, 191, 138, 0.24);
+	--dsh-code-banner: #1d241e;
+	--dsh-inline-code: #232b24;
+	--dsh-border-l1: rgba(220, 255, 220, 0.055);
+	--dsh-border-l2: rgba(220, 255, 220, 0.1);
+	--dsh-border-l3: rgba(220, 255, 220, 0.15);
+}
+html[data-theme="dark"][data-color-scale="ocean"] {
+	--app-bg: #111518;
+	--panel-bg: #171c20;
+	--card-bg: #1f262b;
+	--input-bg: #1b2126;
+	--menu-bg: #21282e;
+	--sidebar-bg: #13171a;
+	--sidebar-active: #222a30;
+	--user-bubble: #242d33;
+	--code-bg: #111619;
+	--tool-bg: #1b2126;
+	--accent: #6eb0de;
+	--accent-hover: #83bfe8;
+	--accent-soft: rgba(110, 176, 222, 0.16);
+	--accent-fg: #0f161b;
+	--selection: rgba(110, 176, 222, 0.24);
+	--dsh-code-banner: #1c2329;
+	--dsh-inline-code: #212930;
+	--dsh-border-l1: rgba(200, 230, 255, 0.055);
+	--dsh-border-l2: rgba(200, 230, 255, 0.1);
+	--dsh-border-l3: rgba(200, 230, 255, 0.15);
+}
+
+/* --- density --- */
+html[data-density="compact"] {
+	--chat-spacing: 0.9rem;
+	--chat-spacing-tool: 0.2rem;
+}
+html[data-density="relaxed"] {
+	--chat-spacing: 1.75rem;
+	--chat-spacing-tool: 0.5rem;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	font-family: var(--font-sans);
+	font-size: var(--ousia-chat-font-size);
+	background: var(--app-bg);
+	color: var(--app-fg);
+	overflow: hidden;
+}
+
+button {
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: none;
+	cursor: pointer;
+}
+
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+input,
+select,
+textarea {
+	font: inherit;
+	color: inherit;
+}
+
+::selection {
+	background: var(--selection);
+}
+
+.app {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.shell {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+/* Chat panel stays mounted while the settings view is open so the composer
+ * draft (text + attachments) survives the round-trip. */
+.chat-area-shell {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	/* Match the chat background so no seam shows between the sidebar edge
+	   and the chat (e.g. via the resizer / sub-pixel rounding). */
+	background: var(--dsh-bg-base);
+}
+
+.chat-area-shell.hidden {
+	display: none;
+}
+

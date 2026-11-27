@@ -1,0 +1,1609 @@
+/* ===========================================================================
+ * Percho-ported UI: folded meta groups, todo panel, turn diff rows,
+ * diff sidebar. Colors map onto the tau design tokens (light + dark).
+ * ----------------------------------------------------------------------- */
+
+:root {
+	--diff-add: #2d7a4d;
+	--diff-add-bg: rgba(45, 122, 77, 0.085);
+	--diff-add-gutter: rgba(45, 122, 77, 0.13);
+	--diff-del: #c24136;
+	--diff-del-bg: rgba(194, 65, 54, 0.075);
+	--diff-del-gutter: rgba(194, 65, 54, 0.12);
+	--todo-green: #2d7a4d;
+}
+
+html[data-theme="dark"] {
+	--diff-add: #58b87e;
+	--diff-add-bg: rgba(88, 184, 126, 0.09);
+	--diff-add-gutter: rgba(88, 184, 126, 0.14);
+	--diff-del: #e06c60;
+	--diff-del-bg: rgba(224, 108, 96, 0.09);
+	--diff-del-gutter: rgba(224, 108, 96, 0.13);
+	--todo-green: #58b87e;
+}
+
+/* --- layout: chat column + push diff sidebar --- */
+
+.chat-main-row {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	align-items: stretch;
+}
+
+.chat-col {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	position: relative;
+}
+
+/* --- meta group (folded thinking + tool calls) --- */
+
+.meta-group {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	/* percho -mb-4: folded rows keep an 8px visual gap to the following text */
+	margin-bottom: calc(0.5rem - var(--chat-spacing));
+}
+
+.meta-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 3px 6px;
+	margin-left: -6px;
+	border: none;
+	background: none;
+	border-radius: 8px;
+	cursor: pointer;
+	color: var(--text-2);
+	font-size: var(--fs-sm);
+	line-height: 1.5;
+	text-align: left;
+	min-height: 24px;
+	transition:
+		background 140ms ease,
+		color 140ms ease;
+}
+
+.meta-head:hover {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.meta-head:focus-visible {
+	outline: 2px solid var(--selection);
+	outline-offset: -2px;
+}
+
+.meta-summary-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 10px;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.meta-seg {
+	flex: none;
+}
+
+.meta-seg::after {
+	content: "路";
+	margin-left: 10px;
+	color: var(--text-3);
+}
+
+.meta-seg:last-child::after {
+	content: none;
+}
+
+/* live header: thinking-orb + label + latest activity */
+
+.meta-label {
+	flex: none;
+	font-size: 14px;
+	line-height: 14px;
+	font-weight: 700;
+	color: var(--status-run);
+	transition: color 140ms ease;
+}
+
+/* --- auto-retry chip锛坧i auto-retry 閫€閬跨獥鍙ｇ殑瀹炴椂鎸囩ず锛?--- */
+
+.auto-retry .auto-retry-count {
+	flex: none;
+	margin-left: 8px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.auto-retry .auto-retry-clock {
+	flex: none;
+	margin-left: 6px;
+	font-size: 12px;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.auto-retry .auto-retry-error {
+	display: block;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: 12px;
+	line-height: 24px;
+	color: var(--text-3);
+	mask-image: none;
+}
+
+.meta-head:hover .meta-label {
+	color: var(--text-1);
+}
+
+/* 棰勮琛屽涓伙細鍥哄畾 24px 楂?+ 涓婁笅娓愰殣锛屾椿鍔ㄨ浠庝腑鍚戜笂婊戣繃锛坧ercho 鍚屾锛?*/
+.meta-preview {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	height: 24px;
+	mask-image: linear-gradient(to bottom, transparent, #000 20%, #000 80%, transparent);
+}
+
+/* --- live preview ticker锛堢Щ妞嶈嚜 Percho PreviewTicker锛?--- */
+
+.preview-ticker {
+	position: relative;
+	width: 100%;
+	height: 24px;
+	overflow: hidden;
+	color: var(--text-3);
+	font-size: 13px;
+}
+
+.preview-ticker-empty {
+	min-height: 24px;
+}
+
+.preview-row-host {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+}
+
+.preview-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+	min-height: 14px;
+	line-height: 14px;
+	white-space: nowrap;
+}
+
+.preview-name {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	line-height: 14px;
+	font-weight: 600;
+	color: var(--status-run);
+}
+
+/* --- streaming marquee锛坱ail-follow锛?--- */
+
+.marquee-viewport {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	white-space: nowrap;
+	mask-image: linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
+}
+
+.marquee-track {
+	min-width: 0;
+}
+
+.marquee-track.w-max {
+	width: max-content;
+}
+
+.marquee-text {
+	display: block;
+}
+
+.marquee-text.truncate {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* --- 娲诲姩鍒囨崲涓婃粦鍔ㄧ敾锛堟椂闀块渶涓?PreviewTicker 鐨?ANIMATION_MS 鍚屾锛?--- */
+
+.preview-slide-in {
+	animation: preview-slide-in 0.32s ease-out;
+}
+
+.preview-slide-out {
+	animation: preview-slide-out 0.28s ease-in forwards;
+}
+
+@keyframes preview-slide-in {
+	from {
+		transform: translateY(100%) scale(0.97);
+		opacity: 0;
+		filter: blur(1.5px);
+	}
+	to {
+		transform: translateY(0) scale(1);
+		opacity: 1;
+		filter: blur(0);
+	}
+}
+
+@keyframes preview-slide-out {
+	from {
+		transform: translateY(0) scale(1);
+		opacity: 1;
+		filter: blur(0);
+	}
+	to {
+		transform: translateY(-100%) scale(0.97);
+		opacity: 0;
+		filter: blur(1.5px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.preview-slide-in,
+	.preview-slide-out {
+		animation: none;
+	}
+}
+
+/* dots: one per call, running dot breathes */
+
+.meta-dots {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 0;
+	margin-bottom: 2px;
+	flex-wrap: wrap;
+}
+
+.meta-dot {
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: var(--text-3);
+	opacity: 0.8;
+}
+
+/* 杩愯涓?= 绌哄績鐐癸紝鍙懠鍚?opacity锛坧ercho globals.css:318-331 .meta-dot-running + meta-dot-breathe锛?
+   0%/100% opacity 1锛?0% opacity 0.35锛夈€俻i-gui 鍘熸潵鏄?scale(.85鈫?.15) + opacity(.55鈫?) 鐨勭缉鏀捐剦鍔紱
+   灏哄/鎻忚竟瀹藉害涔熷榻?percho锛?px锛坔-1 w-1锛屽師鏈凡鏄?4px锛? 1px 鎻忚竟锛堝師 1.2px锛夈€傛弿杈归鑹蹭繚鐣?
+   pi-gui 鐨?--status-run锛坧ercho 鐢?ink-dim锛宲i-gui 鎶?ink-dim 鏄犲皠鎴愯繍琛屼腑钃濓級銆?*/
+.meta-dot.running {
+	background: none;
+	border: 1px solid var(--status-run);
+	opacity: 1;
+	animation: meta-dot-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes meta-dot-breathe {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.meta-dot.running {
+		animation: none;
+	}
+}
+
+/* 鎶樺彔缁勫睍寮€/鏀惰捣锛氱湡瀹為珮搴﹁繃娓★紙percho globals.css:873-891 .drawer-details + ::details-content锛?
+   height 0.28s cubic-bezier(0.16, 1, 0.3, 1)锛夈€俻i-gui 鐢ㄧ瓑浠风殑 grid-template-rows 0fr鈫?fr
+   锛堝悓 .todo-body-wrap 鎵嬫硶锛學ebView2 鏃犻渶渚濊禆 Chromium 131 鐨?calc-size锛夈€?
+   .meta-group 浠嶆槸 flex column gap 4px锛屼細缁?0 楂樺害鐨勫唴瀹圭洅涔熺暀 4px锛屾晠鐢?-4px 鎶垫秷锛屽睍寮€鏃堕殢鎶藉眽鍚屾鍥?0銆?*/
+.meta-body-wrap {
+	display: grid;
+	grid-template-rows: 0fr;
+	margin-top: -4px;
+	transition:
+		grid-template-rows 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+		margin-top 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.meta-body-wrap.open {
+	grid-template-rows: 1fr;
+	margin-top: 0;
+}
+
+/* 瑁佸壀灞?= grid item锛氶殢杞ㄩ亾 0鈫抋uto 鎾戝紑锛屾湭灞曞紑鐨勯儴鍒嗚 overflow 瑁佹帀 */
+.meta-body {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 4px 0 2px;
+	overflow: hidden;
+	min-height: 0;
+}
+
+/* percho globals.css:888-892 鍚屾锛歳educed motion 涓嬩笉鍋氶珮搴﹁繃娓?*/
+@media (prefers-reduced-motion: reduce) {
+	.meta-body-wrap {
+		transition: none;
+	}
+}
+
+/* --- todo panel (floating task list) --- */
+
+.todo-panel {
+	position: absolute;
+	top: 12px;
+	right: 16px;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	width: fit-content;
+	max-width: 280px;
+	background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
+	border: 1px solid var(--border-1);
+	border-radius: 12px;
+	box-shadow:
+		0 1px 2px rgba(0, 0, 0, 0.05),
+		0 8px 24px -12px rgba(0, 0, 0, 0.18);
+}
+
+.todo-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 8px 12px;
+	border: none;
+	background: none;
+	cursor: pointer;
+	border-radius: 12px;
+	color: var(--text-1);
+	font-size: var(--fs-sm);
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.todo-title {
+	flex: none;
+}
+
+.todo-count {
+	flex: none;
+	color: var(--text-3);
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+}
+
+.todo-ring {
+	flex: none;
+}
+
+.todo-ring-track {
+	stroke: var(--border-1);
+}
+
+.todo-ring-fill {
+	stroke: var(--todo-green);
+	transition: stroke-dashoffset 500ms ease-out;
+}
+
+.todo-chev {
+	flex: none;
+	color: var(--text-3);
+	transition: transform 200ms ease;
+}
+
+.todo-chev.open {
+	transform: rotate(180deg);
+}
+
+.todo-breath-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--text-3);
+	opacity: 0.5;
+}
+
+.todo-panel[data-has-active] .todo-breath-dot {
+	background: var(--todo-green);
+	opacity: 1;
+	animation: todo-breath 2.2s ease-in-out infinite;
+}
+
+@keyframes todo-breath {
+	0%,
+	100% {
+		transform: scale(0.8);
+		opacity: 0.5;
+	}
+	50% {
+		transform: scale(1.1);
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.todo-panel[data-has-active] .todo-breath-dot {
+		animation: none;
+	}
+}
+
+.todo-body-wrap {
+	display: grid;
+	grid-template-rows: 0fr;
+	opacity: 0;
+	pointer-events: none;
+	width: 100%;
+	transition: all 300ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.todo-body-wrap.open {
+	grid-template-rows: 1fr;
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.todo-body-clip {
+	overflow: hidden;
+}
+
+.todo-list {
+	list-style: none;
+	margin: 0;
+	padding: 4px 8px 10px;
+	max-height: 288px;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.todo-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 3px 6px;
+	border-radius: 7px;
+	font-size: var(--fs-sm);
+	line-height: 1.45;
+	color: var(--text-1);
+}
+
+.todo-row:hover {
+	background: var(--hover);
+}
+
+.todo-mark {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 15px;
+	height: 18px;
+}
+
+.todo-row.completed .todo-mark {
+	color: var(--todo-green);
+}
+
+/* 瀹屾垚瀵瑰嬀鎻忚竟缁樺埗锛坧ercho globals.css:278-288 .todo-check-path + todo-check-draw + 309-312 reduced motion锛夛細
+   鍙湪鍕炬柊鎸傝浇锛堣棣栨鍙樻垚 completed锛夋椂鎾竴娆★紱dash 闀垮害鎸?pi-gui 鍕惧舰璺緞闀垮彇鍊?
+   锛坉="M20 6 9 17l-5-5" 鈮?22.6锛屽彇 23锛沺ercho 鐨?viewBox 0 0 16 16 鍕惧舰闀?16锛屾晠涓よ竟鏁板€间笉鍚岋級锛?
+   鍏抽敭甯?鏃堕暱/缂撳姩涓?percho 涓€鑷淬€?*/
+.todo-check-path {
+	stroke-dasharray: 23;
+	stroke-dashoffset: 23;
+	animation: todo-check-draw 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.05s forwards;
+}
+
+@keyframes todo-check-draw {
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.todo-check-path {
+		animation: none;
+		stroke-dashoffset: 0;
+	}
+}
+
+.todo-row.completed .todo-text {
+	text-decoration: line-through;
+	color: var(--text-3);
+}
+
+.todo-row.in_progress .todo-text {
+	color: var(--text-1);
+}
+
+.todo-row.pending .todo-text {
+	color: var(--text-2);
+}
+
+.todo-circle {
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	border: 1.6px solid var(--text-3);
+	opacity: 0.7;
+}
+
+.todo-spinner {
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	border: 1.8px solid var(--todo-green);
+	border-top-color: transparent;
+	animation: meta-orb-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.todo-spinner {
+		animation: none;
+		border-top-color: var(--todo-green);
+	}
+}
+
+/* --- turn diff row (timer + files chip at turn end) --- */
+
+.turn-diff,
+.turn-diff-plain {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	margin-top: -6px;
+}
+
+.turn-diff-plain {
+	align-items: flex-start;
+}
+
+/* chip 杩涘満 pop锛坧ercho globals.css:987-1002 .turn-diff-enter + turn-diff-in锛夛細
+   涓婃诞 6px + scale 0.97 + 鍘绘ā绯婏紝0.42s 甯﹀洖寮硅繃鍐茬殑缂撳姩锛涚敱 MessageList 浼?entering 瑙﹀彂锛?
+   TurnDiffRow 鐨勬渶澶栧眰锛?turn-diff / .turn-diff-plain锛夋寕杩欎釜绫汇€?*/
+.turn-diff-enter {
+	animation: turn-diff-in 0.42s cubic-bezier(0.34, 1.35, 0.64, 1) both;
+}
+
+@keyframes turn-diff-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.97);
+		filter: blur(1px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+		filter: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.turn-diff-enter {
+		animation: none;
+	}
+}
+
+.turn-diff-head {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: fit-content;
+	max-width: 100%;
+	padding: 3px 8px;
+	margin-left: -8px;
+	border: none;
+	background: none;
+	border-radius: 8px;
+	cursor: pointer;
+	color: var(--text-3);
+	font-size: var(--fs-xs);
+	line-height: 1.5;
+	transition:
+		background 140ms ease,
+		color 140ms ease;
+}
+
+.turn-diff-head:hover {
+	background: var(--hover);
+	color: var(--text-2);
+}
+
+.turn-diff-timer {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+}
+
+/* 杩愯涓暟瀛楀懠鍚革細percho globals.css:952-957 .turn-diff-timer-live .turn-diff-timer-num
+   涓?2.2s锛坧i-gui 鍘?2s锛夛紱骞呭害娌跨敤 pi-gui 鐨?0.65鈫?锛坧ercho 鏄?1鈫?.45锛屼笖 live 鎬佸彟鎹?ink-dim 棰滆壊锛?
+   杩欎袱鐐规湭鍦ㄦ湰娆¤寖鍥村唴鏀瑰姩锛夈€?*/
+.turn-diff-timer-live .turn-diff-timer-num {
+	animation: turn-timer-breathe 2.2s ease-in-out infinite;
+}
+
+@keyframes turn-timer-breathe {
+	0%,
+	100% {
+		opacity: 0.65;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+.turn-diff-sep {
+	color: var(--text-3);
+	opacity: 0.6;
+}
+
+.turn-diff-title {
+	color: var(--text-2);
+}
+
+.turn-diff-stat {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.turn-diff-added {
+	color: var(--diff-add);
+}
+
+.turn-diff-removed {
+	color: var(--diff-del);
+}
+
+.turn-diff-chev {
+	display: inline-flex;
+	color: var(--text-3);
+}
+
+.turn-diff-chev svg {
+	transition: transform 180ms ease;
+}
+
+.turn-diff-chev svg.open {
+	transform: rotate(180deg);
+}
+
+.turn-diff-files {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding-left: 14px;
+}
+
+.turn-diff-file {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 8px;
+	width: fit-content;
+	max-width: 100%;
+	padding: 2px 8px;
+	margin-left: -8px;
+	border: none;
+	background: none;
+	border-radius: 7px;
+	cursor: pointer;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	transition:
+		background 140ms ease,
+		color 140ms ease;
+}
+
+.turn-diff-file:hover {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.turn-diff-path {
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+/* --- diff sidebar (push column) --- */
+
+.diff-sidebar {
+	position: relative;
+	flex: none;
+	width: 0;
+	overflow: hidden;
+	align-self: stretch;
+	background: var(--sidebar-bg);
+	border-left: 1px solid var(--border-1);
+	/* The open width comes from the component's inline style (user-resizable,
+	   persisted); the transition animates the 0 鈫?width open. */
+	transition: width 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* While dragging, the width follows the pointer every frame 鈥?a transition
+   would make the panel lag behind the cursor. */
+.diff-sidebar.resizing {
+	transition: none;
+}
+
+/* Left-edge drag handle. Sits over the border; widens when dragged left. */
+.diff-resizer {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: -2px;
+	width: 5px;
+	cursor: col-resize;
+	z-index: 6;
+	transition: background var(--dur) var(--ease);
+}
+
+.diff-resizer:hover,
+.diff-sidebar.resizing .diff-resizer {
+	background: color-mix(in srgb, var(--app-muted) 26%, transparent);
+}
+
+.diff-sidebar-in {
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	opacity: 0;
+	transform: translateX(28px);
+	transition:
+		opacity 0.3s 0.08s,
+		transform 0.38s 0.06s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.diff-sidebar.open .diff-sidebar-in {
+	opacity: 1;
+	transform: none;
+}
+
+.diff-side-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 14px 8px;
+}
+
+.diff-side-title {
+	font-size: var(--fs-md);
+	font-weight: 600;
+	color: var(--text-1);
+}
+
+.diff-side-sum {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.diff-side-actions {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.diff-scope-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	background: var(--hover);
+	border-radius: 8px;
+	padding: 2px;
+}
+
+.diff-scope-tabs button {
+	border: none;
+	background: none;
+	padding: 3px 10px;
+	border-radius: 6px;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+	cursor: pointer;
+	transition:
+		background 140ms ease,
+		color 140ms ease;
+}
+
+.diff-scope-tabs button:hover {
+	color: var(--text-1);
+}
+
+.diff-scope-tabs button.on {
+	background: var(--surface-1);
+	color: var(--text-1);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.diff-close {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border: none;
+	background: none;
+	border-radius: 6px;
+	color: var(--text-3);
+	cursor: pointer;
+}
+
+.diff-close:hover {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.diff-side-branch {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 14px 8px;
+	padding: 4px 10px;
+	border: 1px solid var(--border-1);
+	border-radius: 8px;
+	color: var(--text-2);
+	font-size: var(--fs-xs);
+	font-family: var(--font-mono);
+	width: fit-content;
+}
+
+.diff-side-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 0 14px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.diff-empty {
+	padding: 32px 0;
+	text-align: center;
+	color: var(--text-3);
+	font-size: var(--fs-sm);
+}
+
+/* 杞鍒嗙粍鍏ュ満锛坧ercho globals.css:1226-1240 .diff-turn-group + diff-group-in锛?*/
+.diff-turn-group {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	animation: diff-group-in 0.5s cubic-bezier(0.34, 1.25, 0.64, 1) both;
+}
+
+@keyframes diff-group-in {
+	from {
+		opacity: 0;
+		transform: translateY(-10px) scale(0.98);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.diff-tg-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.diff-tg-title {
+	font-weight: 600;
+	color: var(--text-2);
+}
+
+.diff-tg-sum {
+	font-variant-numeric: tabular-nums;
+}
+
+/* file card */
+
+.diff-file-card {
+	border: 1px solid var(--border-1);
+	border-radius: 10px;
+	background: var(--surface-1);
+	overflow: hidden;
+}
+
+/* 鏂囦欢鍗¤烦杞畾浣嶉棯鐑侊紙percho globals.css:1271-1285 .diff-file-card.jump-flash + diff-jump-flash锛夛細
+   percho 鐨勫崱鐗囧甫 shadow-pop锛岄棯鐑?= 闃村奖 + accent 鎻忚竟鐜紱pi-gui 鐨勫崱鐗囨湰鏄弿杈规棤闃村奖锛?
+   鏁呭彧闂?brand 鑹叉弿杈圭幆锛?-dsh-brand 鈮?percho --color-accent锛夛紝鏀跺湪 none 淇濇寔鍘熺姸銆?
+   娉ㄦ剰锛歱i-gui 鐩墠娌℃湁 chip鈫掑叿浣撴枃浠剁殑瀹氫綅鐘舵€侊紙DiffSidebar 娌℃湁 focusSectionKey锛?
+   ChatArea 鍙紶 open锛夛紝杩欐潯瑙勫垯瑕佺瓑 App.tsx/ChatArea.tsx 鎺ョ嚎鍚庢墠鐢熸晥銆?*/
+.diff-file-card.jump-flash {
+	animation: diff-jump-flash 1.15s ease-out;
+}
+
+@keyframes diff-jump-flash {
+	0%,
+	40% {
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsh-brand) 22%, transparent);
+	}
+	100% {
+		box-shadow: none;
+	}
+}
+
+.diff-file-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 7px 10px;
+	border: none;
+	background: none;
+	cursor: pointer;
+	font-size: var(--fs-xs);
+	color: var(--text-1);
+	text-align: left;
+}
+
+.diff-file-head:hover {
+	background: var(--hover);
+}
+
+.diff-file-chev {
+	display: inline-flex;
+	color: var(--text-3);
+}
+
+.diff-file-chev svg {
+	transition: transform 180ms ease;
+}
+
+.diff-file-chev svg.open {
+	transform: rotate(90deg);
+}
+
+.diff-file-path {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+	direction: rtl;
+	text-align: left;
+}
+
+.diff-card-body {
+	border-top: 1px solid var(--border-1);
+	background: var(--code-bg);
+	padding: 6px 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.diff-section-sep {
+	height: 1px;
+	background: var(--border-1);
+	margin: 6px 0;
+}
+
+.diff-table {
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	line-height: 1.55;
+	overflow-x: auto;
+}
+
+/* 閫愯 stagger 杩涘叆锛坧ercho globals.css:1392-1407 .diff-line / .diff-hunk + diff-line-in锛夛細
+   --i锛堣搴忓彿锛孌iffLineView 鍐呰仈鍐欏叆锛夋姌绠?14ms/琛岋紝涓婇檺 24 琛岄槻闀?diff 鎷栨矒銆?*/
+.diff-line-row {
+	display: flex;
+	align-items: stretch;
+	min-width: max-content;
+	animation: diff-line-in 0.3s both;
+	animation-delay: calc(min(var(--i, 0), 24) * 14ms);
+}
+
+@keyframes diff-line-in {
+	from {
+		opacity: 0;
+		transform: translateX(5px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.diff-g {
+	flex: none;
+	width: 38px;
+	padding: 0 6px;
+	text-align: right;
+	color: var(--text-3);
+	user-select: none;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.75;
+}
+
+.diff-sign {
+	flex: none;
+	width: 16px;
+	text-align: center;
+	user-select: none;
+	color: var(--text-3);
+}
+
+.diff-code {
+	flex: 1;
+	white-space: pre;
+	padding-right: 12px;
+	color: var(--text-1);
+}
+
+.diff-line-row.add {
+	background: var(--diff-add-bg);
+}
+
+.diff-line-row.add .diff-g {
+	background: var(--diff-add-gutter);
+	color: var(--diff-add);
+	opacity: 1;
+}
+
+.diff-line-row.add .diff-sign {
+	color: var(--diff-add);
+}
+
+.diff-line-row.add .diff-code {
+	color: color-mix(in srgb, var(--diff-add) 55%, var(--text-1));
+}
+
+.diff-line-row.del {
+	background: var(--diff-del-bg);
+}
+
+.diff-line-row.del .diff-g {
+	background: var(--diff-del-gutter);
+	color: var(--diff-del);
+	opacity: 1;
+}
+
+.diff-line-row.del .diff-sign {
+	color: var(--diff-del);
+}
+
+.diff-line-row.del .diff-code {
+	color: color-mix(in srgb, var(--diff-del) 55%, var(--text-1));
+}
+
+.diff-expand-more {
+	display: block;
+	width: calc(100% - 24px);
+	margin: 6px 12px;
+	padding: 5px 0;
+	border: 1px dashed var(--border-2);
+	border-radius: 7px;
+	background: none;
+	color: var(--text-2);
+	font-size: var(--fs-xs);
+	cursor: pointer;
+}
+
+.diff-expand-more:hover {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+/* percho globals.css:305-316 鍚屾锛歳educed motion 涓嬪叧闂?diff 鏍忕殑鏂板姩鐢?*/
+@media (prefers-reduced-motion: reduce) {
+	.diff-turn-group,
+	.diff-line-row,
+	.diff-file-card.jump-flash {
+		animation: none;
+	}
+}
+
+/* narrow windows: the sidebar overlays instead of squeezing the chat */
+@media (max-width: 980px) {
+	.diff-sidebar {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 40;
+		box-shadow: -12px 0 32px -18px rgba(0, 0, 0, 0.3);
+	}
+}
+
+/* group expanded: dots + live preview hide (percho group-open:hidden) */
+
+.meta-group.open .meta-dots,
+.meta-group.open .meta-preview {
+	display: none;
+}
+
+/* settled summary line: single-line truncate, 13px, hover brightens */
+
+.meta-summary-line {
+	font-size: 13px;
+	color: var(--text-3);
+	text-overflow: ellipsis;
+}
+
+.meta-head:hover .meta-summary-line {
+	color: var(--text-1);
+}
+
+/* bare row: single settled entry without the folding shell 鈥?tighten the
+   gap to the following text (percho -mb-4 鈫?8px visual gap) */
+
+.meta-bare {
+	display: flex;
+	flex-direction: column;
+	gap: var(--chat-spacing-tool);
+	margin-bottom: calc(0.5rem - var(--chat-spacing));
+}
+
+/* ===========================================================================
+ * markstream-react visual overrides (percho globals, tokens remapped to tau):
+ * the library ships :where() zero-specificity styles, so these rules always
+ * win. Replaces the previous Streamdown typography section.
+ * ----------------------------------------------------------------------- */
+
+:root {
+	--shimmer-highlight: rgba(24, 24, 27, 0.9);
+}
+
+html[data-theme="dark"] {
+	--shimmer-highlight: rgba(255, 255, 255, 0.95);
+}
+
+.markdown-body {
+	--link-color: var(--status-run);
+	/* the library's rounded-* utilities consume --ms-radius (undefined by
+	   default 鈫?square corners); supply it */
+	--ms-radius: 10px;
+	/* streaming delta fade: the default 280ms makes fast catch-up bursts
+	   visibly "crawl"; 8ms reads as instant without killing animationend
+	   (the library's fading-span merging needs the animation). */
+	--stream-update-fade-duration: 8ms;
+	--markdown-quote-border: var(--border-2);
+	--markdown-quote-text: var(--text-2);
+}
+
+.sweep-target {
+	background-image: linear-gradient(90deg, currentColor, currentColor);
+	-webkit-background-clip: text;
+	background-clip: text;
+	-webkit-text-fill-color: transparent;
+}
+
+/* markstream-react 瑙嗚瑕嗗啓锛氱粍浠舵牱寮忓潎涓?:where() 闆朵紭鍏堢骇锛屾澶勮鍒欏繀瑕嗙洊锛涘榻愬師 react-markdown 璁捐 */
+/* 涓嬮潰杩欎簺瑙勫垯鏄粠 percho 閫愭潯鎼繃鏉ョ殑锛屽紩鐢ㄧ殑鏄?percho锛圱ailwind v4锛夌殑 token 鍚嶃€?
+   鏈」鐩病鏈?Tailwind锛屼篃娌℃湁浠讳綍鍦版柟瀹氫箟杩?--color-* / --markdown-* / --shadow-soft
+   鈫?閭ｄ簺澹版槑鍦ㄨ绠楀€奸樁娈垫暣鏉″け鏁堬細inline code 娌℃湁搴曡壊銆佷唬鐮佸崱鐗囦涪鎺夐槾褰便€佽〃鏍间笌鍒嗛殧绾?
+   閫€鍥炲簱榛樿鑹层€佹偓娴寜閽涪杈规銆傝繖閲屾妸 percho 鐨勫悕瀛楁槧灏勫埌鏈」鐩幇鏈?token銆?
+   锛堜笉瑕嗙洊 --link-color / --ms-radius / --stream-update-fade-duration锛氫笂闈㈤偅涓?
+   .markdown-body 鍧楀凡缁忕粰浜?tau 鍊硷紝閲嶅瀹氫箟鍙細浜掔浉鎵撴灦鈥斺€斿師鏉ヨ繖閲岀敤
+   --link-color: var(--color-accent) 鎶婃湁鏁堢殑 --status-run 椤舵垚鏈畾涔夛紝閾炬帴鍙樺洖搴撻粯璁よ摑銆傦級 */
+.markdown-body {
+	--color-canvas: var(--dsh-code-block);
+	--color-surface: var(--dsh-code-banner);
+	--color-hover: var(--hover);
+	--color-border: var(--border-2);
+	--color-border-strong: var(--dsh-border-l3);
+	--color-ink: var(--dsh-fg-primary);
+	--color-ink-2: var(--dsh-fg-secondary);
+	--shadow-soft: var(--shadow-1);
+	--markdown-code-bg: var(--dsh-inline-code);
+	--markdown-code-text: var(--dsh-fg-primary);
+	--markdown-table-border: var(--border-2);
+	--markdown-table-head-bg: var(--dsh-bg-layer);
+	--markdown-link-decoration: var(--border-2);
+	--markdown-link-hover: var(--link);
+}
+.markdown-body .paragraph-node {
+	margin: 0.55rem 0;
+}
+.markdown-body ul,
+.markdown-body ol {
+	margin: 0.55rem 0;
+	padding-left: 1.25rem;
+}
+.markdown-body li {
+	margin: 0.35rem 0;
+}
+.markdown-body .blockquote-node {
+	margin: 0.55rem 0;
+	padding-left: 0.75rem;
+	border-left: 2px solid var(--markdown-quote-border);
+	font-weight: normal;
+	font-style: normal;
+	color: var(--markdown-quote-text);
+}
+.markdown-body .heading-node {
+	font-weight: 600;
+}
+.markdown-body .heading-1 {
+	margin: 0.9rem 0 0.35rem;
+	font-size: 1.25rem;
+	line-height: 1.4;
+}
+.markdown-body .heading-2 {
+	margin: 0.85rem 0 0.35rem;
+	font-size: 1.125rem;
+	line-height: 1.4;
+}
+.markdown-body .heading-3 {
+	margin: 0.65rem 0 0.3rem;
+	font-size: 1rem;
+	line-height: 1.4;
+}
+.markdown-body .heading-4,
+.markdown-body .heading-5,
+.markdown-body .heading-6 {
+	margin: 0.6rem 0 0.3rem;
+	font-size: 0.9375rem;
+}
+.markdown-body .link-node {
+	text-decoration: underline;
+	text-decoration-color: var(--markdown-link-decoration);
+}
+.markdown-body .link-node:hover {
+	color: var(--markdown-link-hover);
+	/* markstream 榛樿 hover 鐢?text-decoration 绠€鍐欙紝浼氭妸涓嬪垝绾块鑹查噸缃垚 currentColor 骞跺姞 0.2rem 鍋忕Щ锛岃繖閲屽帇鍥炶璁℃€?*/
+	text-decoration-color: var(--markdown-link-decoration);
+	text-underline-offset: auto;
+}
+/* 浠ｇ爜鍧楀鍣細鏃犺竟妗嗘偓娴崱鐗囷紙璁捐璇█ rounded-xl bg-surface shadow-soft 鍚?QueueBar/TodoPanel锛?
+   缂栬緫鍣ㄥ簳鑹插嵆鍗＄墖闈紝娴呰壊=vitesse-light 鐧?娣辫壊=涓婚娣卞簳锛夈€傚簱鑷甫 border 宸ュ叿绫?+
+   inline borderColor锛屾澶?border:none 浠ユ洿楂樹紭鍏堢骇鍘嬫帀瀹藉害锛?-ms-radius 鎶埌 12px锛坮ounded-xl锛夈€?
+   宸﹀彸鍚勬敹 8px锛歴hadow-soft 澶栨墿绾?12px锛屽崱鐗囦笌姝ｆ枃鍚屽鏃堕槾褰卞乏鍙宠婧㈠嚭鎰熸尋鍘嬶紙璐磋竟鐢熺‖锛夛紝
+   鏀剁獎鍚庨槾褰卞洓鍛ㄥ畬鏁存偓娴?*/
+.markdown-body .code-block-container {
+	--ms-radius: 12px;
+	border: none;
+	margin-inline: 8px;
+	box-shadow: var(--shadow-soft);
+}
+/* 浠ｇ爜鍧椼€岀函鍑€鍖栥€嶏細鏍囬鏍忔偓娴?鈥斺€?甯告€侀殣韬紙绾唬鐮侊級锛宧over / 閿洏鑱氱劍鏃舵诞鐜般€?
+   header DOM 蹇呴』淇濈暀锛堝鍒舵寜閽湪閲岄潰锛宻howHeader:false 浼氭妸鎸夐挳涓€璧峰幓鎺夛級锛?
+   璇█鏍囩/鎶樺彔鎸夐挳宸茶锛氳瑷€鑳跺泭鍦ㄤ笅鏂?display:none锛屾姌鍙犵粡 codeBlockProps
+   showCollapseButton:false 鍏抽棴锛圡arkdown.tsx锛夈€?
+   缁勪欢鎶?header 鑳屾櫙鐢?inline style 閽夋垚缂栬緫鍣ㄤ富棰樿壊锛岄渶 !important 鍘嬫帀銆?*/
+.markdown-body .code-block-container .code-block-header {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	z-index: 2;
+	padding: 0.5rem 0.625rem;
+	/* 璇█鏍囩闅愯棌鍚?header 鍙墿鍙充晶鎸夐挳缁勶細闈犲彸锛堝簱鏄?justify-between锛屽墿涓€涓瓙鍏冪礌浼氳惤鍒板乏锛?*/
+	justify-content: flex-end;
+	/* biome-ignore lint/complexity/noImportantStyles: 蹇呴』鍘嬭繃缁勪欢 inline style 鐨?background-color: var(--vscode-editor-background) */
+	background: transparent !important;
+	border-bottom: none;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.18s ease;
+}
+.markdown-body .code-block-container:hover .code-block-header,
+.markdown-body .code-block-container:focus-within .code-block-header {
+	opacity: 1;
+	pointer-events: auto;
+}
+/* 璇█鏍囩鑳跺泭锛氫笉灞曠ず锛堣璁″幓璇█鏍囩锛?*/
+.markdown-body .code-block-header > div:first-child {
+	display: none;
+}
+/* 鎮诞鎿嶄綔鎸夐挳锛氬崐閫忔槑鑳跺泭 + 姣涚幓鐠冿紝棰滆壊鍏ㄨ蛋 token 鑷姩閫傞厤娣辨祬 */
+.markdown-body .code-block-header .code-action-btn {
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--color-canvas) 72%, transparent);
+	backdrop-filter: blur(8px);
+	padding: 0.25rem;
+}
+@media (prefers-reduced-motion: reduce) {
+	.markdown-body .code-block-container .code-block-header {
+		transition: none;
+	}
+}
+/* header 鍙充晶鍥炬爣鎸夐挳锛氶鑹茬户鎵胯嚜瀹瑰櫒锛? 缂栬緫鍣ㄤ富棰樺墠鏅級锛屽彧闇€鎶瑰钩娣辫摑搴曟枃瀛楁寜閽?*/
+.markdown-body .code-block-btn {
+	border-color: var(--color-border-strong);
+	background: var(--color-surface);
+	color: var(--color-ink-2);
+}
+/* 鎶瑰钩 markstream-react 鑷甫鐨勯粯璁?hover锛堥潪鎴戜滑鐨勮璁★級锛氫唬鐮佸潡澶撮儴鎸夐挳鍙樿摑銆乤ction 鎸夐挳閫忔槑搴﹁烦鍙樸€?
+   mermaid 鎸夐挳/鍏抽棴閿彉鑹层€佽剼娉?hover 涓嬪垝绾裤€傜粺涓€ hover = 甯告€?*/
+.markdown-body .code-block-btn:hover {
+	background: var(--color-hover);
+	border-color: var(--color-border-strong);
+	color: var(--color-ink);
+}
+.markdown-body .code-action-btn:hover {
+	opacity: 0.7;
+}
+.markdown-body .footnote-link:hover,
+.markdown-body .footnote-anchor:hover {
+	text-decoration: none;
+}
+.markdown-body .mermaid-btn:hover,
+.markdown-body .mermaid-modal-close:hover {
+	background: transparent;
+	color: inherit;
+	opacity: 0.9;
+}
+/* markstream 鐨勬繁鑹?hover 鏄?.dark 鍓嶇紑锛?,3,0 浼樺厛绾э級锛岀敤 [data-theme] 鍘嬭繃瀹?*/
+[data-theme="dark"] .markdown-body .mermaid-btn:hover,
+[data-theme="dark"] .markdown-body .mermaid-modal-close:hover {
+	background: transparent;
+	color: inherit;
+	opacity: 0.9;
+}
+/* monaco 灏辩华鍓?澶辫触鏃剁殑绾枃鏈?fallback锛氬簱榛樿 font-family/background 鍏?inherit锛堟贩鍏ユ鏂囦綋锛夛紝
+   琛ラ綈绛夊瀛椾綋涓庝富棰樿壊琛ㄩ潰锛屽姞杞界灛闂翠笉绐佸厐 */
+.markdown-body .code-fallback-plain {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+	font-size: 12.5px;
+	padding: 0.75rem 1rem;
+}
+.markdown-body .inline-code {
+	padding: 0.125rem 0.25rem;
+	border-radius: 0.25rem;
+	background: var(--markdown-code-bg);
+	color: var(--markdown-code-text);
+	font-size: 12.5px;
+}
+.markdown-body .table-node {
+	font-size: 13px;
+}
+.markdown-body .table-node th,
+.markdown-body .table-node td {
+	border: 1px solid var(--markdown-table-border);
+	padding: 0.25rem 0.5rem;
+	text-align: left;
+}
+.markdown-body .table-node th {
+	background: var(--markdown-table-head-bg);
+}
+.markdown-body .hr-node,
+.markdown-body .thematic-break {
+	margin: 1rem 0;
+	border-top-color: var(--markdown-table-border);
+}
+
+/* ===========================================================================
+   Provider models panel + OAuth login dialog
+   =========================================================================== */
+
+/* Expanded inline panels (models / oauth-help) wrap onto their own line. */
+.provider-row {
+	flex-wrap: wrap;
+}
+
+.provider-models,
+.oauth-help {
+	flex-basis: 100%;
+}
+
+.provider-models {
+	margin-top: 8px;
+	background: var(--input-bg);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--r-sm);
+	padding: 8px 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: var(--fs-xs);
+	color: var(--text-2);
+}
+
+.provider-models .settings-hint {
+	margin: 2px 0;
+}
+
+.pm-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	min-height: 24px;
+}
+
+.pm-id {
+	color: var(--text-1);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pm-name {
+	color: var(--text-3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pm-meta {
+	color: var(--text-3);
+}
+
+.pm-pill {
+	flex-shrink: 0;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--card-bg);
+	border: 1px solid var(--card-border);
+	color: var(--app-muted);
+}
+
+.pm-pill.modified {
+	color: var(--warn);
+	border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+	background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+
+.pm-actions {
+	margin-left: auto;
+	display: inline-flex;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.pm-footer {
+	margin-top: 4px;
+}
+
+.pm-footer .btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* ---- provider model dialog ---- */
+.provider-model-dialog {
+	width: min(560px, calc(100vw - 40px));
+}
+
+.pm-form-meta {
+	margin-bottom: var(--sp-3);
+}
+
+/* ---- OAuth login dialog ---- */
+.oauth-dialog {
+	width: min(520px, calc(100vw - 40px));
+}
+
+.oauth-flow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-3);
+}
+
+.oauth-device {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.oauth-code-row {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+}
+
+.oauth-code {
+	font-family: var(--font-mono);
+	font-size: 20px;
+	letter-spacing: 2px;
+	padding: 6px 12px;
+	background: var(--input-bg);
+	border: 1px solid var(--card-border);
+	border-radius: var(--r-md);
+	user-select: all;
+}
+
+.oauth-url-row {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.oauth-url {
+	font-size: var(--fs-xs);
+	color: var(--link);
+	word-break: break-all;
+}
+
+.oauth-url-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.oauth-prompt {
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+}
+
+.oauth-prompt-message {
+	margin: 0;
+	font-size: var(--fs-sm);
+}
+
+.oauth-prompt-options {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.oauth-prompt-input {
+	display: flex;
+	gap: 6px;
+}
+
+.oauth-prompt-input input {
+	flex: 1;
+	min-width: 0;
+}
+
+.oauth-status-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.oauth-status-line .spin {
+	flex-shrink: 0;
+}
