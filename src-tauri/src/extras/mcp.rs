@@ -1,4 +1,5 @@
-//! MCP server config management across `pi-mcp-adapter` layers.
+//! MCP server config management for Pi's built-in MCP extension (with read-only
+//! compatibility for legacy shared `mcp.json` layers).
 
 use std::{
 	fs,
@@ -24,13 +25,13 @@ pub struct McpServerEntry {
 	/// Absolute path of that source file (display / reveal).
 	pub(super) source_path: String,
 	/// True when the top layer is one the GUI writes to in place
-	/// (pi-global ~/.pi/agent/mcp.json or shared-project .mcp.json).
+	/// (pi-global ~/.pi/agent/mcp.json or pi-project <project>/.pi/mcp.json).
 	pub(super) editable: bool,
 	/// Inferred transport: "stdio" | "http" | "socket".
 	pub(super) transport: String,
 }
 
-/// One config layer, in adapter precedence order (low → high).
+/// One config layer, in precedence order (low → high).
 struct McpLayer {
 	id: &'static str,
 	path: PathBuf,
@@ -43,8 +44,8 @@ fn mcp_layers(project: Option<&str>) -> Vec<McpLayer> {
 	let agent = pi_agent_dir().join("mcp.json");
 	let mut layers: Vec<McpLayer> = Vec::new();
 	let mut push = |id: &'static str, path: PathBuf, editable: bool| {
-		// The adapter dedupes layers whose paths coincide (e.g. when the
-		// agent dir IS ~/.config/mcp); mirror that to avoid double merges.
+		// Dedupe layers whose paths coincide (e.g. when the agent dir IS
+		// ~/.config/mcp) to avoid double merges.
 		if !layers.iter().any(|l: &McpLayer| l.path == path) {
 			layers.push(McpLayer { id, path, editable });
 		}
@@ -69,8 +70,8 @@ fn mcp_layers(project: Option<&str>) -> Vec<McpLayer> {
 	push("pi-global", agent, true);
 	if let Some(project) = project.filter(|p| !p.trim().is_empty()) {
 		let root = PathBuf::from(project);
-		push("shared-project", root.join(".mcp.json"), true);
-		push("pi-project", root.join(".pi").join("mcp.json"), false);
+		push("shared-project", root.join(".mcp.json"), false);
+		push("pi-project", root.join(".pi").join("mcp.json"), true);
 	}
 	layers
 }
@@ -162,8 +163,37 @@ fn mcp_transport(config: &serde_json::Value) -> &'static str {
 	}
 }
 
-/// Merges all layers (low → high precedence, per-field shallow merge like the
-/// adapter) and returns the effective server list.
+/// Returns true when an entry is disabled under either Pi's native `enabled: false`
+/// schema or the legacy `pi-mcp-adapter` `disabled: true` flag.
+fn is_entry_disabled(config: &serde_json::Map<String, serde_json::Value>) -> bool {
+	if let Some(enabled) = config.get("enabled").and_then(|v| v.as_bool()) {
+		return !enabled;
+	}
+	config
+		.get("disabled")
+		.and_then(|v| v.as_bool())
+		.unwrap_or(false)
+}
+
+fn merge_server_fields(
+	target: &mut serde_json::Map<String, serde_json::Value>,
+	overlay: &serde_json::Map<String, serde_json::Value>,
+) {
+	// If an upper layer switches between native `enabled` and legacy `disabled`,
+	// clear the inherited opposing key so the higher layer wins cleanly.
+	if overlay.contains_key("enabled") {
+		target.remove("disabled");
+	}
+	if overlay.contains_key("disabled") {
+		target.remove("enabled");
+	}
+	for (k, v) in overlay {
+		target.insert(k.clone(), v.clone());
+	}
+}
+
+/// Merges all layers (low → high precedence, per-field shallow merge) and
+/// returns the effective server list.
 pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerEntry>, String> {
 	let mut merged: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
 	// Track which layer last defined each server.
@@ -172,18 +202,15 @@ pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerE
 	for layer in mcp_layers(project) {
 		let servers = read_mcp_servers(&layer.path)?;
 		for (name, def) in servers {
-			if !def.is_object() {
+			let Some(overlay) = def.as_object() else {
 				continue;
-			}
-			let base = merged
+			};
+			let mut next = merged
 				.get(&name)
 				.and_then(|v| v.as_object())
 				.cloned()
 				.unwrap_or_default();
-			let mut next = base;
-			for (k, v) in def.as_object().unwrap() {
-				next.insert(k.clone(), v.clone());
-			}
+			merge_server_fields(&mut next, overlay);
 			merged.insert(name.clone(), serde_json::Value::Object(next));
 			top.insert(name, (layer.id, layer.path.clone(), layer.editable));
 		}
@@ -192,10 +219,7 @@ pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerE
 		.into_iter()
 		.filter_map(|(name, config)| {
 			let (source, path, editable) = top.get(&name)?;
-			let disabled = config
-				.get("disabled")
-				.and_then(|v| v.as_bool())
-				.unwrap_or(false);
+			let disabled = config.as_object().is_some_and(is_entry_disabled);
 			Some(McpServerEntry {
 				transport: mcp_transport(&config).to_string(),
 				disabled,
@@ -249,14 +273,14 @@ fn mcp_write_path(scope: &str, project: Option<&str>) -> Result<PathBuf, String>
 				.filter(|p| !p.trim().is_empty())
 				.ok_or_else(|| "no project open; cannot write project scope".to_string())?;
 			let dir = PathBuf::from(raw);
-			// Containment guard: only ever drop `.mcp.json` inside a real,
-			// existing directory.
+			// Containment guard: only ever write `.pi/mcp.json` inside a real,
+			// existing project directory (Pi's built-in MCP project config).
 			if !dir.is_dir() {
 				return Err(format!("not a directory: {raw}"));
 			}
 			let dir = std::fs::canonicalize(&dir)
 				.map_err(|e| format!("cannot resolve project directory: {e}"))?;
-			Ok(dir.join(".mcp.json"))
+			Ok(dir.join(".pi").join("mcp.json"))
 		}
 		_ => Err(format!("unknown scope '{scope}'")),
 	}
@@ -297,12 +321,11 @@ pub fn pi_mcp_remove_server(
 	})
 }
 
-/// Enables/disables a server. Writes the `disabled` flag into the server's
-/// top layer when the GUI owns it (pi-global / shared-project / pi-project);
-/// for read-only shared layers it writes an override flag into the highest
-/// writable layer (project .pi/mcp.json when a project is open, else the Pi
-/// global file) — mirroring the adapter's `/mcp enable|disable` semantics
-/// without ever rewriting shared source files.
+/// Enables/disables a server using Pi's native `enabled` flag (cleaning up any
+/// legacy `disabled` key). Writes in place when the GUI owns the top layer
+/// (`pi-global` or `pi-project`); for read-only shared layers it writes a
+/// project override in `<project>/.pi/mcp.json` (when a project is open) or the
+/// global file without mutating shared source files.
 #[tauri::command]
 pub fn pi_mcp_set_disabled(
 	name: String,
@@ -318,18 +341,11 @@ pub fn pi_mcp_set_disabled(
 	let mut disabled_below: Vec<bool> = Vec::new();
 	for (i, layer) in layers.iter().enumerate() {
 		let servers = read_mcp_servers(&layer.path)?;
-		if let Some(def) = servers.get(&name).filter(|d| d.is_object()) {
-			for (k, v) in def.as_object().unwrap() {
-				merged.insert(k.clone(), v.clone());
-			}
+		if let Some(overlay) = servers.get(&name).and_then(|d| d.as_object()) {
+			merge_server_fields(&mut merged, overlay);
 			top_index = Some(i);
 		}
-		disabled_below.push(
-			merged
-				.get("disabled")
-				.and_then(|v| v.as_bool())
-				.unwrap_or(false),
-		);
+		disabled_below.push(is_entry_disabled(&merged));
 	}
 	let Some(top_index) = top_index else {
 		return Err(format!("MCP server '{name}' not found"));
@@ -342,7 +358,7 @@ pub fn pi_mcp_set_disabled(
 			disabled_below[i - 1]
 		}
 	};
-	let (target_path, lower_disabled) = if top_layer.editable || top_layer.id == "pi-project" {
+	let (target_path, lower_disabled) = if top_layer.editable {
 		(top_layer.path.clone(), disabled_below_index(top_index))
 	} else if let Some(pos) = layers.iter().position(|l| l.id == "pi-project") {
 		(layers[pos].path.clone(), disabled_below_index(pos))
@@ -361,21 +377,23 @@ pub fn pi_mcp_set_disabled(
 			let obj = entry
 				.as_object_mut()
 				.ok_or("server entry must be an object")?;
-			obj.insert("disabled".to_string(), serde_json::Value::Bool(true));
+			obj.remove("disabled");
+			obj.insert("enabled".to_string(), serde_json::Value::Bool(false));
 		} else {
 			let remove_entry = match map.get_mut(&name).and_then(|e| e.as_object_mut()) {
 				Some(obj) => {
+					obj.remove("disabled");
 					if lower_disabled {
-						obj.insert("disabled".to_string(), serde_json::Value::Bool(false));
+						obj.insert("enabled".to_string(), serde_json::Value::Bool(true));
 						false
 					} else {
-						obj.remove("disabled");
+						obj.remove("enabled");
 						obj.is_empty()
 					}
 				}
 				None => {
 					if lower_disabled {
-						map.insert(name.clone(), serde_json::json!({ "disabled": false }));
+						map.insert(name.clone(), serde_json::json!({ "enabled": true }));
 					}
 					false
 				}

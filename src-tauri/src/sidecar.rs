@@ -17,7 +17,7 @@
 //!   response  {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
 //!   push      {"push":"pi_event"|"pi_stderr"|"pi_exit","key":"...","ev"|"line"|"reason":...}
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -251,15 +251,21 @@ fn spawn_conn() -> Result<Conn, String> {
 		dead: Arc::new(Mutex::new(None)),
 	};
 
-	let last_stderr = Arc::new(Mutex::new(String::new()));
+	// Keep the last 12 non-empty stderr lines so a Node crash prints the real
+	// error/stack frame instead of only the trailing "Node.js v22.x.x" banner.
+	let stderr_tail = Arc::new(Mutex::new(VecDeque::<String>::with_capacity(12)));
 	if let Some(stderr) = stderr {
-		let last_stderr_reader = Arc::clone(&last_stderr);
+		let stderr_tail_reader = Arc::clone(&stderr_tail);
 		std::thread::spawn(move || {
 			let reader = BufReader::new(stderr);
 			for line in reader.lines() {
 				let Ok(line) = line else { break };
 				if !line.trim().is_empty() {
-					*lock(&last_stderr_reader) = line;
+					let mut buf = lock(&stderr_tail_reader);
+					if buf.len() >= 12 {
+						buf.pop_front();
+					}
+					buf.push_back(line);
 				}
 			}
 		});
@@ -267,7 +273,7 @@ fn spawn_conn() -> Result<Conn, String> {
 
 	let pending = conn.pending.clone();
 	let dead = conn.dead.clone();
-	let last_stderr_stdout = Arc::clone(&last_stderr);
+	let stderr_tail_stdout = Arc::clone(&stderr_tail);
 	std::thread::spawn(move || {
 		let reader = BufReader::new(stdout);
 		for line in LimitedLines::new(reader, MAX_EVENT_LINE) {
@@ -299,22 +305,32 @@ fn spawn_conn() -> Result<Conn, String> {
 				let _ = tx.send(reply);
 			}
 		}
-		// stdout closed: the daemon is gone. Fail everything still pending and
-		// notify every active multiplexed session channel that its backend died.
-		*lock(&dead) = Some("sidecar process exited".to_string());
+		// stdout closed: the daemon is gone. Give the stderr reader a brief
+		// moment to drain the trailing stack trace, then fail pending RPCs and
+		// notify every active multiplexed session channel.
+		std::thread::sleep(Duration::from_millis(25));
+		let tail_summary = {
+			let buf = lock(&stderr_tail_stdout);
+			buf.iter().cloned().collect::<Vec<_>>().join(" | ")
+		};
+		let exit_reason = if tail_summary.is_empty() {
+			"sidecar process exited".to_string()
+		} else {
+			format!("sidecar process exited: {tail_summary}")
+		};
+		*lock(&dead) = Some(exit_reason.clone());
 		for (_, tx) in lock(&pending).drain() {
-			let _ = tx.send(Err("sidecar process exited".to_string()));
+			let _ = tx.send(Err(exit_reason.clone()));
 		}
 		let orphaned = drain_routes();
 		if !orphaned.is_empty() {
-			let last_err = lock(&last_stderr_stdout).clone();
 			let keys: Vec<String> = orphaned.iter().map(|(k, _)| k.clone()).collect();
 			notify_exit_hook(keys);
 			for (_, route) in orphaned {
 				crate::runtime_log::log_error(
 					route.window.app_handle(),
 					&format!(
-						"agent daemon exited unexpectedly (chan={}) stderr-last: {last_err}",
+						"agent daemon exited unexpectedly (chan={}) stderr-tail: {tail_summary}",
 						route.chan_id
 					),
 				);

@@ -408,18 +408,23 @@ export async function createSessionController(sdk, options, callbacks) {
 		sessionManager,
 	});
 
-	for (const d of runtime.diagnostics) {
+	const startupDiagnostics =
+		typeof runtime.takeUnreportedDiagnostics === "function"
+			? runtime.takeUnreportedDiagnostics()
+			: runtime.diagnostics;
+	for (const d of startupDiagnostics) {
 		emitStderr(`${d.type === "error" ? "Error" : "Warning"}: ${d.message}`);
 	}
-	if (runtime.diagnostics.some((d) => d.type === "error")) {
-		const hasExtErr = runtime.diagnostics.some((d) =>
+	if (startupDiagnostics.some((d) => d.type === "error")) {
+		const hasExtErr = startupDiagnostics.some((d) =>
 			d.message.includes("Failed to load extension"),
 		);
 		if (hasExtErr) {
 			emitStderr("Extension load failure — fix or remove the failing extension and restart.");
 		}
 		await runtime.dispose().catch(() => {});
-		const firstErr = runtime.diagnostics.find((d) => d.type === "error")?.message ?? "session init error";
+		const firstErr =
+			startupDiagnostics.find((d) => d.type === "error")?.message ?? "session init error";
 		throw new Error(firstErr);
 	}
 	if (!runtime.session.model) {
@@ -447,6 +452,7 @@ export async function createSessionController(sdk, options, callbacks) {
 	let unsubscribeBackpressure;
 	let disposed = false;
 	let shutdownRequested = false;
+	let activeCommands = 0;
 	const pendingExtensionRequests = new Map();
 
 	const safeEmit = (obj) => {
@@ -623,12 +629,25 @@ export async function createSessionController(sdk, options, callbacks) {
 	});
 
 	async function checkShutdownRequested() {
-		if (!shutdownRequested || disposed) return;
+		if (!shutdownRequested || disposed || activeCommands > 0 || session.isIdle === false) return;
 		await onShutdownRequested?.();
 	}
 
 	const rebindSession = async () => {
 		session = runtime.session;
+		// Subscribe before binding so events emitted by session_start handlers
+		// (e.g. appended entries) reach the client.
+		unsubscribe?.();
+		unsubscribeBackpressure?.();
+		unsubscribe = session.subscribe((event) => {
+			safeEmit(toJsonEvent(event));
+			if (event.type === "agent_settled") {
+				void checkShutdownRequested();
+			}
+		});
+		unsubscribeBackpressure = session.agent.subscribe(async () => {
+			await waitForBackpressure();
+		});
 		await session.bindExtensions({
 			uiContext: createExtensionUIContext(),
 			mode: "rpc",
@@ -655,6 +674,9 @@ export async function createSessionController(sdk, options, callbacks) {
 			},
 			shutdownHandler: () => {
 				shutdownRequested = true;
+				setImmediate(() => {
+					void checkShutdownRequested();
+				});
 			},
 			onError: (err) => {
 				safeEmit({
@@ -665,21 +687,15 @@ export async function createSessionController(sdk, options, callbacks) {
 				});
 			},
 		});
-		unsubscribe?.();
-		unsubscribeBackpressure?.();
-		unsubscribe = session.subscribe((event) => {
-			safeEmit(toJsonEvent(event));
-			if (event.type === "agent_settled") {
-				void checkShutdownRequested();
-			}
-		});
-		unsubscribeBackpressure = session.agent.subscribe(async () => {
-			await waitForBackpressure();
-		});
 	};
 
 	runtime.setRebindSession(async () => {
 		await rebindSession();
+		if (typeof runtime.takeUnreportedDiagnostics === "function") {
+			for (const d of runtime.takeUnreportedDiagnostics()) {
+				emitStderr(`${d.type === "error" ? "Error" : "Warning"}: ${d.message}`);
+			}
+		}
 	});
 
 	const handleCommand = async (command) => {
@@ -687,15 +703,22 @@ export async function createSessionController(sdk, options, callbacks) {
 		switch (command.type) {
 			case "prompt": {
 				let preflightSucceeded = false;
+				activeCommands++;
 				void session
 					.prompt(command.message, {
 						images: command.images,
 						streamingBehavior: command.streamingBehavior,
 						source: "rpc",
-						preflightResult: (didSucceed) => {
-							if (didSucceed) {
+						preflightResult: (disposition) => {
+							if (disposition !== false) {
 								preflightSucceeded = true;
-								safeEmit(makeSuccess(id, "prompt"));
+								safeEmit(
+									makeSuccess(
+										id,
+										"prompt",
+										typeof disposition === "string" ? { disposition } : undefined,
+									),
+								);
 							}
 						},
 					})
@@ -703,16 +726,26 @@ export async function createSessionController(sdk, options, callbacks) {
 						if (!preflightSucceeded) {
 							safeEmit(makeError(id, "prompt", e.message));
 						}
+					})
+					.finally(() => {
+						activeCommands--;
+						void checkShutdownRequested();
 					});
 				return undefined;
 			}
 			case "steer": {
-				await session.steer(command.message, command.images);
-				return makeSuccess(id, "steer");
+				const disposition = await session.steer(command.message, command.images, { source: "rpc" });
+				return makeSuccess(id, "steer", disposition !== undefined ? { disposition } : undefined);
 			}
 			case "follow_up": {
-				await session.followUp(command.message, command.images);
-				return makeSuccess(id, "follow_up");
+				const disposition = await session.followUp(command.message, command.images, {
+					source: "rpc",
+				});
+				return makeSuccess(
+					id,
+					"follow_up",
+					disposition !== undefined ? { disposition } : undefined,
+				);
 			}
 			case "abort": {
 				await session.abort();
@@ -721,9 +754,6 @@ export async function createSessionController(sdk, options, callbacks) {
 			case "new_session": {
 				const opts = command.parentSession ? { parentSession: command.parentSession } : undefined;
 				const result = await runtime.newSession(opts);
-				if (!result.cancelled) {
-					await rebindSession();
-				}
 				return makeSuccess(id, "new_session", result);
 			}
 			case "get_state": {
@@ -840,16 +870,10 @@ export async function createSessionController(sdk, options, callbacks) {
 			}
 			case "switch_session": {
 				const result = await runtime.switchSession(command.sessionPath);
-				if (!result.cancelled) {
-					await rebindSession();
-				}
 				return makeSuccess(id, "switch_session", result);
 			}
 			case "fork": {
 				const result = await runtime.fork(command.entryId);
-				if (!result.cancelled) {
-					await rebindSession();
-				}
 				return makeSuccess(id, "fork", {
 					text: result.selectedText,
 					cancelled: result.cancelled,
@@ -861,9 +885,6 @@ export async function createSessionController(sdk, options, callbacks) {
 					return makeError(id, "clone", "Cannot clone session: no current entry selected");
 				}
 				const result = await runtime.fork(leafId, { position: "at" });
-				if (!result.cancelled) {
-					await rebindSession();
-				}
 				return makeSuccess(id, "clone", { cancelled: result.cancelled });
 			}
 			case "get_fork_messages": {
@@ -952,8 +973,14 @@ export async function createSessionController(sdk, options, callbacks) {
 			}
 			return;
 		}
+		activeCommands++;
 		try {
-			const response = await handleCommand(parsed);
+			let response;
+			try {
+				response = await handleCommand(parsed);
+			} finally {
+				activeCommands--;
+			}
 			if (response) {
 				safeEmit(response);
 				await waitForBackpressure();
@@ -1010,6 +1037,7 @@ export async function createSessionController(sdk, options, callbacks) {
 			// best effort
 		}
 		await runtime.dispose().catch(() => {});
+		await runtime.services?.modelRuntime?.settleCredentialWrites?.().catch(() => {});
 	}
 
 	return {

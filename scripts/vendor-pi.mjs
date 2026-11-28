@@ -41,7 +41,7 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 
-const PI_VERSION_DEFAULT = "0.87.0";
+const PI_VERSION_DEFAULT = "1.7.0";
 // LTS, ≥20 required by pi. Floor is v22.15.0: zlib gained zstd support there
 // (zlib.createZstdDecompress), and pi's HTTP client dies with an unhandled
 // `TypeError: zlib.createZstdDecompress is not a function` as soon as any
@@ -267,4 +267,26 @@ writeFileSync(
 		2,
 	) + "\n",
 );
+
+// tauri-build copies resources/pi-runtime into target/{debug,release}/pi-runtime
+// additively without deleting removed files. When upgrading pi, stale nested
+// node_modules (e.g. an older @earendil-works/pi-ai) left in target/ shadow the
+// newly hoisted packages and crash ESM resolution at runtime. Purge those copies
+// so the next build re-copies a clean tree.
+for (const profile of ["debug", "release"]) {
+	for (const stale of [
+		resolve(root, "src-tauri", "target", profile, "pi-runtime"),
+		resolve(root, "src-tauri", "target", profile, "resources", "pi-runtime"),
+	]) {
+		if (existsSync(stale)) {
+			try {
+				rmSync(stale, { recursive: true, force: true });
+				log(`cleared stale build copy ${stale}`);
+			} catch {
+				// Best-effort: target/ may be locked if a dev instance is running.
+			}
+		}
+	}
+}
+
 log(`done — pi ${PI_VERSION}, node ${NODE_VERSION} → ${dest}`);

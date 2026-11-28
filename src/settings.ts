@@ -73,7 +73,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	customTools: [],
 	excludedTools: [],
 	appendSystemPrompt: "",
-	llamaServerUrl: "http://127.0.0.1:8080",
+	llamaServerUrl: "http://127.0.0.1:9931",
 	llamaApiKey: "",
 	continueQueuedAfterInterrupt: true,
 	chatFontFamily: "system",

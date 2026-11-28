@@ -375,39 +375,42 @@ async function handle(method, params) {
 }
 
 let shuttingDown = false;
+let signalCount = 0;
 let detachInput = () => {};
-const signalCleanupHandlers = [];
 
 async function shutdown(exitCode = 0, signal) {
-	if (shuttingDown) {
-		process.exit(exitCode);
-	}
+	if (shuttingDown) return;
 	shuttingDown = true;
-	for (const cleanup of signalCleanupHandlers) {
-		cleanup();
-	}
 	detachInput();
 	const active = [...channels.values()];
 	channels.clear();
 	await Promise.allSettled(active.map((c) => c.dispose()));
-	sdk.killTrackedDetachedChildren();
+	if (modelRuntimePromise) {
+		await modelRuntimePromise
+			.then((rt) => rt.settleCredentialWrites?.())
+			.catch(() => {});
+	}
 	process.stdin.pause();
 	if (signal !== "SIGTERM") {
 		await transport.flushStdout();
 	}
+	// Run after the last await so Windows taskkill waits for any bash child
+	// spawned right before/during dispose().
+	sdk.killTrackedDetachedChildren();
 	process.exit(exitCode);
 }
 
-const signals = ["SIGTERM"];
-if (process.platform !== "win32") {
-	signals.push("SIGHUP");
-}
-for (const signal of signals) {
-	const handler = () => {
-		void shutdown(signal === "SIGHUP" ? 129 : 143, signal);
-	};
-	process.on(signal, handler);
-	signalCleanupHandlers.push(() => process.off(signal, handler));
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+	const exitCode = signal === "SIGHUP" ? 129 : 143;
+	process.on(signal, () => {
+		signalCount++;
+		sdk.killTrackedDetachedChildren();
+		if (!shuttingDown) {
+			void shutdown(exitCode, signal);
+		} else if (signalCount > 1) {
+			process.exit(exitCode);
+		}
+	});
 }
 
 async function handleLine(line) {

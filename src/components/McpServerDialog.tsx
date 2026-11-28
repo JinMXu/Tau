@@ -98,7 +98,10 @@ function formFromEntry(entry: McpServerEntry, scopeProject: string | null): McpS
 			: "";
 	return {
 		name: entry.name,
-		scope: entry.source === "shared-project" ? (scopeProject ?? "") : "",
+		scope:
+			entry.source === "pi-project" || entry.source === "shared-project"
+				? (scopeProject ?? "")
+				: "",
 		transport: entry.transport === "http" ? "http" : "stdio",
 		command: typeof c.command === "string" ? c.command : "",
 		argsText: args,
@@ -281,7 +284,9 @@ export function McpServerDialog({
 		}
 		if (editing && !(editing.name in servers)) {
 			await piMcpRemoveServer(
-				editing.source === "shared-project" ? "project" : "global",
+				editing.source === "pi-project" || editing.source === "shared-project"
+					? "project"
+					: "global",
 				scopeProject,
 				editing.name,
 			);

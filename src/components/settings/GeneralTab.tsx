@@ -205,7 +205,7 @@ export function GeneralTab({
 						className="flex-1 min-w-[200px]"
 						classNames={{ field: "h-8", input: "mono" }}
 						value={settings.llamaServerUrl}
-						placeholder="http://127.0.0.1:8080"
+						placeholder="http://127.0.0.1:9931"
 						spellCheck={false}
 						onChange={(v) => onChange({ ...settings, llamaServerUrl: v })}
 					/>

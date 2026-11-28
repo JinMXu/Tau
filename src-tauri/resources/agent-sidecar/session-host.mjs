@@ -42,22 +42,18 @@ const extensionPaths = process.env.TAU_EXTENSION ? [process.env.TAU_EXTENSION] :
 let controller = null;
 let detachInput = () => {};
 let shuttingDown = false;
-const signalCleanupHandlers = [];
+let signalCount = 0;
 
 async function shutdown(exitCode = 0, signal) {
-	if (shuttingDown) {
-		process.exit(exitCode);
-	}
+	if (shuttingDown) return;
 	shuttingDown = true;
-	for (const cleanup of signalCleanupHandlers) {
-		cleanup();
-	}
 	await controller?.dispose();
 	detachInput();
 	process.stdin.pause();
 	if (signal !== "SIGTERM") {
 		await transport.flushStdout();
 	}
+	sdk.killTrackedDetachedChildren();
 	process.exit(exitCode);
 }
 
@@ -89,17 +85,17 @@ try {
 	process.exit(1);
 }
 
-const signals = ["SIGTERM"];
-if (process.platform !== "win32") {
-	signals.push("SIGHUP");
-}
-for (const signal of signals) {
-	const handler = () => {
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+	const exitCode = signal === "SIGHUP" ? 129 : 143;
+	process.on(signal, () => {
+		signalCount++;
 		sdk.killTrackedDetachedChildren();
-		void shutdown(signal === "SIGHUP" ? 129 : 143, signal);
-	};
-	process.on(signal, handler);
-	signalCleanupHandlers.push(() => process.off(signal, handler));
+		if (!shuttingDown) {
+			void shutdown(exitCode, signal);
+		} else if (signalCount > 1) {
+			process.exit(exitCode);
+		}
+	});
 }
 
 detachInput = transport.attachStdinLines(

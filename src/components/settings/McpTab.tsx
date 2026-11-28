@@ -5,8 +5,6 @@ import {
 	piMcpRemoveServer,
 	piMcpServers,
 	piMcpSetDisabled,
-	piPackageInstall,
-	piPackages,
 	type McpServerEntry,
 } from "../../pi";
 import { McpServerDialog } from "../McpServerDialog";
@@ -14,7 +12,6 @@ import { IconActionButton } from "../motion/button";
 import { Input } from "../motion/input";
 import { Switch } from "../motion/switch";
 import { ScopeSelect } from "../ScopeSelect";
-import { invalidateExtensionCache } from "./ExtensionsTab";
 import { Btn } from "./shared";
 
 export function McpTab({
@@ -36,9 +33,6 @@ export function McpTab({
 	const [mcpConfirmDelete, setMcpConfirmDelete] = useState<string | null>(null);
 	const [mcpScopeSel, setMcpScopeSel] = useState<string | null>(null);
 	const [mcpQuery, setMcpQuery] = useState("");
-	const [adapterCheckDone, setAdapterCheckDone] = useState(false);
-	const [mcpAdapterInstalled, setMcpAdapterInstalled] = useState(true);
-	const [installingAdapter, setInstallingAdapter] = useState(false);
 
 	const mcpScope = mcpScopeSel ?? workspace ?? "";
 
@@ -53,39 +47,11 @@ export function McpTab({
 		void refreshMcpServers();
 	}, [refreshMcpServers]);
 
-	const refreshAdapterStatus = useCallback(() => {
-		piPackages()
-			.then((pkgs) => {
-				setMcpAdapterInstalled(pkgs.some((p) => p.packageName === "pi-mcp-adapter"));
-			})
-			.catch(() => {
-				setMcpAdapterInstalled(true);
-			})
-			.finally(() => setAdapterCheckDone(true));
-	}, []);
-	useEffect(() => {
-		refreshAdapterStatus();
-	}, [refreshAdapterStatus]);
-
 	useEffect(() => {
 		if (!mcpConfirmDelete) return;
 		const timer = window.setTimeout(() => setMcpConfirmDelete(null), 3000);
 		return () => window.clearTimeout(timer);
 	}, [mcpConfirmDelete]);
-
-	const installAdapter = async () => {
-		setInstallingAdapter(true);
-		try {
-			await piPackageInstall("npm:pi-mcp-adapter");
-			invalidateExtensionCache();
-			onNotify(t.settings.installSuccess);
-			refreshAdapterStatus();
-		} catch (e) {
-			onNotifyError(String(e));
-		} finally {
-			setInstallingAdapter(false);
-		}
-	};
 
 	const toggleMcpServer = async (entry: McpServerEntry) => {
 		try {
@@ -110,7 +76,7 @@ export function McpTab({
 		setMcpConfirmDelete(null);
 		try {
 			await piMcpRemoveServer(
-				entry.source === "shared-project" ? "project" : "global",
+				entry.source === "pi-project" || entry.source === "shared-project" ? "project" : "global",
 				mcpScope || null,
 				entry.name,
 			);
@@ -175,15 +141,6 @@ export function McpTab({
 				</div>
 			</div>
 			<p className="settings-hint">{t.settings.mcpHint}</p>
-
-			{adapterCheckDone && !mcpAdapterInstalled && (
-				<div className="mcp-adapter-notice">
-					<span>{t.settings.mcpAdapterMissing}</span>
-					<Btn small disabled={installingAdapter} onClick={() => void installAdapter()}>
-						{installingAdapter ? t.settings.packageBusy : t.settings.mcpAdapterInstall}
-					</Btn>
-				</div>
-			)}
 
 			<div className="mcp-toolbar">
 				<ScopeSelect

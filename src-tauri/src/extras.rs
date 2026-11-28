@@ -410,7 +410,7 @@ mod tests {
 		assert_eq!(entry.config["env"], serde_json::json!({"A": "1"}));
 		assert!(entry.disabled);
 		assert_eq!(entry.source, "pi-project");
-		assert!(!entry.editable);
+		assert!(entry.editable);
 		assert_eq!(entry.transport, "stdio");
 
 		// Without a project only the global layer applies.
@@ -436,9 +436,12 @@ mod tests {
 			serde_json::from_str(&std::fs::read_to_string(agent.dir.join("mcp.json")).unwrap())
 				.unwrap();
 		assert_eq!(
-			raw["mcpServers"]["gui-test-toggle"]["disabled"],
-			serde_json::json!(true)
+			raw["mcpServers"]["gui-test-toggle"]["enabled"],
+			serde_json::json!(false)
 		);
+		assert!(raw["mcpServers"]["gui-test-toggle"]
+			.get("disabled")
+			.is_none());
 		// The command key survived the flag write.
 		assert_eq!(
 			raw["mcpServers"]["gui-test-toggle"]["command"],
@@ -449,6 +452,9 @@ mod tests {
 		let raw: serde_json::Value =
 			serde_json::from_str(&std::fs::read_to_string(agent.dir.join("mcp.json")).unwrap())
 				.unwrap();
+		assert!(raw["mcpServers"]["gui-test-toggle"]
+			.get("enabled")
+			.is_none());
 		assert!(raw["mcpServers"]["gui-test-toggle"]
 			.get("disabled")
 			.is_none());
@@ -478,7 +484,7 @@ mod tests {
 		let servers = merged_mcp_servers(Some(&project)).unwrap();
 		let entry = servers.iter().find(|s| s.name == "gui-test-http").unwrap();
 		assert_eq!(entry.transport, "http");
-		assert_eq!(entry.source, "shared-project");
+		assert_eq!(entry.source, "pi-project");
 		assert!(entry.editable);
 
 		pi_mcp_remove_server(
