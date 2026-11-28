@@ -1,28 +1,34 @@
 ---
 name: beui
-description: Pick and install beUI (@beui) animated React components from the shadcn registry. Use when building motion UI, agent/chat interfaces, toasts, docks, bottom sheets, drawers, popovers, sliders, loaders, 404 pages, or any beui.dev component. Maps user intent to exact @beui install slugs instead of inventing custom widgets.
+description: Pick and install beUI (@beui) animated React components through public MCP or the shadcn registry. Use when building motion UI, agent/chat interfaces, toasts, docks, bottom sheets, drawers, popovers, sliders, loaders, 404 pages, or any beui.dev component. Maps user intent to exact @beui install slugs instead of inventing custom widgets.
 ---
 
 # beUI
 
-Use beUI as copy-paste source through the `@beui` shadcn registry.
+Use beUI as copy-paste source through its public MCP or the `@beui` shadcn registry.
+
+See the [AI agents guide](https://beui.dev/docs/ai-agents) for current connection instructions and endpoints.
+The public MCP at `https://mcp.beui.dev/mcp` needs no license key or Pro authentication.
+For licensed components, use the separate `beui-pro` skill and Pro connection.
 
 ## Workflow
 
-1. Fetch the live registry before choosing a component:
+1. Discover current components with the public MCP's `search_components` or `list_components` when connected. Each result lists its `install_slugs`. Otherwise, fetch the live index, which lists `install_slugs` and `variants` for every page:
 
 ```bash
-curl -fsS https://beui.dev/r/registry.json
+curl -fsS https://beui.dev/r
 ```
 
-2. Pick the closest install slug from `items[].name`.
-3. Inspect before installing:
+2. For CLI installation, use one of the component's `install_slugs`. A page that splits into variants (Button: `button-base`, `button-stateful`, ...) installs only by its variants' slugs. MCP `get_install_command` checks a slug for you.
+3. Read the docs before writing code: MCP `get_component_docs`, or the Markdown at `https://beui.dev/r/<slug>.md`. It has usage, every prop with its type and default, the data types props take, composition and accessibility. Inspect the source with MCP `get_component` or the CLI:
 
 ```bash
 npx shadcn@latest view @beui/<slug>
 ```
 
-4. Install with the user's package runner:
+On a project's first install, MCP `get_setup` (or https://beui.dev/docs/theme) covers setup. Components that use beUI's extra theme tokens install them through the shadcn CLI; a hand copy needs `npx shadcn@latest add https://beui.dev/r/theme.json` or the pasted theme CSS.
+
+4. Install the complete files returned by MCP using the project's paths and aliases, then install the listed package dependencies. Preserve existing helpers and local modifications. Alternatively, install a verified registry slug with the user's package runner:
 
 ```bash
 npx shadcn@latest add @beui/<slug>
@@ -32,11 +38,13 @@ pnpm dlx shadcn@latest add @beui/<slug>
 bunx --bun shadcn@latest add @beui/<slug>
 ```
 
-5. Read the files that were added, then compose with the named exports. There is no `beui` runtime package.
+5. Read the files that were added, then compose with the named exports. There is no `beui` runtime package. Validate any CLI command returned by MCP against the live install slugs before running it.
 
 The live registry is the source of truth. Use the table below only to resolve common lookalikes.
 
 ## Picker
+
+<!-- picker:start (generated from lib/agent-picker.ts; run bun scripts/sync-skill.ts) -->
 
 | User asks for | Install `@beui/...` | Avoid |
 | --- | --- | --- |
@@ -131,6 +139,8 @@ The live registry is the source of truth. Use the table below only to resolve co
 | Tooltip | `tooltip` | `popover` |
 | Switch, checkbox, radio, input | `switch`, `checkbox`, `radio`, `input` | restyled native controls |
 
+<!-- picker:end -->
+
 ## Composition rules
 
 - Prefer installed beUI source over custom one-off motion widgets.
@@ -145,7 +155,7 @@ The live registry is the source of truth. Use the table below only to resolve co
 
 When contributing to beUI itself, follow `AGENTS.md`. A new public component needs source, preview, registry entry, and a passing `bun run check:registry`. Never rename existing `/r/{name}.json` slugs.
 
-Chart components (`heat-calendar`, `returns-calendar`, `price-target-fan`) live under `/charts` in the docs. Their `@beui` install slugs are unchanged.
+Chart components (`heat-calendar`, `returns-calendar`, `price-target-fan`) live under `/charts` in the docs. Their `@beui` install slugs are unchanged. Casino games (`crash`, `mines`, `plinko`, `slide-game`) live under `/casino` the same way, and keep their install slugs.
 
 Compose charts from their root and exported parts. `HeatCalendar` provides `HeatCalendarGrid`, `HeatCalendarLegend`, and `HeatCalendarTooltip`; `ReturnsCalendar` provides `ReturnsCalendarGrid` and `ReturnsCalendarTooltip`. Put each calendar tooltip inside its grid. Both accept `selection`, `defaultSelection`, and `onSelectionChange`.
 

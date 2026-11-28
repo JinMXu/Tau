@@ -1,4 +1,5 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useMemo } from "react";
+import { ArrowDown, ArrowUp, MessageSquare, Pencil } from "lucide-react";
 import type { PiSessionInfo } from "../pi";
 import type { MessageCatalog } from "../i18n";
 import {
@@ -10,25 +11,25 @@ import {
 	AnimatedSidebarMenu,
 	AnimatedSidebarMenuButton,
 	AnimatedSidebarMenuItem,
-	AnimatedSidebarMenuSub,
-	AnimatedSidebarMenuSubItem,
 	AnimatedSidebarTrigger,
 } from "./motion/animated-sidebar";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "./motion/dropdown-menu";
 import { Loader } from "./motion/loader";
 import { Tooltip } from "./motion/tooltip";
+import {
+	AISidebar,
+	ResourceMenuAction,
+	type AISidebarMessages,
+	type SidebarResource,
+	type SidebarResourceDropPosition,
+	type SidebarResourceMenuControls,
+	type SidebarResourceMove,
+} from "./agents/ai-sidebar";
 import {
 	ArchiveIcon,
 	ChevronLeftIcon,
 	ChevronRightIcon,
 	FolderIcon,
 	FolderOpenIcon,
-	MoreIcon,
 	PanelLeftCloseIcon,
 	PinIcon,
 	PlusIcon,
@@ -38,6 +39,19 @@ import {
 } from "../icons";
 import { MOD_KEY, MOD_KEY_SEP, isMac, sameSessionPath } from "../platform";
 import { projectNameFromPath } from "../format";
+import { cn } from "@/lib/utils";
+
+const DEFAULT_PROJECT_KEY = "__default__";
+const PROJECT_PREFIX = "project:";
+const SESSION_PREFIX = "session:";
+
+function projectResourceId(key: string) {
+	return `${PROJECT_PREFIX}${key}`;
+}
+
+function sessionResourceId(path: string) {
+	return `${SESSION_PREFIX}${path}`;
+}
 
 function timeAgo(ms: number, lang: "zh" | "en"): string {
 	const diff = Date.now() - ms;
@@ -55,6 +69,34 @@ function timeAgo(ms: number, lang: "zh" | "en"): string {
 		month: "short",
 		day: "numeric",
 	});
+}
+
+function aiSidebarLabels(lang: "zh" | "en", t: MessageCatalog): Partial<AISidebarMessages> {
+	if (lang === "zh") {
+		return {
+			label: t.sidebar.projects,
+			rename: t.chat.rename,
+			renameItem: "重命名 {item}",
+			actions: "{item} 的操作",
+			moveUp: "上移",
+			moveDown: "下移",
+			moveInto: "移入 {target}",
+			moveOut: "移出",
+			moveToTop: "移到顶层",
+			movePending: "请等待当前移动完成。",
+			movedBefore: "已将 {item} 移至 {target} 之前。",
+			movedInside: "已将 {item} 移入 {target}。",
+			movedAfter: "已将 {item} 移至 {target} 之后。",
+			movedToTop: "已将 {item} 移至顶层。",
+			moveFailed: "移动失败，已恢复 {item}。",
+			renameFailed: "重命名失败，已恢复 {item}。",
+			unnamedItem: "项目",
+		};
+	}
+	return {
+		label: t.sidebar.projects,
+		rename: t.chat.rename,
+	};
 }
 
 /**
@@ -84,6 +126,7 @@ export const Sidebar = memo(function Sidebar({
 	onOpenSettings,
 	onOpenSearch,
 	onMoveSession,
+	onRenameSession,
 	onRevealProject,
 	onDeleteProject,
 	sessionOrder,
@@ -111,7 +154,8 @@ export const Sidebar = memo(function Sidebar({
 	onOpenWorkspace: () => void;
 	onOpenSettings: () => void;
 	onOpenSearch: () => void;
-	onMoveSession: (path: string) => void;
+	onMoveSession: (path: string, targetDir?: string) => Promise<boolean> | void;
+	onRenameSession?: (path: string, name: string) => Promise<void>;
 	onRevealProject: (path: string) => void;
 	onDeleteProject: (path: string) => void;
 	sessionOrder: string[];
@@ -120,12 +164,11 @@ export const Sidebar = memo(function Sidebar({
 	binError: string | null;
 	workingPaths: string[];
 }) {
-	const [dragPath, setDragPath] = useState<string | null>(null);
+	const pinnedSet = useMemo(() => new Set(pinnedSessions), [pinnedSessions]);
 
 	const orderedList = useCallback(
 		(list: PiSessionInfo[]) => {
 			const orderMap = new Map(sessionOrder.map((p, i) => [p, i]));
-			const pinnedSet = new Set(pinnedSessions);
 			return [...list].sort((a, b) => {
 				// Pinned sessions float to the top of their project group.
 				const ap = pinnedSet.has(a.path) ? 0 : 1;
@@ -139,32 +182,351 @@ export const Sidebar = memo(function Sidebar({
 				return ai - bi;
 			});
 		},
-		[sessionOrder, pinnedSessions],
+		[sessionOrder, pinnedSet],
 	);
 
-	const handleDrop = useCallback(
-		(dragged: string, target: string) => {
-			if (dragged === target) return;
-			// Keep global custom order; append any paths not yet ordered.
+	const reorderSession = useCallback(
+		(draggedPath: string, targetPath: string, position: "before" | "after") => {
+			if (draggedPath === targetPath) return;
+			// Keep global custom order; append any paths not yet ordered so
+			// newly created sessions land cleanly at the requested slot.
 			const base = sessionOrder.length ? sessionOrder : sessions.map((s) => s.path);
-			const next = base.filter((p) => p !== dragged);
-			const idx = next.indexOf(target);
-			if (idx < 0) next.push(dragged);
-			else next.splice(idx, 0, dragged);
+			const known = new Set(base);
+			const full = [...base];
+			for (const s of sessions) {
+				if (!known.has(s.path)) {
+					known.add(s.path);
+					full.push(s.path);
+				}
+			}
+			const next = full.filter((p) => p !== draggedPath);
+			const idx = next.indexOf(targetPath);
+			if (idx < 0) next.push(draggedPath);
+			else next.splice(position === "after" ? idx + 1 : idx, 0, draggedPath);
 			onReorderSession(next);
-			setDragPath(null);
 		},
 		[sessionOrder, sessions, onReorderSession],
 	);
 
-	const groups = new Map<string, PiSessionInfo[]>();
-	const defaultKey = "__default__";
-	for (const s of sessions) {
-		const key = s.project ?? defaultKey;
-		if (!groups.has(key)) groups.set(key, []);
-		groups.get(key)!.push(s);
-	}
-	const ordered = [...groups.entries()];
+	const { orderedGroups, sessionById, projectById, activeResourceId } = useMemo(() => {
+		const groups = new Map<string, PiSessionInfo[]>();
+		const bySessionId = new Map<string, PiSessionInfo>();
+		const byProjectId = new Map<string, string>();
+		let activeId: string | null = null;
+
+		for (const s of sessions) {
+			const key = s.project ?? DEFAULT_PROJECT_KEY;
+			if (!groups.has(key)) groups.set(key, []);
+			groups.get(key)!.push(s);
+			const sId = sessionResourceId(s.path);
+			bySessionId.set(sId, s);
+			if (selectedPath != null && sameSessionPath(selectedPath, s.path)) {
+				activeId = sId;
+			}
+		}
+
+		for (const key of groups.keys()) {
+			byProjectId.set(projectResourceId(key), key);
+		}
+
+		return {
+			orderedGroups: [...groups.entries()],
+			sessionById: bySessionId,
+			projectById: byProjectId,
+			activeResourceId: activeId,
+		};
+	}, [sessions, selectedPath]);
+
+	const treeItems = useMemo<SidebarResource[]>(
+		() =>
+			orderedGroups.map(([project, list]) => {
+				const key = project === DEFAULT_PROJECT_KEY ? DEFAULT_PROJECT_KEY : project;
+				const label =
+					project === DEFAULT_PROJECT_KEY
+						? t.sidebar.defaultProject
+						: projectNameFromPath(project);
+				return {
+					id: projectResourceId(key),
+					label,
+					kind: "project",
+					draggable: false,
+					renamable: false,
+					title: project === DEFAULT_PROJECT_KEY ? label : project,
+					className: "font-medium text-sidebar-foreground/85",
+					children: orderedList(list).map((s) => {
+						const pinned = pinnedSet.has(s.path);
+						const isActive =
+							selectedPath != null && sameSessionPath(selectedPath, s.path);
+						return {
+							id: sessionResourceId(s.path),
+							label: s.title,
+							kind: pinned ? "bookmark" : "file",
+							disabled: Boolean(s.pending),
+							draggable: !s.pending,
+							renamable: Boolean(!s.pending && onRenameSession && isActive),
+							title: s.pending ? s.title : `${s.title}\n${s.path}`,
+							className: cn(
+								pinned && "font-medium",
+								s.pending && "italic opacity-65",
+							),
+						};
+					}),
+				};
+			}),
+		[orderedGroups, orderedList, pinnedSet, selectedPath, onRenameSession, t.sidebar.defaultProject],
+	);
+
+	const expandedResourceIds = useMemo(
+		() => new Set([...expandedProjects].map(projectResourceId)),
+		[expandedProjects],
+	);
+
+	const handleToggleExpand = useCallback(
+		(id: string) => {
+			if (id.startsWith(PROJECT_PREFIX)) {
+				onToggleProject(id.slice(PROJECT_PREFIX.length));
+			}
+		},
+		[onToggleProject],
+	);
+
+	const handleSelectResource = useCallback(
+		(id: string) => {
+			const session = sessionById.get(id);
+			if (session && !session.pending) {
+				onSelectSession(session);
+			}
+		},
+		[sessionById, onSelectSession],
+	);
+
+	const canDropResource = useCallback(
+		(
+			source: SidebarResource,
+			target: SidebarResource | null,
+			position: SidebarResourceDropPosition,
+		) => {
+			// Only real sessions can be dragged; no root-level drop bar.
+			const sourceSession = sessionById.get(source.id);
+			if (!sourceSession || sourceSession.pending || !target) return false;
+
+			const targetProjectKey = projectById.get(target.id);
+			if (targetProjectKey !== undefined) {
+				// Allow dropping a session inside another real project folder.
+				if (position !== "inside") return false;
+				if (targetProjectKey === DEFAULT_PROJECT_KEY) return false;
+				return sourceSession.project !== targetProjectKey;
+			}
+
+			const targetSession = sessionById.get(target.id);
+			if (!targetSession || targetSession.pending || position === "inside") return false;
+
+			const sourceProjectKey = sourceSession.project ?? DEFAULT_PROJECT_KEY;
+			const targetSessionProjectKey = targetSession.project ?? DEFAULT_PROJECT_KEY;
+			if (sourceProjectKey === targetSessionProjectKey) {
+				// Pinned sessions always sort above unpinned sessions, so only
+				// advertise reorder targets within the same pinned tier.
+				return pinnedSet.has(sourceSession.path) === pinnedSet.has(targetSession.path);
+			}
+			// Dragging onto a session in another real project moves across projects.
+			return targetSession.project != null;
+		},
+		[sessionById, projectById, pinnedSet],
+	);
+
+	const handleMoveResource = useCallback(
+		async (move: SidebarResourceMove) => {
+			const sourceSession = sessionById.get(move.itemId);
+			if (!sourceSession || sourceSession.pending || !move.targetId) return;
+
+			const targetProjectKey = projectById.get(move.targetId);
+			if (targetProjectKey !== undefined) {
+				if (
+					move.position !== "inside" ||
+					targetProjectKey === DEFAULT_PROJECT_KEY ||
+					sourceSession.project === targetProjectKey
+				) {
+					return;
+				}
+				const moved = await onMoveSession(sourceSession.path, targetProjectKey);
+				if (moved === false) throw new Error("Session move failed");
+				if (!expandedProjects.has(targetProjectKey)) {
+					onToggleProject(targetProjectKey);
+				}
+				return;
+			}
+
+			const targetSession = sessionById.get(move.targetId);
+			if (!targetSession || targetSession.pending || move.position === "inside") return;
+
+			const sourceProjectKey = sourceSession.project ?? DEFAULT_PROJECT_KEY;
+			const targetSessionProjectKey = targetSession.project ?? DEFAULT_PROJECT_KEY;
+			if (sourceProjectKey === targetSessionProjectKey) {
+				reorderSession(sourceSession.path, targetSession.path, move.position);
+				return;
+			}
+			if (targetSession.project) {
+				const moved = await onMoveSession(sourceSession.path, targetSession.project);
+				if (moved === false) throw new Error("Session move failed");
+			}
+		},
+		[
+			sessionById,
+			projectById,
+			onMoveSession,
+			expandedProjects,
+			onToggleProject,
+			reorderSession,
+		],
+	);
+
+	const handleRenameResource = useCallback(
+		async (item: SidebarResource, label: string) => {
+			const session = sessionById.get(item.id);
+			if (!session || !onRenameSession) throw new Error("Rename unavailable");
+			await onRenameSession(session.path, label);
+		},
+		[sessionById, onRenameSession],
+	);
+
+	const renderResourceIcon = useCallback(
+		(item: SidebarResource, expanded: boolean) => {
+			if (item.kind === "project") {
+				return expanded ? <FolderOpenIcon size={14} /> : <FolderIcon size={14} />;
+			}
+			const session = sessionById.get(item.id);
+			if (!session) return <MessageSquare className="size-3.5 opacity-60" />;
+			const isWorking = workingPaths.some((p) => sameSessionPath(p, session.path));
+			if (isWorking) {
+				return (
+					<Loader
+						variant="spinner"
+						size={12}
+						label={t.sidebar.working}
+						className="shrink-0 text-primary"
+					/>
+				);
+			}
+			if (pinnedSet.has(session.path)) {
+				return <PinIcon size={12} className="text-primary" />;
+			}
+			return <MessageSquare className="size-3 opacity-55" />;
+		},
+		[sessionById, workingPaths, pinnedSet, t.sidebar.working],
+	);
+
+	const renderResourceMeta = useCallback(
+		(item: SidebarResource) => {
+			const session = sessionById.get(item.id);
+			if (!session) return null;
+			return (
+				<span className="text-[11px] text-sidebar-muted tabular-nums">
+					{timeAgo(session.mtimeMs, lang)}
+				</span>
+			);
+		},
+		[sessionById, lang],
+	);
+
+	const labels = useMemo(() => aiSidebarLabels(lang, t), [lang, t]);
+
+	const renderResourceMenu = useCallback(
+		(item: SidebarResource, controls: SidebarResourceMenuControls) => {
+			const run = (fn: () => void) => () => {
+				controls.close();
+				fn();
+			};
+
+			const projectKey = projectById.get(item.id);
+			if (projectKey !== undefined) {
+				if (projectKey === DEFAULT_PROJECT_KEY) return null;
+				return (
+					<>
+						<ResourceMenuAction
+							icon={PlusIcon}
+							onSelect={run(() => onNewTaskInProject(projectKey))}
+						>
+							{t.sidebar.newTaskInProject}
+						</ResourceMenuAction>
+						<ResourceMenuAction
+							icon={FolderOpenIcon}
+							onSelect={run(() => onRevealProject(projectKey))}
+						>
+							{t.sidebar.showProjectInFolder}
+						</ResourceMenuAction>
+						<div aria-hidden="true" className="my-1 h-px bg-border" />
+						<ResourceMenuAction
+							icon={TrashIcon}
+							destructive
+							onSelect={run(() => onDeleteProject(projectKey))}
+						>
+							{t.sidebar.deleteProject}
+						</ResourceMenuAction>
+					</>
+				);
+			}
+
+			const session = sessionById.get(item.id);
+			if (!session || session.pending) return null;
+			const pinned = pinnedSet.has(session.path);
+
+			return (
+				<>
+					<ResourceMenuAction
+						icon={PinIcon}
+						onSelect={run(() => onTogglePin(session.path))}
+					>
+						{pinned ? t.sidebar.unpin : t.sidebar.pin}
+					</ResourceMenuAction>
+					{item.renamable ? (
+						<ResourceMenuAction icon={Pencil} onSelect={controls.rename}>
+							{t.chat.rename}
+						</ResourceMenuAction>
+					) : null}
+					<ResourceMenuAction
+						icon={FolderIcon}
+						onSelect={run(() => void onMoveSession(session.path))}
+					>
+						{t.sidebar.moveToProject}
+					</ResourceMenuAction>
+					{controls.moves.up || controls.moves.down ? (
+						<div aria-hidden="true" className="my-1 h-px bg-border" />
+					) : null}
+					{controls.moves.up ? (
+						<ResourceMenuAction icon={ArrowUp} onSelect={run(controls.moves.up)}>
+							{labels.moveUp ?? "Move up"}
+						</ResourceMenuAction>
+					) : null}
+					{controls.moves.down ? (
+						<ResourceMenuAction icon={ArrowDown} onSelect={run(controls.moves.down)}>
+							{labels.moveDown ?? "Move down"}
+						</ResourceMenuAction>
+					) : null}
+					<div aria-hidden="true" className="my-1 h-px bg-border" />
+					<ResourceMenuAction
+						icon={ArchiveIcon}
+						destructive
+						onSelect={run(() => onArchiveSession(session.path))}
+					>
+						{t.sidebar.archiveSession}
+					</ResourceMenuAction>
+				</>
+			);
+		},
+		[
+			projectById,
+			sessionById,
+			pinnedSet,
+			onNewTaskInProject,
+			onRevealProject,
+			onDeleteProject,
+			onTogglePin,
+			onMoveSession,
+			onArchiveSession,
+			t,
+			labels,
+		],
+	);
 
 	return (
 		<>
@@ -252,178 +614,28 @@ export const Sidebar = memo(function Sidebar({
 						</Tooltip>
 					</AnimatedSidebarGroupLabel>
 					<AnimatedSidebarGroupContent>
-						<AnimatedSidebarMenu>
-							{ordered.map(([project, list]) => {
-								const key = project === defaultKey ? "__default__" : project;
-								const expanded = expandedProjects.has(key);
-								const label =
-									project === defaultKey
-										? t.sidebar.defaultProject
-										: projectNameFromPath(project);
-								return (
-									<AnimatedSidebarMenuItem key={key} className="project-menu-item">
-										{/* relative row so the hover actions anchor to the
-										    group header even when the session list below is
-										    expanded (SharedLayoutBg's wrapper spans it all) */}
-										<div className="project-header-row">
-										<AnimatedSidebarMenuButton
-											icon={
-												expanded ? (
-													<FolderOpenIcon size={14} />
-												) : (
-													<FolderIcon size={14} />
-												)
-											}
-											ariaExpanded={expanded}
-											onSelect={() => onToggleProject(key)}
-										>
-											{label}
-										</AnimatedSidebarMenuButton>
-										{project !== defaultKey && (
-											<div className="project-row-actions">
-												<Tooltip content={t.sidebar.newTaskInProject} side="top">
-													<button
-														className="icon-btn"
-														aria-label={t.sidebar.newTaskInProject}
-														onClick={() => onNewTaskInProject(project)}
-													>
-														<PlusIcon size={13} />
-													</button>
-												</Tooltip>
-												<Tooltip content={t.sidebar.showProjectInFolder} side="top">
-													<button
-														className="icon-btn"
-														aria-label={t.sidebar.showProjectInFolder}
-														onClick={() => onRevealProject(project)}
-													>
-														<FolderOpenIcon size={13} />
-													</button>
-												</Tooltip>
-												<Tooltip content={t.sidebar.deleteProject} side="top">
-													<button
-														className="icon-btn"
-														aria-label={t.sidebar.deleteProject}
-														onClick={() => onDeleteProject(project)}
-													>
-														<TrashIcon size={13} />
-													</button>
-												</Tooltip>
-											</div>
-										)}
-										</div>
-										<AnimatedSidebarMenuSub open={expanded}>
-											{orderedList(list).map((s) => {
-												const pinned = pinnedSessions.includes(s.path);
-												const isWorking = workingPaths.some((p) =>
-													sameSessionPath(p, s.path),
-												);
-												return (
-													<AnimatedSidebarMenuSubItem key={s.path}>
-														<div
-															className={`session-row ${
-																selectedPath != null && sameSessionPath(selectedPath, s.path)
-																	? "active"
-																	: ""
-															} ${dragPath === s.path ? "dragging" : ""} ${pinned ? "pinned" : ""} ${s.pending ? "pending" : ""}`}
-															draggable={!s.pending}
-															onDragStart={(e) => {
-																setDragPath(s.path);
-																e.dataTransfer.effectAllowed = "move";
-															}}
-															onDragOver={(e) => e.preventDefault()}
-															onDrop={(e) => {
-																e.preventDefault();
-																if (dragPath) handleDrop(dragPath, s.path);
-															}}
-															onClick={() => onSelectSession(s)}
-															// The row is the primary "open this session"
-															// target; give it button semantics and make it
-															// reachable/operable from the keyboard (the
-															// hover actions are focusable but they only
-															// pin/archive — they never opened a session).
-															role="button"
-															tabIndex={s.pending ? -1 : 0}
-															aria-current={
-																s.path === selectedPath ? "true" : undefined
-															}
-															onKeyDown={(e) => {
-																if (s.pending) return;
-																if (e.key === "Enter" || e.key === " ") {
-																	e.preventDefault();
-																	onSelectSession(s);
-																}
-															}}
-															title={s.pending ? s.title : `${s.title}\n${s.path}`}
-														>
-															<div className="session-main">
-																<span className="session-title">{s.title}</span>
-																{isWorking && (
-																	<Loader
-																		variant="spinner"
-																		size={11}
-																		label={t.sidebar.working}
-																		className="shrink-0 text-primary"
-																	/>
-																)}
-																<span className="session-time">
-																	{timeAgo(s.mtimeMs, lang)}
-																</span>
-															</div>
-															{!s.pending && (
-																<div
-																	className="session-actions"
-																	onClick={(e) => e.stopPropagation()}
-																>
-																	<Tooltip content={pinned ? t.sidebar.unpin : t.sidebar.pin} side="top">
-																		<button
-																			className="icon-btn pin-btn"
-																			aria-label={pinned ? t.sidebar.unpin : t.sidebar.pin}
-																			onClick={() => onTogglePin(s.path)}
-																		>
-																			<PinIcon size={13} />
-																		</button>
-																	</Tooltip>
-																	<Tooltip content={t.sidebar.archiveSession} side="top">
-																		<button
-																			className="icon-btn"
-																			aria-label={t.sidebar.archiveSession}
-																			onClick={() => onArchiveSession(s.path)}
-																		>
-																			<ArchiveIcon size={13} />
-																		</button>
-																	</Tooltip>
-																	<DropdownMenu>
-																		<DropdownMenuTrigger>
-																			<button
-																				className="icon-btn"
-																				aria-label={t.sidebar.moreActions}
-																				title={t.sidebar.moreActions}
-																			>
-																				<MoreIcon size={13} />
-																			</button>
-																		</DropdownMenuTrigger>
-																		<DropdownMenuContent align="end" className="min-w-[150px]">
-																			<DropdownMenuItem onSelect={() => onMoveSession(s.path)}>
-																				<FolderIcon size={13} />
-																				<span>{t.sidebar.moveToProject}</span>
-																			</DropdownMenuItem>
-																		</DropdownMenuContent>
-																	</DropdownMenu>
-																</div>
-															)}
-														</div>
-													</AnimatedSidebarMenuSubItem>
-												);
-											})}
-										</AnimatedSidebarMenuSub>
-									</AnimatedSidebarMenuItem>
-								);
-							})}
-						</AnimatedSidebarMenu>
+						{treeItems.length > 0 ? (
+							<AISidebar
+								items={treeItems}
+								activeId={activeResourceId}
+								onActiveChange={handleSelectResource}
+								expandedIds={expandedResourceIds}
+								onToggleExpand={handleToggleExpand}
+								canDrop={canDropResource}
+								onMove={handleMoveResource}
+								onRename={handleRenameResource}
+								renderIcon={renderResourceIcon}
+								renderMeta={renderResourceMeta}
+								renderMenu={renderResourceMenu}
+								animateLayout={false}
+								ariaLabel={t.sidebar.projects}
+								labels={labels}
+							/>
+						) : (
+							<div className="sidebar-empty">{t.sidebar.noSessions}</div>
+						)}
 					</AnimatedSidebarGroupContent>
 				</AnimatedSidebarGroup>
-
-				{ordered.length === 0 && <div className="sidebar-empty">{t.sidebar.noSessions}</div>}
 			</AnimatedSidebarContent>
 
 			<AnimatedSidebarFooter>

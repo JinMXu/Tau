@@ -2699,6 +2699,39 @@ useEffect(() => {
 		[connected, refreshSessions],
 	);
 
+	const renameSessionByPath = useCallback(
+		async (path: string, name: string) => {
+			const trimmed = name.trim();
+			if (!trimmed) return;
+			let targetChan: string | null = null;
+			if (
+				connected &&
+				sessionPathRef.current != null &&
+				sameSessionPath(sessionPathRef.current, path)
+			) {
+				targetChan = chanRef.current;
+			} else {
+				for (const [c, entry] of channelsRef.current) {
+					if (entry.sessionFile && sameSessionPath(entry.sessionFile, path)) {
+						targetChan = c;
+						break;
+					}
+				}
+			}
+			if (!targetChan) {
+				throw new Error("Session is not active");
+			}
+			try {
+				await send({ type: "set_session_name", name: trimmed }, undefined, targetChan);
+				await refreshSessions();
+			} catch (e) {
+				setError(String(e));
+				throw e;
+			}
+		},
+		[connected, refreshSessions],
+	);
+
 
 	// ---- session lifecycle actions (archive / delete / purge / move / compact) ----
 	// Lifted into useSessionActions: these are pure functions of which sessions
@@ -3162,6 +3195,7 @@ useEffect(() => {
 				onOpenSettings={openSettings}
 				onOpenSearch={openSearchOverlay}
 				onMoveSession={handleMoveSession}
+				onRenameSession={connected ? renameSessionByPath : undefined}
 				onRevealProject={handleRevealProject}
 				onDeleteProject={handleDeleteProject}
 				busy={busy}

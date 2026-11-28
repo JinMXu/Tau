@@ -252,10 +252,11 @@ export function useSessionActions(deps: SessionActionsDeps) {
 	);
 
 	const handleMoveSession = useCallback(
-		async (path: string) => {
-			const dir = await openWorkspace();
-			if (!dir) return;
-			const wasCurrent = sessionPathRef.current === path;
+		async (path: string, targetDir?: string): Promise<boolean> => {
+			const dir = targetDir ?? (await openWorkspace());
+			if (!dir) return false;
+			const wasCurrent =
+				sessionPathRef.current != null && sameSessionPath(sessionPathRef.current, path);
 			try {
 				// Rewriting a JSONL that the running pi process may append to
 				// concurrently would corrupt it — stop the session first.
@@ -272,8 +273,10 @@ export function useSessionActions(deps: SessionActionsDeps) {
 					await connect({ sessionFile: path, workspace: dir });
 				}
 				toast(t.chat.moved);
+				return true;
 			} catch (e) {
 				setError(String(e));
+				return false;
 			}
 		},
 		[refreshSessions, toast, t, disconnect, connect, sessionPathRef, clearTranscript, setError],
