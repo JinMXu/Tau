@@ -1,5 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Bug, Layers, ScanSearch } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import type { MessageCatalog } from "../i18n";
+import { EASE_OUT } from "@/lib/ease";
 import {
 	ArchiveIcon,
 	BarChartIcon,
@@ -116,7 +119,18 @@ function CollapsedActions({
 	);
 }
 
+function ConnectionPill({ connected, label }: { connected: boolean; label: string }) {
+	if (!connected) return null;
+	return (
+		<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+			<span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+			<span>{label}</span>
+		</span>
+	);
+}
+
 export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
+	const reduce = useReducedMotion() ?? false;
 	const {
 		session,
 		messages,
@@ -360,46 +374,86 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 
 	if (liveMessages.length === 0) {
 		const starters = [
-			{ label: t.chat.starterReview, prompt: t.chat.starterReviewPrompt },
-			{ label: t.chat.starterArch, prompt: t.chat.starterArchPrompt },
-			{ label: t.chat.starterFix, prompt: t.chat.starterFixPrompt },
+			{
+				label: t.chat.starterReview,
+				prompt: t.chat.starterReviewPrompt,
+				icon: ScanSearch,
+			},
+			{
+				label: t.chat.starterArch,
+				prompt: t.chat.starterArchPrompt,
+				icon: Layers,
+			},
+			{
+				label: t.chat.starterFix,
+				prompt: t.chat.starterFixPrompt,
+				icon: Bug,
+			},
 		];
 		const mod = `${MOD_KEY}${MOD_KEY_SEP}`;
 		return (
 			<main className="chat">
-				{sidebarCollapsed && (
-					<div
-						className="collapsed-actions-bar"
-						data-tauri-drag-region={isMac ? "deep" : undefined}
-					>
-						<CollapsedActions
-							t={t}
-							busy={busy}
-							canGoBack={canGoBack}
-							canGoForward={canGoForward}
-							onToggleSidebar={onToggleSidebar}
-							onBack={onBack}
-							onForward={onForward}
-							onNewTask={onNewTask}
-						/>
+				<header
+					className="welcome-topbar"
+					data-tauri-drag-region={isMac ? "deep" : undefined}
+				>
+					<div className="welcome-topbar-left">
+						{sidebarCollapsed && (
+							<CollapsedActions
+								t={t}
+								busy={busy}
+								canGoBack={canGoBack}
+								canGoForward={canGoForward}
+								onToggleSidebar={onToggleSidebar}
+								onBack={onBack}
+								onForward={onForward}
+								onNewTask={onNewTask}
+							/>
+						)}
+						{projectLabel && (
+							<div
+								className="welcome-workspace-pill"
+								title={session?.project ?? workspace ?? undefined}
+							>
+								<span className="truncate font-medium text-foreground/85">
+									{projectLabel}
+								</span>
+								{gitState?.isRepository && gitState.currentBranch ? (
+									<>
+										<span className="text-muted-foreground/50">·</span>
+										<span className="truncate font-mono text-[11px] text-muted-foreground">
+											{gitState.currentBranch}
+										</span>
+									</>
+								) : null}
+							</div>
+						)}
 					</div>
-				)}
+					<div className="welcome-topbar-right">
+						{extensionStatus.length > 0 && (
+							<div className="chat-header-status">
+								{extensionStatus.map((s, i) => (
+									<span key={i} title={s}>
+										{s}
+									</span>
+								))}
+							</div>
+						)}
+						<ConnectionPill connected={connected} label={t.app.connected} />
+					</div>
+				</header>
 				{error && (
 					<div className="error-banner" role="alert">
 						{error}
 					</div>
 				)}
-				{extensionStatus.length > 0 && (
-					<div className="chat-header-status empty">
-						{extensionStatus.map((s, i) => (
-							<span key={i} title={s}>
-								{s}
-							</span>
-						))}
-					</div>
-				)}
 				<div className="chat-scroll welcome">
-					<div className="empty-chat">
+					<motion.div
+						className="empty-chat"
+						initial={reduce ? false : { opacity: 0, y: 8 }}
+						animate={{ opacity: 1, y: 0 }}
+						transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
+					>
 						<div className="welcome-hero">
 							<div className="welcome-emblem" aria-hidden="true">
 								<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
@@ -426,23 +480,40 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 									<circle cx="26.2" cy="13.5" r="2.4" fill="#E58055" />
 								</svg>
 							</div>
-							<p className="empty-chat-greeting">{greeting(t)}</p>
+							<h1 className="empty-chat-greeting">{greeting(t)}</h1>
 							<p className="welcome-tagline">{t.chat.welcomeTagline}</p>
 						</div>
+
 						{composerEl}
-						<div className="welcome-starters">
-							{starters.map((s) => (
-								<button
-									key={s.label}
-									type="button"
-									className="welcome-starter-chip"
-									disabled={!connected && !workspace}
-									onClick={() => setStarterDraft(s.prompt)}
-								>
-									{s.label}
-								</button>
-							))}
+
+						<div className="welcome-starter-grid">
+							{starters.map((s) => {
+								const Icon = s.icon;
+								return (
+									<button
+										key={s.label}
+										type="button"
+										className="group/starter welcome-starter-card"
+										disabled={!connected && !workspace}
+										onClick={() => setStarterDraft(s.prompt)}
+									>
+										<div className="flex items-center justify-between gap-2">
+											<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary/12 group-hover/starter:text-primary">
+												<Icon className="size-3.5" />
+											</span>
+											<ArrowUpRight className="size-3.5 text-muted-foreground/40 transition-all group-hover/starter:translate-x-0.5 group-hover/starter:-translate-y-0.5 group-hover/starter:text-foreground/70" />
+										</div>
+										<span className="mt-2.5 block text-[13px] font-medium text-foreground">
+											{s.label}
+										</span>
+										<span className="mt-1 line-clamp-2 block text-[11.5px] leading-relaxed text-muted-foreground">
+											{s.prompt}
+										</span>
+									</button>
+								);
+							})}
 						</div>
+
 						<div className="welcome-hotkeys" aria-hidden="true">
 							<span>
 								<kbd>{mod}K</kbd> {t.app.search}
@@ -456,7 +527,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 								<kbd>{mod}B</kbd> {t.sidebar.collapse}
 							</span>
 						</div>
-					</div>
+					</motion.div>
 				</div>
 			</main>
 		);
@@ -522,12 +593,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 							</button>
 						</Tooltip>
 					)}
-					<Tooltip content={connected ? t.app.connected : undefined} side="bottom">
-						<span
-							className={`dot ${connected ? "on" : ""}`}
-							aria-label={connected ? t.app.connected : undefined}
-						/>
-					</Tooltip>
+					<ConnectionPill connected={connected} label={t.app.connected} />
 					<DropdownMenu>
 						<DropdownMenuTrigger disabled={!session}>
 							<button

@@ -12,8 +12,8 @@
 	max-width: var(--chat-max-width);
 	background: var(--card-bg);
 	border: 1px solid var(--dsh-border-l2);
-	border-radius: 18px;
-	padding: 10px 12px 8px;
+	border-radius: 24px;
+	padding: 10px 12px 10px;
 	box-shadow: var(--composer-shadow);
 	transition:
 		border-color var(--dur) var(--ease),
@@ -22,10 +22,10 @@
 }
 
 .composer:focus-within {
-	border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+	border-color: color-mix(in srgb, var(--accent) 52%, transparent);
 	box-shadow:
 		var(--composer-shadow),
-		0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+		0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 /* ---------------------------------------------------------------------------

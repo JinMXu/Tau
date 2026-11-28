@@ -229,6 +229,44 @@ html[data-platform="macos"] .shell.collapsed .collapsed-actions {
 
 /* Welcome view (no messages 鈫?no chat header): the collapsed buttons get a
    standalone top strip so they survive collapsing before the first message. */
+/* Welcome view top bar (mirrors .chat-header height and macOS traffic-light clearance) */
+.welcome-topbar {
+	height: var(--titlebar-h);
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 0 14px;
+	background: var(--dsh-bg-base);
+	transition: padding-left 0.2s var(--ease);
+}
+
+.welcome-topbar-left,
+.welcome-topbar-right {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.welcome-workspace-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 280px;
+	padding: 3px 10px;
+	border-radius: 999px;
+	border: 1px solid var(--border-1);
+	background: var(--tool-bg);
+	font-size: var(--fs-xs);
+}
+
+html[data-platform="macos"] .shell.collapsed .welcome-topbar {
+	padding-left: 92px;
+	align-items: flex-start;
+}
+
 .collapsed-actions-bar {
 	height: var(--titlebar-h);
 	flex-shrink: 0;
@@ -426,10 +464,10 @@ html[data-platform="macos"] .collapsed-actions-bar {
 .empty-chat-greeting {
 	position: relative;
 	margin: 0;
-	font-size: 22px;
+	font-size: 24px;
 	font-weight: 600;
 	color: var(--text-1);
-	letter-spacing: -0.01em;
+	letter-spacing: -0.02em;
 }
 
 .welcome-tagline {
@@ -444,31 +482,44 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	padding: 0 var(--chat-gutter);
 }
 
-.welcome-starters {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: 8px;
-	max-width: var(--chat-max-width);
+.welcome-starter-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+	width: 100%;
+	max-width: calc(var(--chat-max-width) + var(--chat-gutter) * 2);
+	padding: 0 var(--chat-gutter);
 }
 
-.welcome-starter-chip {
-	padding: 6px 13px;
-	border-radius: 999px;
-	border: 1px solid var(--border-1);
-	background: var(--tool-bg);
-	color: var(--text-2);
-	font-size: var(--fs-sm);
+@media (max-width: 680px) {
+	.welcome-starter-grid {
+		grid-template-columns: 1fr;
+	}
+}
+
+.welcome-starter-card {
+	display: flex;
+	flex-direction: column;
+	text-align: left;
+	padding: 12px 14px;
+	border-radius: 16px;
+	border: 1px solid var(--dsh-border-l2);
+	background: color-mix(in srgb, var(--card-bg) 72%, transparent);
 	transition:
 		background var(--dur) var(--ease),
 		border-color var(--dur) var(--ease),
-		color var(--dur) var(--ease);
+		box-shadow var(--dur) var(--ease);
 }
 
-.welcome-starter-chip:hover:not(:disabled) {
+.welcome-starter-card:hover:not(:disabled) {
 	background: var(--card-bg);
-	border-color: color-mix(in srgb, var(--accent) 45%, var(--border-2));
-	color: var(--text-1);
+	border-color: color-mix(in srgb, var(--accent) 36%, var(--border-2));
+	box-shadow: var(--shadow-1);
+}
+
+.welcome-starter-card:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
 }
 
 .welcome-hotkeys {

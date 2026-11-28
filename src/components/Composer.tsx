@@ -2,6 +2,7 @@ import {
 	memo,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -9,13 +10,23 @@ import {
 	type ClipboardEvent,
 	type DragEvent,
 } from "react";
+import { ArrowUp, ExternalLink, FileCode2, Paperclip, Plus, Square } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Attachment, SendBehavior } from "../chat-types";
 import { formatBytes, projectNameFromPath } from "../format";
 import type { MessageCatalog } from "../i18n";
 import type { GitBranchState, PiCommand } from "../pi";
 import { externalEdit, projectFiles } from "../pi";
+import { ClipResizeFrame } from "./agents/clip-resize-frame";
 import { Button } from "./motion/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "./motion/dropdown-menu";
 import { Loader } from "./motion/loader";
+import { MENU_ITEM_CLASS, MenuItemHighlight } from "./motion/menu/menu-item-highlight";
 import {
 	MorphPopover,
 	MorphPopoverContent,
@@ -24,6 +35,8 @@ import {
 import { Switch } from "./motion/switch";
 import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 import { Tooltip } from "./motion/tooltip";
+import { EASE_OUT, SPRING_SWAP } from "@/lib/ease";
+import { cn } from "@/lib/utils";
 import {
 	CheckIcon,
 	ChevronDownIcon,
@@ -32,12 +45,10 @@ import {
 	FolderIcon,
 	FolderOpenIcon,
 	GripVerticalIcon,
-	LoaderIcon,
 	PaperclipIcon,
 	PlusIcon,
 	SearchIcon,
 	SendIcon,
-	StopIcon,
 	TrashIcon,
 	WrenchIcon,
 	XIcon,
@@ -57,6 +68,8 @@ export interface ModelEntry {
 
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES = 300 * 1024;
+const LIST_IN = { duration: 0.18, ease: EASE_OUT } as const;
+const LIST_OUT = { duration: 0.12, ease: EASE_OUT } as const;
 
 // Tailwind's extractor skips candidates inside a template-literal's `${…}`
 // expression, so conditional queue-row button classes live in plain string
@@ -309,8 +322,11 @@ export const Composer = memo(function Composer({
 	onCycleThinking: () => void;
 	t: MessageCatalog;
 }) {
+	const reduce = useReducedMotion() ?? false;
+	const baseId = useId();
 	const [text, setText] = useState("");
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
+	const [addMenuOpen, setAddMenuOpen] = useState(false);
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
 	const [modelQuery, setModelQuery] = useState("");
 	const [isComposing, setIsComposing] = useState(false);
@@ -325,9 +341,11 @@ export const Composer = memo(function Composer({
 	const [dragQueueId, setDragQueueId] = useState<string | null>(null);
 	const [slashIndex, setSlashIndex] = useState(0);
 	const [slashDismissed, setSlashDismissed] = useState(false);
+	const [slashGlide, setSlashGlide] = useState(false);
 	// ---- `@` file reference + prompt history ----
 	const [projectFileCache, setProjectFileCache] = useState<string[]>([]);
 	const [atIndex, setAtIndex] = useState(0);
+	const [atGlide, setAtGlide] = useState(false);
 	const caretRef = useRef(0);
 	// Bumped whenever the caret moves (click/select/keyup) so the `@` menu
 	// re-evaluates against the new caret position.
@@ -726,9 +744,10 @@ export const Composer = memo(function Composer({
 
 	// Keep the highlighted command visible while navigating with ↑/↓.
 	const slashListRef = useRef<HTMLDivElement>(null);
+	const atListRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		const list = slashListRef.current;
-		const active = list?.querySelector(".slash-item.active") as HTMLElement | null;
+		const active = list?.querySelector('[data-active="true"]') as HTMLElement | null;
 		if (!list || !active) return;
 		const itemTop = active.offsetTop;
 		const itemBottom = itemTop + active.offsetHeight;
@@ -738,6 +757,44 @@ export const Composer = memo(function Composer({
 			list.scrollTop = itemBottom - list.clientHeight;
 		}
 	}, [slashIndex, slashFiltered.length]);
+
+	const openExternalEditor = useCallback(() => {
+		void (async () => {
+			try {
+				const edited = await externalEdit(text);
+				setText(edited);
+				caretRef.current = edited.length;
+				requestAnimationFrame(() => {
+					const el = textareaRef.current;
+					if (el) {
+						el.focus();
+						el.setSelectionRange(edited.length, edited.length);
+					}
+				});
+			} catch (err) {
+				setExtError(String(err));
+			}
+		})();
+	}, [text]);
+
+	const triggerAtMention = useCallback(() => {
+		const el = textareaRef.current;
+		const pos = el ? el.selectionStart : text.length;
+		const before = text.slice(0, pos);
+		const after = text.slice(pos);
+		const prefix = before.length > 0 && !/\s$/.test(before) ? " @" : "@";
+		const next = `${before}${prefix}${after}`;
+		const nextPos = pos + prefix.length;
+		setText(next);
+		caretRef.current = nextPos;
+		setCaretTick((n) => n + 1);
+		requestAnimationFrame(() => {
+			const input = textareaRef.current;
+			if (!input) return;
+			input.focus();
+			input.setSelectionRange(nextPos, nextPos);
+		});
+	}, [text]);
 
 	const insertSlashCommand = useCallback((command: PiCommand) => {
 		setText(`/${command.name} `);
@@ -797,6 +854,19 @@ export const Composer = memo(function Composer({
 	useEffect(() => {
 		setAtIndex(0);
 	}, [atMatch?.query]);
+
+	useEffect(() => {
+		const list = atListRef.current;
+		const active = list?.querySelector('[data-active="true"]') as HTMLElement | null;
+		if (!list || !active) return;
+		const itemTop = active.offsetTop;
+		const itemBottom = itemTop + active.offsetHeight;
+		if (itemTop < list.scrollTop) {
+			list.scrollTop = itemTop;
+		} else if (itemBottom > list.scrollTop + list.clientHeight) {
+			list.scrollTop = itemBottom - list.clientHeight;
+		}
+	}, [atIndex, atFiltered.length]);
 
 	const insertAtReference = useCallback(
 		(path: string) => {
@@ -1140,51 +1210,151 @@ export const Composer = memo(function Composer({
 				)}
 			</div>
 			<div className="composer">
-				{atOpen && (
-					<div className="at-menu">
-						<div className="slash-menu-title">{t.chat.referenceFile}</div>
-						{atFiltered.length === 0 ? (
-							<div className="slash-menu-empty">{t.chat.slashNoCommands}</div>
-						) : (
-							<div className="slash-menu-list">
-								{atFiltered.map((f, i) => (
-									<button
-										key={f}
-										className={`slash-item ${i === atIndex ? "active" : ""}`}
-										onMouseEnter={() => setAtIndex(i)}
-										onClick={() => insertAtReference(f)}
+				<AnimatePresence>
+					{atOpen ? (
+						<motion.div
+							key="at-menu"
+							initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
+							animate={{ opacity: 1, y: 0, scale: 1 }}
+							exit={
+								reduce
+									? { opacity: 0, pointerEvents: "none", transition: LIST_OUT }
+									: { opacity: 0, y: 4, pointerEvents: "none", transition: LIST_OUT }
+							}
+							transition={LIST_IN}
+							style={{ transformOrigin: "bottom left" }}
+							className="absolute inset-x-0 bottom-full z-20 mb-2"
+						>
+							<ClipResizeFrame edge="top" contentClassName="p-1.5">
+								<div className="px-2.5 pt-1 pb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+									{t.chat.referenceFile}
+								</div>
+								{atFiltered.length === 0 ? (
+									<div className="px-3 py-3 text-center text-xs text-muted-foreground">
+										{t.chat.slashNoCommands}
+									</div>
+								) : (
+									<div
+										ref={atListRef}
+										role="listbox"
+										aria-label={t.chat.referenceFile}
+										className="relative max-h-60 overflow-y-auto overscroll-contain"
 									>
-										{f.endsWith("/") ? <FolderIcon size={13} /> : <FileIcon size={13} />}
-										<span className="slash-name mono">{f}</span>
-									</button>
-								))}
-							</div>
-						)}
-					</div>
-				)}
-				{slashOpen && (
-					<div className="slash-menu">
-						<div className="slash-menu-title">{t.chat.slashCommands}</div>
-						{slashFiltered.length === 0 ? (
-							<div className="slash-menu-empty">{t.chat.slashNoCommands}</div>
-						) : (
-							<div className="slash-menu-list" ref={slashListRef}>
-								{slashFiltered.map((c, i) => (
-									<button
-										key={`${c.source}:${c.name}`}
-										className={`slash-item ${i === slashIndex ? "active" : ""}`}
-										onMouseEnter={() => setSlashIndex(i)}
-										onClick={() => insertSlashCommand(c)}
+										{atFiltered.map((f, i) => {
+											const active = i === atIndex;
+											return (
+												<button
+													key={f}
+													type="button"
+													role="option"
+													aria-selected={active}
+													data-active={active || undefined}
+													tabIndex={-1}
+													onPointerMove={() => {
+														if (active) return;
+														setAtGlide(true);
+														setAtIndex(i);
+													}}
+													onPointerDown={(e) => e.preventDefault()}
+													onClick={() => insertAtReference(f)}
+													className={cn(MENU_ITEM_CLASS, "cursor-default gap-2 py-1.5 text-xs text-foreground")}
+												>
+													{active ? (
+														<MenuItemHighlight
+															layoutId={`${baseId}-at-highlight`}
+															reduce={reduce}
+															instant={!atGlide}
+														/>
+													) : null}
+													<span className="flex shrink-0 text-muted-foreground">
+														{f.endsWith("/") ? <FolderIcon size={13} /> : <FileIcon size={13} />}
+													</span>
+													<span className="min-w-0 truncate font-mono text-xs">{f}</span>
+												</button>
+											);
+										})}
+									</div>
+								)}
+							</ClipResizeFrame>
+						</motion.div>
+					) : null}
+				</AnimatePresence>
+				<AnimatePresence>
+					{slashOpen ? (
+						<motion.div
+							key="slash-menu"
+							initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
+							animate={{ opacity: 1, y: 0, scale: 1 }}
+							exit={
+								reduce
+									? { opacity: 0, pointerEvents: "none", transition: LIST_OUT }
+									: { opacity: 0, y: 4, pointerEvents: "none", transition: LIST_OUT }
+							}
+							transition={LIST_IN}
+							style={{ transformOrigin: "bottom left" }}
+							className="absolute inset-x-0 bottom-full z-20 mb-2"
+						>
+							<ClipResizeFrame edge="top" contentClassName="p-1.5">
+								<div className="px-2.5 pt-1 pb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+									{t.chat.slashCommands}
+								</div>
+								{slashFiltered.length === 0 ? (
+									<div className="px-3 py-3 text-center text-xs text-muted-foreground">
+										{t.chat.slashNoCommands}
+									</div>
+								) : (
+									<div
+										ref={slashListRef}
+										role="listbox"
+										aria-label={t.chat.slashCommands}
+										className="relative max-h-60 overflow-y-auto overscroll-contain"
 									>
-										<span className="slash-name">/{c.name}</span>
-										<span className="slash-desc">{c.description ?? ""}</span>
-										<span className={`slash-source ${c.source}`}>{slashSourceLabel(c.source)}</span>
-									</button>
-								))}
-							</div>
-						)}
-					</div>
-				)}
+										{slashFiltered.map((c, i) => {
+											const active = i === slashIndex;
+											return (
+												<button
+													key={`${c.source}:${c.name}`}
+													type="button"
+													role="option"
+													aria-selected={active}
+													data-active={active || undefined}
+													tabIndex={-1}
+													onPointerMove={() => {
+														if (active) return;
+														setSlashGlide(true);
+														setSlashIndex(i);
+													}}
+													onPointerDown={(e) => e.preventDefault()}
+													onClick={() => insertSlashCommand(c)}
+													className={cn(MENU_ITEM_CLASS, "cursor-default gap-2.5 py-1.5 text-xs text-foreground")}
+												>
+													{active ? (
+														<MenuItemHighlight
+															layoutId={`${baseId}-slash-highlight`}
+															reduce={reduce}
+															instant={!slashGlide}
+														/>
+													) : null}
+													<span className="shrink-0 font-mono font-medium">/{c.name}</span>
+													{c.description ? (
+														<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+															{c.description}
+														</span>
+													) : (
+														<span className="flex-1" />
+													)}
+													<span className={`slash-source shrink-0 ${c.source}`}>
+														{slashSourceLabel(c.source)}
+													</span>
+												</button>
+											);
+										})}
+									</div>
+								)}
+							</ClipResizeFrame>
+						</motion.div>
+					) : null}
+				</AnimatePresence>
 				{editingQueueId && (
 					<div className="queue-editing-hint">
 						<span>{t.chat.queueEditing}</span>
@@ -1263,11 +1433,13 @@ export const Composer = memo(function Composer({
 							if (atOpen) {
 								if (e.key === "ArrowDown") {
 									e.preventDefault();
+									setAtGlide(false);
 									setAtIndex((i) => Math.min(i + 1, atFiltered.length - 1));
 									return;
 								}
 								if (e.key === "ArrowUp") {
 									e.preventDefault();
+									setAtGlide(false);
 									setAtIndex((i) => Math.max(i - 1, 0));
 									return;
 								}
@@ -1297,11 +1469,13 @@ export const Composer = memo(function Composer({
 							if (slashOpen) {
 								if (e.key === "ArrowDown") {
 									e.preventDefault();
+									setSlashGlide(false);
 									setSlashIndex((i) => Math.min(i + 1, slashFiltered.length - 1));
 									return;
 								}
 								if (e.key === "ArrowUp") {
 									e.preventDefault();
+									setSlashGlide(false);
 									setSlashIndex((i) => Math.max(i - 1, 0));
 									return;
 								}
@@ -1364,22 +1538,7 @@ export const Composer = memo(function Composer({
 							// Ctrl+G: edit the draft in the system editor (TUI ctrl+g).
 							if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "g") {
 								e.preventDefault();
-								void (async () => {
-									try {
-										const edited = await externalEdit(text);
-										setText(edited);
-										caretRef.current = edited.length;
-										requestAnimationFrame(() => {
-											const el = textareaRef.current;
-											if (el) {
-												el.focus();
-												el.setSelectionRange(edited.length, edited.length);
-											}
-										});
-									} catch (err) {
-										setExtError(String(err));
-									}
-								})();
+								openExternalEditor();
 								return;
 							}
 						}}
@@ -1392,18 +1551,48 @@ export const Composer = memo(function Composer({
 				</div>
 				<div className="composer-toolbar">
 					<div className="composer-left">
-						<Tooltip content={t.chat.attach} side="top">
-							<Button
-								variant="ghost"
-								size="icon"
-								className="size-7 rounded-[var(--r-md)]"
-								aria-label={t.chat.attach}
-								disabled={!connected && !workspace}
-								onClick={() => fileInputRef.current?.click()}
-							>
-								<PlusIcon size={16} />
-							</Button>
-						</Tooltip>
+						<DropdownMenu open={addMenuOpen} onOpenChange={setAddMenuOpen}>
+							<Tooltip content={addMenuOpen ? null : t.chat.attach} side="top">
+								<DropdownMenuTrigger disabled={!connected && !workspace}>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										className="size-8 rounded-full data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground"
+										aria-label={t.chat.attach}
+										disabled={!connected && !workspace}
+									>
+										<motion.span
+											aria-hidden="true"
+											animate={{ rotate: addMenuOpen ? 45 : 0 }}
+											transition={reduce ? { duration: 0 } : SPRING_SWAP}
+											className="flex"
+										>
+											<Plus className="size-4" />
+										</motion.span>
+									</Button>
+								</DropdownMenuTrigger>
+							</Tooltip>
+							<DropdownMenuContent side="top" align="start" sideOffset={8} className="w-60">
+								<DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
+									<Paperclip className="size-4 shrink-0 text-muted-foreground" />
+									<span className="truncate">{t.chat.attach}</span>
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									disabled={!workspacePath || projectFileCache.length === 0}
+									onSelect={triggerAtMention}
+								>
+									<FileCode2 className="size-4 shrink-0 text-muted-foreground" />
+									<span className="truncate">{t.chat.referenceFile}</span>
+									<span className="ml-auto font-mono text-[11px] text-muted-foreground">@</span>
+								</DropdownMenuItem>
+								<DropdownMenuItem onSelect={openExternalEditor}>
+									<ExternalLink className="size-4 shrink-0 text-muted-foreground" />
+									<span className="truncate">{t.hotkeys.externalEditor}</span>
+									<span className="ml-auto font-mono text-[11px] text-muted-foreground">^G</span>
+								</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
 						<input
 							ref={fileInputRef}
 							type="file"
@@ -1422,13 +1611,20 @@ export const Composer = memo(function Composer({
 									<Button
 										variant="ghost"
 										size="sm"
-										className="h-7 rounded-[var(--r-md)] px-2 text-[length:var(--fs-sm)]"
+										className="h-8 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
 										disabled={!connected}
 										title={t.app.thinking}
 									>
 										<BrainIcon size={14} />
 										<span className="composer-model-name">{thinkingLabel(thinkingLevel)}</span>
-										<ChevronDownIcon size={13} />
+										<motion.span
+											aria-hidden="true"
+											animate={{ rotate: thinkingMenuOpen ? 180 : 0 }}
+											transition={reduce ? { duration: 0 } : SPRING_SWAP}
+											className="flex shrink-0"
+										>
+											<ChevronDownIcon size={12} />
+										</motion.span>
 									</Button>
 								</MorphPopoverTrigger>
 								<MorphPopoverContent side="top" align="start" radius={14} className="thinking-menu">
@@ -1483,7 +1679,7 @@ export const Composer = memo(function Composer({
 								<Button
 									variant="ghost"
 									size="icon"
-									className="size-7 rounded-[var(--r-md)]"
+									className="size-8 rounded-full text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
 									title={t.chat.customTools}
 								>
 									<WrenchIcon size={14} />
@@ -1523,7 +1719,7 @@ export const Composer = memo(function Composer({
 								<Button
 									variant="ghost"
 									size="sm"
-									className="h-7 max-w-[190px] rounded-[var(--r-md)] px-2 text-[length:var(--fs-sm)]"
+									className="h-8 max-w-[196px] rounded-full px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
 								>
 									<span className="model-dot" />
 									<span className="composer-model-name">
@@ -1534,7 +1730,14 @@ export const Composer = memo(function Composer({
 									{modelsLoading ? (
 										<Loader variant="spinner" size={12} label={t.settings.loading} />
 									) : (
-										<ChevronDownIcon size={13} />
+										<motion.span
+											aria-hidden="true"
+											animate={{ rotate: modelMenuOpen ? 180 : 0 }}
+											transition={reduce ? { duration: 0 } : SPRING_SWAP}
+											className="flex shrink-0"
+										>
+											<ChevronDownIcon size={12} />
+										</motion.span>
 									)}
 								</Button>
 							</MorphPopoverTrigger>
@@ -1591,34 +1794,112 @@ export const Composer = memo(function Composer({
 								</div>
 							</MorphPopoverContent>
 						</MorphPopover>
-						{running && (
-							<Button
-								size="icon"
-								onClick={onAbort}
-								disabled={aborting}
-								title={t.chat.abort}
-								aria-label={t.chat.abort}
-								className="size-8 rounded-full bg-[color-mix(in_srgb,var(--status-err)_16%,var(--card-bg))] text-[color:var(--status-err)] hover:bg-[color-mix(in_srgb,var(--status-err)_28%,var(--card-bg))] hover:text-[color:var(--status-err)]"
-							>
-								{aborting ? <LoaderIcon size={16} className="spin" /> : <StopIcon size={16} />}
-							</Button>
-						)}
-						{/* The send button stays visible while running only when there
-							is something to send — the message is queued
-							(steer/followUp) instead of being dropped. With no draft,
-							the stop button alone takes the slot. */}
-						{(!running || hasDraft) && (
-							<Button
-								size="icon"
-								className="size-8 rounded-full"
-								disabled={busy || !hasDraft || (!connected && !workspace)}
-								onClick={() => submit("normal")}
-								title={t.chat.send}
-								aria-label={t.chat.send}
-							>
-								<SendIcon size={16} />
-							</Button>
-						)}
+
+						{/* When a run is active AND the user typed a steer/followUp draft,
+						    keep a dedicated send button beside the orbiting stop button. */}
+						{running && hasDraft ? (
+							<Tooltip content={t.chat.send} side="top">
+								<Button
+									type="button"
+									size="icon"
+									className="size-8 rounded-full"
+									disabled={busy || (!connected && !workspace)}
+									onClick={() => submit(editingQueueId ? "normal" : sendDuringRun)}
+									aria-label={t.chat.send}
+								>
+									<ArrowUp className="size-4" />
+								</Button>
+							</Tooltip>
+						) : null}
+
+						<span className="relative flex">
+							<Tooltip content={running ? t.chat.abort : t.chat.send} side="top">
+								<Button
+									type="button"
+									size="icon"
+									disabled={
+										running
+											? aborting
+											: busy || !hasDraft || (!connected && !workspace)
+									}
+									onClick={running ? onAbort : () => submit("normal")}
+									aria-label={running ? t.chat.abort : t.chat.send}
+									className={cn(
+										"size-8 rounded-full",
+										!running &&
+											(!hasDraft || (!connected && !workspace)) &&
+											"bg-foreground/[0.06] text-muted-foreground disabled:opacity-100",
+									)}
+								>
+									<AnimatePresence initial={false} mode="popLayout">
+										<motion.span
+											key={running ? "stop" : "send"}
+											initial={
+												reduce
+													? { opacity: 1 }
+													: { opacity: 0, y: 3, scale: 0.8, filter: "blur(2px)" }
+											}
+											animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+											exit={
+												reduce
+													? { opacity: 0 }
+													: { opacity: 0, y: -3, scale: 0.8, filter: "blur(2px)" }
+											}
+											transition={reduce ? { duration: 0 } : SPRING_SWAP}
+											className="grid place-items-center"
+										>
+											{running ? (
+												<Square className="size-3 fill-current" />
+											) : (
+												<ArrowUp className="size-4" />
+											)}
+										</motion.span>
+									</AnimatePresence>
+								</Button>
+							</Tooltip>
+							<AnimatePresence>
+								{running ? (
+									<motion.svg
+										key="working"
+										aria-hidden="true"
+										viewBox="0 0 40 40"
+										initial={{ opacity: 0, scale: reduce ? 1 : 0.9 }}
+										animate={{ opacity: 1, scale: 1, rotate: reduce ? 0 : 360 }}
+										exit={{ opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }}
+										transition={{
+											opacity: { duration: 0.2, ease: EASE_OUT },
+											scale: { duration: 0.2, ease: EASE_OUT },
+											rotate: {
+												duration: 1,
+												ease: "linear",
+												repeat: Number.POSITIVE_INFINITY,
+											},
+										}}
+										className="pointer-events-none absolute -inset-1 size-10 text-primary"
+									>
+										<circle
+											cx="20"
+											cy="20"
+											r="19"
+											fill="none"
+											stroke="currentColor"
+											strokeOpacity={0.15}
+											strokeWidth="1.5"
+										/>
+										<circle
+											cx="20"
+											cy="20"
+											r="19"
+											fill="none"
+											stroke="currentColor"
+											strokeWidth="1.5"
+											strokeLinecap="round"
+											strokeDasharray="30 90"
+										/>
+									</motion.svg>
+								) : null}
+							</AnimatePresence>
+						</span>
 					</div>
 				</div>
 			</div>
