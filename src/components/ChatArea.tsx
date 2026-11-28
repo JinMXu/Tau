@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import {
 	ArchiveIcon,
@@ -31,6 +31,14 @@ import { searchMessages } from "./message-utils";
 import { projectNameFromPath } from "../format";
 import { MOD_KEY, MOD_KEY_SEP, isMac } from "../platform";
 import { useChatActions, useChatStore } from "../stores/chat-store";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "./motion/dropdown-menu";
+import { Tooltip } from "./motion/tooltip";
 
 function greeting(t: MessageCatalog): string {
 	const h = new Date().getHours();
@@ -67,43 +75,43 @@ function CollapsedActions({
 }) {
 	return (
 		<div className="collapsed-actions">
-			<button
-				className="icon-btn"
-				title={t.sidebar.expand}
-				aria-label={t.sidebar.expand}
-				onClick={onToggleSidebar}
-			>
-				<PanelLeftOpenIcon size={16} />
-			</button>
+			<Tooltip content={t.sidebar.expand} side="bottom">
+				<button className="icon-btn" aria-label={t.sidebar.expand} onClick={onToggleSidebar}>
+					<PanelLeftOpenIcon size={16} />
+				</button>
+			</Tooltip>
 			<div className="sidebar-nav-btns">
-				<button
-					className="icon-btn"
-					title={t.sidebar.back}
-					aria-label={t.sidebar.back}
-					disabled={!canGoBack}
-					onClick={onBack}
-				>
-					<ChevronLeftIcon size={16} />
-				</button>
-				<button
-					className="icon-btn"
-					title={t.sidebar.forward}
-					aria-label={t.sidebar.forward}
-					disabled={!canGoForward}
-					onClick={onForward}
-				>
-					<ChevronRightIcon size={16} />
-				</button>
+				<Tooltip content={t.sidebar.back} side="bottom">
+					<button
+						className="icon-btn"
+						aria-label={t.sidebar.back}
+						disabled={!canGoBack}
+						onClick={onBack}
+					>
+						<ChevronLeftIcon size={16} />
+					</button>
+				</Tooltip>
+				<Tooltip content={t.sidebar.forward} side="bottom">
+					<button
+						className="icon-btn"
+						aria-label={t.sidebar.forward}
+						disabled={!canGoForward}
+						onClick={onForward}
+					>
+						<ChevronRightIcon size={16} />
+					</button>
+				</Tooltip>
 			</div>
-			<button
-				className="icon-btn"
-				title={t.sidebar.newTask}
-				aria-label={t.sidebar.newTask}
-				disabled={busy}
-				onClick={onNewTask}
-			>
-				<PlusIcon size={16} />
-			</button>
+			<Tooltip content={t.sidebar.newTask} side="bottom">
+				<button
+					className="icon-btn"
+					aria-label={t.sidebar.newTask}
+					disabled={busy}
+					onClick={onNewTask}
+				>
+					<PlusIcon size={16} />
+				</button>
+			</Tooltip>
 		</div>
 	);
 }
@@ -190,10 +198,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		onCompactSession,
 		openSettings,
 	} = useChatActions();
-	const [menuOpen, setMenuOpen] = useState(false);
-	const menuId = useId();
 	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-	const menuRef = useRef<HTMLDivElement>(null);
 	// In-session search (Ctrl+F): hits over all message blocks, one active.
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
@@ -300,21 +305,10 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		}
 	}, [searchOpen]);
 
-	useEffect(() => {
-		function onClick(e: MouseEvent) {
-			if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-				setMenuOpen(false);
-			}
-		}
-		document.addEventListener("mousedown", onClick);
-		return () => document.removeEventListener("mousedown", onClick);
-	}, []);
-
 	const handleCopy = async () => {
 		const ok = await onCopy();
 		setCopyState(ok ? "copied" : "failed");
 		setTimeout(() => setCopyState("idle"), 1500);
-		setMenuOpen(false);
 	};
 
 	const composerEl = (
@@ -513,175 +507,102 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 						</div>
 					)}
 					{diffTotals.files > 0 && (
-						<button
-							type="button"
-							className={`header-diff-btn${diffOpen ? " active" : ""}`}
-							aria-pressed={diffOpen}
-							title={t.diff.title}
-							onClick={() => setDiffOpen((v) => !v)}
-						>
-							<span className="turn-diff-added">+{diffTotals.added}</span>
-							<span className="turn-diff-removed">−{diffTotals.removed}</span>
-							<span className="header-diff-files">
-								· {t.diff.filesSummary.replace("{count}", String(diffTotals.files))}
-							</span>
-						</button>
+						<Tooltip content={t.diff.title} side="bottom">
+							<button
+								type="button"
+								className={`header-diff-btn${diffOpen ? " active" : ""}`}
+								aria-pressed={diffOpen}
+								onClick={() => setDiffOpen((v) => !v)}
+							>
+								<span className="turn-diff-added">+{diffTotals.added}</span>
+								<span className="turn-diff-removed">−{diffTotals.removed}</span>
+								<span className="header-diff-files">
+									· {t.diff.filesSummary.replace("{count}", String(diffTotals.files))}
+								</span>
+							</button>
+						</Tooltip>
 					)}
-					<span
-						className={`dot ${connected ? "on" : ""}`}
-						title={connected ? t.app.connected : undefined}
-						aria-label={connected ? t.app.connected : undefined}
-					/>
-					<div className="header-menu" ref={menuRef}>
-						<button
-							className="icon-btn"
-							disabled={!session}
-							aria-label={t.chat.moreActions}
-							title={t.chat.moreActions}
-							aria-expanded={menuOpen}
-							aria-controls={menuOpen ? menuId : undefined}
-							onClick={() => setMenuOpen((v) => !v)}
-						>
-							<MoreIcon size={17} />
-						</button>
-						{menuOpen && (
-							<div className="header-menu-pop" id={menuId}>
-								<button
-									disabled={!connected || streaming}
-									onClick={() => {
-										onCompact();
-										setMenuOpen(false);
-									}}
-								>
-									<ArchiveIcon size={14} />
-									<span>{t.chat.compact}</span>
-								</button>
-								<button
-									onClick={() => {
-										onTree();
-										setMenuOpen(false);
-									}}
-								>
-									<BranchIcon size={14} />
-									<span>{t.chat.tree}</span>
-								</button>
-								<button
-									onClick={() => {
-										onSessionInfo();
-										setMenuOpen(false);
-									}}
-								>
-									<BarChartIcon size={14} />
-									<span>{t.chat.sessionInfo}</span>
-								</button>
-								<button onClick={handleCopy}>
-									{copyState === "copied" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-									<span>{copyState === "copied" ? t.chat.copied : t.chat.copy}</span>
-								</button>
-								<button
-									onClick={() => {
-										onExport("markdown");
-										setMenuOpen(false);
-									}}
-								>
-									<DownloadIcon size={14} />
-									<span>{t.chat.exportMarkdown}</span>
-								</button>
-								<button
-									onClick={() => {
-										onExport("jsonl");
-										setMenuOpen(false);
-									}}
-								>
-									<DownloadIcon size={14} />
-									<span>{t.chat.exportJsonl}</span>
-								</button>
-								<button
-									onClick={() => {
-										onExportHtml();
-										setMenuOpen(false);
-									}}
-								>
-									<DownloadIcon size={14} />
-									<span>{t.chat.exportHtml}</span>
-								</button>
-								<button
-									onClick={() => {
-										onImport();
-										setMenuOpen(false);
-									}}
-								>
-									<DownloadIcon size={14} />
-									<span>{t.chat.import}</span>
-								</button>
-								<button
-									onClick={() => {
-										onShare();
-										setMenuOpen(false);
-									}}
-								>
-									<SparkleIcon size={14} />
-									<span>{t.chat.share}</span>
-								</button>
-								<button
-									onClick={() => {
-										onCompactImages();
-										setMenuOpen(false);
-									}}
-								>
-									<BoltIcon size={14} />
-									<span>{t.chat.compactImages}</span>
-								</button>
-								<button
-									onClick={() => {
-										onRename();
-										setMenuOpen(false);
-									}}
-								>
-									<EditIcon size={14} />
-									<span>{t.chat.rename}</span>
-								</button>
-								<button
-									onClick={() => {
-										onReveal();
-										setMenuOpen(false);
-									}}
-								>
-									<FolderOpenIcon size={14} />
-									<span>{t.chat.reveal}</span>
-								</button>
-								<div className="menu-sep" />
-								<button
-									onClick={() => {
-										onHotkeys();
-										setMenuOpen(false);
-									}}
-								>
-									<SearchIcon size={14} />
-									<span>{t.chat.hotkeys}</span>
-								</button>
-								<button
-									onClick={() => {
-										onArchive();
-										setMenuOpen(false);
-									}}
-								>
-									<ArchiveIcon size={14} />
-									<span>{t.chat.archiveSession}</span>
-								</button>
-								<button
-									className="menu-danger"
-									onClick={() => {
-										onDelete();
-										setMenuOpen(false);
-									}}
-								>
-									<TrashIcon size={14} />
-									<span>{t.chat.deleteSession}</span>
-								</button>
-							</div>
-						)}
-					</div>
+					<Tooltip content={connected ? t.app.connected : undefined} side="bottom">
+						<span
+							className={`dot ${connected ? "on" : ""}`}
+							aria-label={connected ? t.app.connected : undefined}
+						/>
+					</Tooltip>
+					<DropdownMenu>
+						<DropdownMenuTrigger disabled={!session}>
+							<button
+								className="icon-btn"
+								disabled={!session}
+								aria-label={t.chat.moreActions}
+								title={t.chat.moreActions}
+							>
+								<MoreIcon size={17} />
+							</button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="min-w-[196px]">
+							<DropdownMenuItem disabled={!connected || streaming} onSelect={onCompact}>
+								<ArchiveIcon size={14} />
+								<span>{t.chat.compact}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onTree}>
+								<BranchIcon size={14} />
+								<span>{t.chat.tree}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onSessionInfo}>
+								<BarChartIcon size={14} />
+								<span>{t.chat.sessionInfo}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => void handleCopy()}>
+								{copyState === "copied" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+								<span>{copyState === "copied" ? t.chat.copied : t.chat.copy}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => onExport("markdown")}>
+								<DownloadIcon size={14} />
+								<span>{t.chat.exportMarkdown}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => onExport("jsonl")}>
+								<DownloadIcon size={14} />
+								<span>{t.chat.exportJsonl}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onExportHtml}>
+								<DownloadIcon size={14} />
+								<span>{t.chat.exportHtml}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onImport}>
+								<DownloadIcon size={14} />
+								<span>{t.chat.import}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onShare}>
+								<SparkleIcon size={14} />
+								<span>{t.chat.share}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onCompactImages}>
+								<BoltIcon size={14} />
+								<span>{t.chat.compactImages}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onRename}>
+								<EditIcon size={14} />
+								<span>{t.chat.rename}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onReveal}>
+								<FolderOpenIcon size={14} />
+								<span>{t.chat.reveal}</span>
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem onSelect={onHotkeys}>
+								<SearchIcon size={14} />
+								<span>{t.chat.hotkeys}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onArchive}>
+								<ArchiveIcon size={14} />
+								<span>{t.chat.archiveSession}</span>
+							</DropdownMenuItem>
+							<DropdownMenuItem tone="destructive" onSelect={onDelete}>
+								<TrashIcon size={14} />
+								<span>{t.chat.deleteSession}</span>
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
 				</div>
 			</header>
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
 
 /** `/compact [prompt]` equivalent: compact with optional custom instructions. */
 export function CompactDialog({
@@ -45,12 +46,17 @@ export function CompactDialog({
 				}}
 			/>
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={onClose}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={onClose}>
 					{t.app.cancel}
-				</button>
-				<button className="btn primary" onClick={() => onConfirm(value.trim())}>
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg"
+					onClick={() => onConfirm(value.trim())}
+				>
 					{t.chat.compact}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);

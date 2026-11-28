@@ -98,7 +98,7 @@ describe("UsageStats page", () => {
 		// 3-day streaks
 		expect(text).toContain("3 天");
 		// heatmap cells rendered (52+ weeks × 7)
-		expect(container.querySelectorAll(".usage-heatmap-cell").length).toBeGreaterThan(300);
+		expect(container.querySelectorAll("[data-heat-cell]").length).toBeGreaterThan(300);
 		// trend series polylines: 2 models
 		expect(container.querySelectorAll(".usage-trend polyline").length).toBe(2);
 		// donut legend rows: 2 models

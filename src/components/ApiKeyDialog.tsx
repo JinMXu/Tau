@@ -1,11 +1,17 @@
 import { useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Input } from "./motion/input";
+
+const INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
 
 /**
  * Inline API-key prompt shown when a send targets a provider with no key
  * configured — saving here avoids a detour through the settings page.
- * Extracted from App.tsx so the root component is not also a dialog library.
  */
 export function ApiKeyDialog({
 	provider,
@@ -45,24 +51,31 @@ export function ApiKeyDialog({
 			initialFocusRef={inputRef}
 		>
 			<p className="extension-message">{t.keyDialog.body.replace("{provider}", provider)}</p>
-			<input
+			<Input
 				ref={inputRef}
 				type="password"
 				value={key}
 				placeholder={t.keyDialog.placeholder}
-				onChange={(e) => setKey(e.target.value)}
+				error={error ?? undefined}
+				classNames={INPUT_CLS}
+				onChange={setKey}
 				onKeyDown={(e) => {
 					if (e.key === "Enter") void save();
 				}}
 			/>
-			{error && <p className="extension-error">{error}</p>}
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={onCancel}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={onCancel}>
 					{t.keyDialog.cancelSend}
-				</button>
-				<button className="btn primary" disabled={!key.trim() || busy} onClick={() => void save()}>
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg"
+					disabled={!key.trim() || busy}
+					onClick={() => void save()}
+				>
 					{t.keyDialog.save}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);

@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import { llamaLoad, llamaModels, llamaUnload } from "../pi";
-import { LoaderIcon, RefreshIcon, TerminalIcon, TrashIcon } from "../icons";
+import { RefreshIcon, TerminalIcon, TrashIcon } from "../icons";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Input } from "./motion/input";
+import { Loader } from "./motion/loader";
 
-/** `/llama` equivalent: manage models on a llama.cpp router server. The
- *  optional API key lives backend-side (Settings → llama row); only the
- *  server URL is needed here. */
+const INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
+
+/** `/llama` equivalent: manage models on a llama.cpp router server. */
 export function LlamaDialog({
 	open,
 	url,
@@ -93,14 +99,16 @@ export function LlamaDialog({
 						<span className="dot-status" />
 						{connected ? t.llama.connected : t.llama.disconnected}
 					</span>
-					<button
-						className="icon-btn"
+					<Button
+						variant="ghost"
+						size="icon"
+						className="size-7"
 						title={t.llama.refresh}
 						aria-label={t.llama.refresh}
 						onClick={() => void refresh()}
 					>
 						<RefreshIcon size={14} />
-					</button>
+					</Button>
 				</div>
 			}
 		>
@@ -110,7 +118,7 @@ export function LlamaDialog({
 				<div className="llama-models-label">{t.llama.loaded}</div>
 				{loading ? (
 					<div className="llama-empty">
-						<LoaderIcon size={14} className="spin" />
+						<Loader variant="spinner" size={14} label={t.settings.loading} />
 						<span>{t.settings.loading}</span>
 					</div>
 				) : models.length === 0 ? (
@@ -122,40 +130,47 @@ export function LlamaDialog({
 							<span className="mono llama-model-name" title={m}>
 								{m}
 							</span>
-							<button
-								className="icon-btn"
+							<Button
+								variant="ghost"
+								size="icon"
+								className="size-6"
 								title={t.llama.unload}
+								aria-label={t.llama.unload}
 								disabled={busyName !== null}
 								onClick={() => void unload(m)}
 							>
 								{busyName === m ? (
-									<LoaderIcon size={12} className="spin" />
+									<Loader variant="spinner" size={12} />
 								) : (
 									<TrashIcon size={12} />
 								)}
-							</button>
+							</Button>
 						</div>
 					))
 				)}
 			</div>
 			<div className="llama-load-row">
-				<input
+				<Input
+					className="flex-1"
+					classNames={INPUT_CLS}
 					value={loadName}
 					placeholder={t.llama.loadPlaceholder}
 					disabled={busyName !== null}
-					onChange={(e) => setLoadName(e.target.value)}
+					onChange={setLoadName}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") void load();
 					}}
 				/>
-				<button
-					className="btn primary"
+				<Button
+					variant="primary"
+					size="sm"
+					className="h-9 rounded-lg"
 					disabled={!loadName.trim() || busyName !== null}
 					onClick={() => void load()}
 				>
-					{busyName ? <LoaderIcon size={13} className="spin" /> : null}
+					{busyName ? <Loader variant="spinner" size={13} className="text-primary-foreground" /> : null}
 					<span>{t.llama.load}</span>
-				</button>
+				</Button>
 			</div>
 			<p className="settings-hint">{t.llama.hint}</p>
 		</Modal>

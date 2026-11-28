@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { formatDateTime, projectNameFromPath } from "../../format";
 import type { Language, MessageCatalog } from "../../i18n";
 import { BoltIcon, EyeIcon, FolderIcon, MoreIcon, SearchIcon, TrashIcon } from "../../icons";
 import type { PiArchivedSession } from "../../pi";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "../motion/dropdown-menu";
+import { Input } from "../motion/input";
+import { Tooltip } from "../motion/tooltip";
 import { Btn, FilterSelect } from "./shared";
 
 export function ArchivedTab({
@@ -29,27 +37,6 @@ export function ArchivedTab({
 	const [archivedQuery, setArchivedQuery] = useState("");
 	const [archivedSort, setArchivedSort] = useState<"newest" | "oldest">("newest");
 	const [archivedProject, setArchivedProject] = useState("all");
-	const [archivedMenu, setArchivedMenu] = useState<string | null>(null);
-	const archivedMenuRef = useRef<HTMLDivElement>(null);
-
-	useEffect(() => {
-		if (archivedMenu === null) return;
-		const onDown = (e: MouseEvent) => {
-			if (archivedMenuRef.current && !archivedMenuRef.current.contains(e.target as Node)) {
-				setArchivedMenu(null);
-			}
-		};
-		const onKey = (e: KeyboardEvent) => {
-			e.stopPropagation();
-			if (e.key === "Escape") setArchivedMenu(null);
-		};
-		document.addEventListener("mousedown", onDown);
-		document.addEventListener("keydown", onKey);
-		return () => {
-			document.removeEventListener("mousedown", onDown);
-			document.removeEventListener("keydown", onKey);
-		};
-	}, [archivedMenu]);
 
 	const archivedProjects = [...new Set(archived.map((a) => a.project ?? ""))].sort();
 	const archivedFiltered = (() => {
@@ -88,14 +75,14 @@ export function ArchivedTab({
 			) : (
 				<>
 					<div className="archived-toolbar">
-						<div className="archived-search">
-							<SearchIcon size={14} />
-							<input
-								value={archivedQuery}
-								onChange={(e) => setArchivedQuery(e.target.value)}
-								placeholder={t.settings.searchArchived}
-							/>
-						</div>
+						<Input
+							className="flex-1 min-w-0"
+							classNames={{ field: "h-8" }}
+							leftIcon={<SearchIcon size={14} />}
+							value={archivedQuery}
+							onChange={setArchivedQuery}
+							placeholder={t.settings.searchArchived}
+						/>
 						<FilterSelect
 							value={archivedSort}
 							options={[
@@ -130,31 +117,28 @@ export function ArchivedTab({
 									<span className="archived-group-count">
 										{t.settings.chatsCount.replace("{count}", String(list.length))}
 									</span>
-									<div
-										className="archived-group-menu"
-										ref={archivedMenu === project ? archivedMenuRef : undefined}
-									>
-										<button
-											className="icon-btn"
-											title={t.settings.deleteProjectArchived}
-											onClick={() => setArchivedMenu(archivedMenu === project ? null : project)}
-										>
-											<MoreIcon size={14} />
-										</button>
-										{archivedMenu === project && (
-											<div className="archived-group-dropdown">
+									<div className="archived-group-menu">
+										<DropdownMenu>
+											<DropdownMenuTrigger>
 												<button
-													className="archived-group-dropdown-item danger"
-													onClick={() => {
-														setArchivedMenu(null);
-														onPurgeProject(project === "" ? null : project);
-													}}
+													type="button"
+													className="icon-btn"
+													aria-label={t.settings.deleteProjectArchived}
+													title={t.settings.deleteProjectArchived}
+												>
+													<MoreIcon size={14} />
+												</button>
+											</DropdownMenuTrigger>
+											<DropdownMenuContent align="end">
+												<DropdownMenuItem
+													className="text-[color:var(--status-err)]"
+													onSelect={() => onPurgeProject(project === "" ? null : project)}
 												>
 													<TrashIcon size={13} />
 													{t.settings.deleteProjectArchived}
-												</button>
-											</div>
-										)}
+												</DropdownMenuItem>
+											</DropdownMenuContent>
+										</DropdownMenu>
 									</div>
 								</div>
 								<ul className="archived-list">
@@ -173,33 +157,39 @@ export function ArchivedTab({
 												</span>
 											</div>
 											<div className="archived-actions">
-												<button
-													className="icon-btn"
-													title={t.sidebar.view}
-													onClick={() => onViewArchived(a.path, a.title)}
-												>
-													<EyeIcon size={14} />
-												</button>
-												<button
-													className="icon-btn"
-													title={t.chat.compactImages}
-													onClick={() => onCompactArchived(a.path)}
-												>
-													<BoltIcon size={14} />
-												</button>
-												<button
-													className="icon-btn danger"
-													title={t.settings.deletePermanently}
-													onClick={() => onPurge(a.path)}
-												>
-													<TrashIcon size={14} />
-												</button>
-												<button
-													className="archived-unarchive"
-													onClick={() => onRestore(a.path)}
-												>
+												<Tooltip content={t.sidebar.view} side="top">
+													<button
+														type="button"
+														className="icon-btn"
+														aria-label={t.sidebar.view}
+														onClick={() => onViewArchived(a.path, a.title)}
+													>
+														<EyeIcon size={14} />
+													</button>
+												</Tooltip>
+												<Tooltip content={t.chat.compactImages} side="top">
+													<button
+														type="button"
+														className="icon-btn"
+														aria-label={t.chat.compactImages}
+														onClick={() => onCompactArchived(a.path)}
+													>
+														<BoltIcon size={14} />
+													</button>
+												</Tooltip>
+												<Tooltip content={t.settings.deletePermanently} side="top">
+													<button
+														type="button"
+														className="icon-btn danger"
+														aria-label={t.settings.deletePermanently}
+														onClick={() => onPurge(a.path)}
+													>
+														<TrashIcon size={14} />
+													</button>
+												</Tooltip>
+												<Btn small onClick={() => onRestore(a.path)}>
 													{t.settings.unarchive}
-												</button>
+												</Btn>
 											</div>
 										</li>
 									))}

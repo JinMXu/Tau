@@ -7,8 +7,21 @@ import {
 	type PiProviderModelPatch,
 	type PiProviderModelUpsert,
 } from "../pi";
-import { LoaderIcon } from "../icons";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Checkbox } from "./motion/checkbox";
+import { Input } from "./motion/input";
+import { Loader } from "./motion/loader";
+
+const INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
+
+const MONO_INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "font-mono text-[12.5px] leading-5",
+};
 
 /**
  * Add/edit one model of a provider. Custom models are upserted into
@@ -32,8 +45,6 @@ export function ProviderModelDialog({
 	/** Current effective values; undefined in add mode. */
 	initial?: PiProviderModel;
 	onSaved: (msg: string) => void;
-	/** Reserved for parity with the other dialogs; save errors surface in
-	 * the in-dialog banner instead of a toast so the form stays readable. */
 	onError?: (msg: string) => void;
 	onClose: () => void;
 }) {
@@ -70,8 +81,6 @@ export function ProviderModelDialog({
 		setError(null);
 		try {
 			if (mode === "edit-override") {
-				// Partial-patch semantics: name/context limits only when set, the
-				// booleans always (they always have a value to express).
 				const patch: PiProviderModelPatch = {
 					reasoning,
 					input: image ? ["text", "image"] : ["text"],
@@ -82,8 +91,6 @@ export function ProviderModelDialog({
 				if (mtNum !== undefined) patch.maxTokens = mtNum;
 				await piProviderModelOverrideUpsert(provider, trimmedId, patch);
 			} else {
-				// Upsert replaces the whole models.json entry, so omitted fields
-				// are cleared — only write fields that carry a value.
 				const model: PiProviderModelUpsert = {
 					id: trimmedId,
 					input: image ? ["text", "image"] : ["text"],
@@ -120,49 +127,53 @@ export function ProviderModelDialog({
 			<div className="cp-grid">
 				<div className="cp-field">
 					<label className="cp-label">{t.settings.cpModelId}</label>
-					<input
-						className="mono"
+					<Input
+						classNames={MONO_INPUT_CLS}
 						value={id}
 						disabled={idLocked}
 						spellCheck={false}
-						onChange={(e) => setId(e.target.value)}
+						onChange={setId}
 					/>
 				</div>
 				<div className="cp-field">
 					<label className="cp-label">{t.settings.cpModelName}</label>
-					<input value={name} spellCheck={false} onChange={(e) => setName(e.target.value)} />
+					<Input classNames={INPUT_CLS} value={name} spellCheck={false} onChange={setName} />
 				</div>
 			</div>
 
 			<div className="cp-model-line cp-model-meta pm-form-meta">
-				<label className="cp-check" title={t.settings.cpReasoning}>
-					<input
-						type="checkbox"
-						checked={reasoning}
-						onChange={(e) => setReasoning(e.target.checked)}
-					/>
-					{t.settings.cpReasoning}
-				</label>
-				<label className="cp-check" title={t.settings.cpImage}>
-					<input type="checkbox" checked={image} onChange={(e) => setImage(e.target.checked)} />
-					{t.settings.cpImage}
-				</label>
+				<Checkbox
+					checked={reasoning}
+					onCheckedChange={setReasoning}
+					label={t.settings.cpReasoning}
+					className="gap-2 [&>span>span]:text-xs"
+				/>
+				<Checkbox
+					checked={image}
+					onCheckedChange={setImage}
+					label={t.settings.cpImage}
+					className="gap-2 [&>span>span]:text-xs"
+				/>
 				<label className="cp-num">
 					<span>{t.settings.cpContextWindow}</span>
-					<input
+					<Input
 						type="number"
 						min={1}
+						className="w-24"
+						classNames={{ field: "h-7 rounded-md bg-input", input: "px-2 text-xs" }}
 						value={contextWindow}
-						onChange={(e) => setContextWindow(e.target.value)}
+						onChange={setContextWindow}
 					/>
 				</label>
 				<label className="cp-num">
 					<span>{t.settings.cpMaxTokens}</span>
-					<input
+					<Input
 						type="number"
 						min={1}
+						className="w-24"
+						classNames={{ field: "h-7 rounded-md bg-input", input: "px-2 text-xs" }}
 						value={maxTokens}
-						onChange={(e) => setMaxTokens(e.target.value)}
+						onChange={setMaxTokens}
 					/>
 				</label>
 			</div>
@@ -170,13 +181,19 @@ export function ProviderModelDialog({
 			{error && <div className="error-banner">{error}</div>}
 
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={onClose} disabled={busy}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={onClose} disabled={busy}>
 					{t.app.cancel}
-				</button>
-				<button className="btn primary" disabled={busy} onClick={() => void save()}>
-					{busy && <LoaderIcon size={12} className="spin" />}
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg"
+					disabled={busy}
+					onClick={() => void save()}
+				>
+					{busy && <Loader variant="spinner" size={12} className="text-primary-foreground" />}
 					{t.settings.saveKey}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);

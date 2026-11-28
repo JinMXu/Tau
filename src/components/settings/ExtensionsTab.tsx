@@ -12,6 +12,9 @@ import {
 } from "../../pi";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { IconActionButton } from "../motion/button";
+import { Input } from "../motion/input";
+import { Loader } from "../motion/loader";
+import { Tabs, TabsList, TabsTrigger } from "../motion/tabs";
 import { ScopeSelect } from "../ScopeSelect";
 import { Btn } from "./shared";
 
@@ -213,24 +216,21 @@ export function ExtensionsTab({
 			</div>
 			<p className="settings-hint">{t.settings.extensionsHint}</p>
 
-			<div className="usage-toggle ext-tabs" role="tablist" aria-label={t.settings.extensions}>
-				<button
-					role="tab"
-					aria-selected={extTab === "skills"}
-					className={extTab === "skills" ? "active" : ""}
-					onClick={() => setExtTab("skills")}
-				>
-					{t.settings.skillsTab}
-				</button>
-				<button
-					role="tab"
-					aria-selected={extTab === "packages"}
-					className={extTab === "packages" ? "active" : ""}
-					onClick={() => setExtTab("packages")}
-				>
-					{t.settings.packagesTab}
-				</button>
-			</div>
+			<Tabs
+				value={extTab}
+				onValueChange={(v) => setExtTab(v as "skills" | "packages")}
+				variant="segment"
+				className="ext-tabs"
+			>
+				<TabsList className="h-8 p-0.5 text-[12px]" aria-label={t.settings.extensions}>
+					<TabsTrigger value="skills" className="h-7 px-3 text-[12px]">
+						{t.settings.skillsTab}
+					</TabsTrigger>
+					<TabsTrigger value="packages" className="h-7 px-3 text-[12px]">
+						{t.settings.packagesTab}
+					</TabsTrigger>
+				</TabsList>
+			</Tabs>
 
 			{extTab === "skills" ? (
 				<>
@@ -244,17 +244,21 @@ export function ExtensionsTab({
 								t={t}
 								onChange={setSkillProjectSel}
 							/>
-							<input
-								className="mcp-search"
+							<Input
+								className="flex-1 min-w-0"
+								classNames={{ field: "h-8" }}
 								value={skillQuery}
 								placeholder={t.settings.searchSkills}
 								spellCheck={false}
-								onChange={(e) => setSkillQuery(e.target.value)}
+								onChange={setSkillQuery}
 							/>
 						</div>
 					)}
 					{skillsLoading ? (
-						<div className="settings-loading">{t.settings.loading}</div>
+						<div className="settings-loading">
+							<Loader variant="spinner" size={16} />
+							<span>{t.settings.loading}</span>
+						</div>
 					) : skills.length === 0 ? (
 						<div className="settings-empty">{t.settings.emptySkills}</div>
 					) : (
@@ -272,14 +276,19 @@ export function ExtensionsTab({
 				<>
 					<h4 className="settings-sub">{t.settings.packages}</h4>
 					{packagesLoading ? (
-						<div className="settings-loading">{t.settings.loading}</div>
+						<div className="settings-loading">
+							<Loader variant="spinner" size={16} />
+							<span>{t.settings.loading}</span>
+						</div>
 					) : (
 						<>
 							<div className="package-search-row">
-								<input
+								<Input
+									className="w-full"
+									classNames={{ field: "h-8" }}
 									value={packageQuery}
 									placeholder={t.settings.searchPackages}
-									onChange={(e) => setPackageQuery(e.target.value)}
+									onChange={setPackageQuery}
 								/>
 							</div>
 							<ul className="package-list">
@@ -338,10 +347,12 @@ export function ExtensionsTab({
 					<h4 className="settings-sub">{t.settings.customSource}</h4>
 					<p className="settings-hint">{t.settings.customSourceHint}</p>
 					<div className="custom-source-row">
-						<input
+						<Input
+							className="flex-1 min-w-0"
+							classNames={{ field: "h-8" }}
 							value={customSource}
 							placeholder={t.settings.customSourcePlaceholder}
-							onChange={(e) => setCustomSource(e.target.value)}
+							onChange={setCustomSource}
 							onKeyDown={(e) => {
 								if (e.key === "Enter" && customSource.trim()) {
 									void handleInstall(customSource.trim());

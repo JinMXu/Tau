@@ -358,44 +358,6 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	position: relative;
 }
 
-.header-menu-pop {
-	position: absolute;
-	right: 0;
-	top: calc(100% + 6px);
-	min-width: 200px;
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: var(--r-lg);
-	box-shadow: var(--shadow-2);
-	padding: var(--sp-1);
-	z-index: 50;
-}
-
-.header-menu-pop button {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: 7px 9px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	text-align: left;
-}
-
-.header-menu-pop button:hover {
-	background: var(--hover);
-}
-
-.header-menu-pop button.menu-danger {
-	color: var(--status-err);
-}
-
-.menu-sep {
-	height: 1px;
-	background: var(--menu-border);
-	margin: var(--sp-1) 6px;
-}
-
 .error-banner {
 	background: var(--err-bg);
 	color: var(--status-err);

@@ -1,33 +1,54 @@
 import { useEffect, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import { piMcpRemoveServer, piMcpUpsertServer, type McpServerEntry } from "../pi";
-import { ChevronDownIcon, ChevronRightIcon, LoaderIcon } from "../icons";
+import { ChevronDownIcon, ChevronRightIcon } from "../icons";
 import { ScopeSelect } from "./ScopeSelect";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Input } from "./motion/input";
+import { Loader } from "./motion/loader";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "./motion/select";
+import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 
 type McpTransport = "stdio" | "http";
 type DialogMode = "form" | "json";
 
+const INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
+
+const MONO_INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "font-mono text-[12.5px] leading-5",
+};
+
 interface McpServerForm {
 	name: string;
-	/** "" = user (global) scope; otherwise a project path. */
 	scope: string;
 	transport: McpTransport;
 	command: string;
-	/** Space-separated args. */
 	argsText: string;
 	cwd: string;
-	/** KEY=VALUE per line. */
 	envText: string;
 	url: string;
-	/** KEY=VALUE per line. */
 	headersText: string;
-	/** Optional requestTimeoutMs (empty = adapter default). */
 	timeout: string;
 }
 
 type FormError =
-	"nameRequired" | "nameExists" | "commandRequired" | "urlRequired" | "urlInvalid" | "envFormat";
+	| "nameRequired"
+	| "nameExists"
+	| "commandRequired"
+	| "urlRequired"
+	| "urlInvalid"
+	| "envFormat";
 
 const BLANK_FORM: McpServerForm = {
 	name: "",
@@ -46,7 +67,6 @@ function parseArgs(text: string): string[] {
 	return text.split(/\s+/).filter((a) => a.length > 0);
 }
 
-/** Parses KEY=VALUE lines; returns null when any line is malformed. */
 function linesToRecord(text: string): Record<string, string> | null {
 	const out: Record<string, string> = {};
 	for (const line of text.split("\n")) {
@@ -110,12 +130,9 @@ function validateForm(
 	return null;
 }
 
-/** Keys the form manages; everything else in an edited entry passes through. */
 const FORM_KEYS = ["command", "args", "cwd", "env", "url", "headers", "requestTimeoutMs"] as const;
 
 function buildConfig(form: McpServerForm, editing: McpServerEntry | null): Record<string, unknown> {
-	// In edit mode keep unknown keys (lifecycle, directTools, oauth, ...)
-	// untouched, exactly like the custom provider dialog.
 	const config: Record<string, unknown> = { ...(editing?.config ?? {}) };
 	for (const key of FORM_KEYS) delete config[key];
 	if (form.transport === "stdio") {
@@ -135,7 +152,6 @@ function buildConfig(form: McpServerForm, editing: McpServerEntry | null): Recor
 	return config;
 }
 
-/** Accepts {"name": {...}} or {"mcpServers": {...}} pastes. */
 function parseJsonServers(text: string): Record<string, Record<string, unknown>> {
 	const parsed: unknown = JSON.parse(text);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
@@ -175,10 +191,6 @@ function errorText(t: MessageCatalog, code: FormError): string {
 	}
 }
 
-/**
- * Add/edit an MCP server. User scope writes ~/.pi/agent/mcp.json, a workspace
- * scope writes <project>/.mcp.json — both shared with pi and the TUI.
- */
 export function McpServerDialog({
 	open,
 	editing,
@@ -192,19 +204,14 @@ export function McpServerDialog({
 	onChanged,
 }: {
 	open: boolean;
-	/** Entry being edited; null = add mode. */
 	editing: McpServerEntry | null;
-	/** Other servers' names (collision check in add mode). */
 	existingNames: readonly string[];
-	/** Known workspace paths for the scope dropdown. */
 	projects: readonly string[];
-	/** Project context of the current list view (null = user scope). */
 	scopeProject: string | null;
 	t: MessageCatalog;
 	onClose: () => void;
 	onSaved: (msg: string) => void;
 	onError: (msg: string) => void;
-	/** Refresh the server list after a successful save. */
 	onChanged: () => void;
 }) {
 	const [mode, setMode] = useState<DialogMode>("form");
@@ -236,11 +243,12 @@ export function McpServerDialog({
 	const nameLocked = editing !== null;
 	const patch = (p: Partial<McpServerForm>) => setForm((prev) => ({ ...prev, ...p }));
 
-	const switchToJson = () => {
-		// Carry the current form over so nothing typed is lost.
-		const name = form.name.trim() || "my-mcp-server";
-		setJsonText(JSON.stringify({ [name]: buildConfig(form, editing) }, null, 2));
-		setMode("json");
+	const handleModeChange = (next: DialogMode) => {
+		if (next === "json") {
+			const name = form.name.trim() || "my-mcp-server";
+			setJsonText(JSON.stringify({ [name]: buildConfig(form, editing) }, null, 2));
+		}
+		setMode(next);
 		setError(null);
 	};
 
@@ -271,7 +279,6 @@ export function McpServerDialog({
 		for (const [name, config] of Object.entries(servers)) {
 			await piMcpUpsertServer(scope, project, name, config);
 		}
-		// In edit mode a rename shows up as the old name going missing.
 		if (editing && !(editing.name in servers)) {
 			await piMcpRemoveServer(
 				editing.source === "shared-project" ? "project" : "global",
@@ -306,20 +313,16 @@ export function McpServerDialog({
 			closeLabel={t.app.close}
 			className="custom-provider-dialog"
 			headerActions={
-				<div className="segmented">
-					<button
-						className={mode === "form" ? "active" : ""}
-						onClick={() => {
-							setMode("form");
-							setError(null);
-						}}
-					>
-						{t.settings.mcpFormTab}
-					</button>
-					<button className={mode === "json" ? "active" : ""} onClick={switchToJson}>
-						{t.settings.mcpJsonTab}
-					</button>
-				</div>
+				<Tabs value={mode} onValueChange={handleModeChange} variant="segment">
+					<TabsList className="border border-border bg-secondary/60 p-0.5">
+						<TabsTrigger value="form" className="px-2.5 py-1 text-xs">
+							{t.settings.mcpFormTab}
+						</TabsTrigger>
+						<TabsTrigger value="json" className="px-2.5 py-1 text-xs">
+							{t.settings.mcpJsonTab}
+						</TabsTrigger>
+					</TabsList>
+				</Tabs>
 			}
 		>
 			<div className="cp-field">
@@ -339,24 +342,34 @@ export function McpServerDialog({
 					<div className="cp-grid">
 						<div className="cp-field">
 							<label className="cp-label">{t.settings.mcpName}</label>
-							<input
+							<Input
+								classNames={INPUT_CLS}
 								value={form.name}
 								disabled={nameLocked}
 								placeholder="my-mcp-server"
 								spellCheck={false}
-								onChange={(e) => patch({ name: e.target.value })}
+								onChange={(v) => patch({ name: v })}
 							/>
 							{!nameLocked && <p className="cp-note">{t.settings.mcpNameHint}</p>}
 						</div>
 						<div className="cp-field">
 							<label className="cp-label">{t.settings.mcpTransport}</label>
-							<select
+							<Select
 								value={form.transport}
-								onChange={(e) => patch({ transport: e.target.value as McpTransport })}
+								onValueChange={(v) => patch({ transport: v as McpTransport })}
 							>
-								<option value="stdio">{t.settings.mcpTransportStdio}</option>
-								<option value="http">{t.settings.mcpTransportHttp}</option>
-							</select>
+								<SelectTrigger className="h-9 rounded-lg bg-input px-3 py-1.5 text-[13px]">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="stdio" className="text-[13px]">
+										{t.settings.mcpTransportStdio}
+									</SelectItem>
+									<SelectItem value="http" className="text-[13px]">
+										{t.settings.mcpTransportHttp}
+									</SelectItem>
+								</SelectContent>
+							</Select>
 						</div>
 					</div>
 
@@ -364,47 +377,47 @@ export function McpServerDialog({
 						<>
 							<div className="cp-field">
 								<label className="cp-label">{t.settings.mcpCommand}</label>
-								<input
-									className="mono"
+								<Input
+									classNames={MONO_INPUT_CLS}
 									value={form.command}
 									placeholder="npx"
 									spellCheck={false}
-									onChange={(e) => patch({ command: e.target.value })}
+									onChange={(v) => patch({ command: v })}
 								/>
 							</div>
 							<div className="cp-field">
 								<label className="cp-label">{t.settings.mcpArgs}</label>
-								<input
-									className="mono"
+								<Input
+									classNames={MONO_INPUT_CLS}
 									value={form.argsText}
 									placeholder={t.settings.mcpArgsPlaceholder}
 									spellCheck={false}
-									onChange={(e) => patch({ argsText: e.target.value })}
+									onChange={(v) => patch({ argsText: v })}
 								/>
 							</div>
 						</>
 					) : (
 						<div className="cp-field">
 							<label className="cp-label">{t.settings.mcpUrl}</label>
-							<input
-								className="mono"
+							<Input
+								classNames={MONO_INPUT_CLS}
 								value={form.url}
 								placeholder="https://example.com/mcp"
 								spellCheck={false}
-								onChange={(e) => patch({ url: e.target.value })}
+								onChange={(v) => patch({ url: v })}
 							/>
 						</div>
 					)}
 
 					<div className="cp-field">
 						<label className="cp-label">{t.settings.mcpTimeout}</label>
-						<input
-							className="mono"
+						<Input
+							classNames={MONO_INPUT_CLS}
 							type="number"
 							min={1}
 							value={form.timeout}
 							placeholder="30000"
-							onChange={(e) => patch({ timeout: e.target.value })}
+							onChange={(v) => patch({ timeout: v })}
 						/>
 					</div>
 
@@ -436,30 +449,34 @@ export function McpServerDialog({
 					)}
 				</>
 			) : (
-				<>
-					<div className="cp-field">
-						<textarea
-							className="compact-textarea mono mcp-json-editor"
-							rows={12}
-							value={jsonText}
-							spellCheck={false}
-							onChange={(e) => setJsonText(e.target.value)}
-						/>
-						<p className="cp-note">{t.settings.mcpJsonHint}</p>
-					</div>
-				</>
+				<div className="cp-field">
+					<textarea
+						className="compact-textarea mono mcp-json-editor"
+						rows={12}
+						value={jsonText}
+						spellCheck={false}
+						onChange={(e) => setJsonText(e.target.value)}
+					/>
+					<p className="cp-note">{t.settings.mcpJsonHint}</p>
+				</div>
 			)}
 
 			{error && <div className="error-banner">{error}</div>}
 
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={onClose} disabled={busy}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={onClose} disabled={busy}>
 					{t.app.cancel}
-				</button>
-				<button className="btn primary" disabled={busy} onClick={() => void save()}>
-					{busy && <LoaderIcon size={12} className="spin" />}
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg"
+					disabled={busy}
+					onClick={() => void save()}
+				>
+					{busy && <Loader variant="spinner" size={12} className="text-primary-foreground" />}
 					{t.settings.saveKey}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);

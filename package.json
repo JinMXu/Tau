@@ -16,6 +16,8 @@
     "vendor:pi": "node scripts/vendor-pi.mjs"
   },
   "dependencies": {
+    "@floating-ui/dom": "^1.8.0",
+    "@tanstack/react-virtual": "^3.14.28",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2.5.5",
     "clsx": "^2.1.1",

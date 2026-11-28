@@ -52,6 +52,7 @@ import {
 	AnimatedSidebarProvider,
 } from "./components/motion/animated-sidebar";
 import { AnimatedToastStack } from "./components/motion/animated-toast-stack";
+import { TooltipProvider } from "./components/motion/tooltip";
 import { ChatArea } from "./components/ChatArea";
 import { ApiKeyDialog } from "./components/ApiKeyDialog";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -3337,6 +3338,7 @@ useEffect(() => {
 	);
 
 	return (
+		<TooltipProvider delay={320} skipDelay={250}>
 		<div
 			className={`app${fullscreen ? " fullscreen" : ""}${fsTransitioning ? " fs-transitioning" : ""}`}
 		>
@@ -3512,5 +3514,6 @@ useEffect(() => {
 				className="z-[130]"
 			/>
 		</div>
+		</TooltipProvider>
 	);
 }

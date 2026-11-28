@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import { PlusIcon, TrashIcon } from "../icons";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Input } from "./motion/input";
+
+const INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
 
 /**
  * `/scoped-models` equivalent: model patterns used for Ctrl+P cycling
@@ -54,11 +61,13 @@ export function ScopedModelsDialog({
 		>
 			<p className="extension-message">{t.scopedModels.hint}</p>
 			<div className="scoped-models-input">
-				<input
+				<Input
 					ref={inputRef}
+					className="flex-1"
+					classNames={INPUT_CLS}
 					value={draft}
 					placeholder={t.scopedModels.placeholder}
-					onChange={(e) => setDraft(e.target.value)}
+					onChange={setDraft}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") {
 							e.preventDefault();
@@ -66,35 +75,50 @@ export function ScopedModelsDialog({
 						}
 					}}
 				/>
-				<button className="btn secondary" onClick={add} disabled={!draft.trim()}>
+				<Button
+					variant="secondary"
+					size="sm"
+					className="h-9 rounded-lg"
+					onClick={add}
+					disabled={!draft.trim()}
+				>
 					<PlusIcon size={13} />
 					<span>{t.scopedModels.add}</span>
-				</button>
+				</Button>
 			</div>
 			<div className="scoped-models-list">
 				{patterns.length === 0 && <div className="menu-empty">{t.scopedModels.empty}</div>}
 				{patterns.map((p) => (
 					<div className="scoped-models-item" key={p}>
 						<span className="mono">{p}</span>
-						<button className="icon-btn" title={t.scopedModels.remove} onClick={() => remove(p)}>
+						<Button
+							variant="ghost"
+							size="icon"
+							className="size-6"
+							title={t.scopedModels.remove}
+							aria-label={t.scopedModels.remove}
+							onClick={() => remove(p)}
+						>
 							<TrashIcon size={12} />
-						</button>
+						</Button>
 					</div>
 				))}
 			</div>
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={onClose}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={onClose}>
 					{t.app.cancel}
-				</button>
-				<button
-					className="btn primary"
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg"
 					onClick={() => {
 						onSave(patterns);
 						onClose();
 					}}
 				>
 					{t.app.confirm}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);

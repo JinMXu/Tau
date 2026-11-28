@@ -3,6 +3,7 @@ import type { MessageCatalog } from "../i18n";
 import { openExternal } from "../lib/open-external";
 import { CheckIcon, CopyIcon } from "../icons";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
 
 /** `/share` result: private gist URL with copy/open actions. */
 export function ShareDialog({
@@ -34,16 +35,18 @@ export function ShareDialog({
 				{url}
 			</div>
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={() => void copy()}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={() => void copy()}>
 					{copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
 					<span>{copied ? t.chat.copied : t.share.copy}</span>
-				</button>
-				<button
-					className="btn primary"
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg"
 					onClick={() => void openExternal(url).catch(() => {})}
 				>
 					{t.share.open}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);

@@ -16,6 +16,8 @@ import {
 	type PiProviderModel,
 } from "../../pi";
 import { CustomProviderDialog } from "../CustomProviderDialog";
+import { Input } from "../motion/input";
+import { Loader } from "../motion/loader";
 import { OAuthDialog } from "../OAuthDialog";
 import { ProviderModelDialog } from "../ProviderModelDialog";
 import { Btn } from "./shared";
@@ -186,20 +188,22 @@ function ProviderModels({
 					{t.settings.editModel}
 				</Btn>
 				{m.custom ? (
-					<button
-						className={`btn small ${confirmDelete === m.id ? "danger" : "secondary"}`}
+					<Btn
+						kind={confirmDelete === m.id ? "danger" : "secondary"}
+						small
 						onClick={() => void removeModel(m)}
 					>
 						{confirmDelete === m.id ? t.settings.deleteProviderConfirm : t.settings.deleteProvider}
-					</button>
+					</Btn>
 				) : (
 					m.overridden && (
-						<button
-							className={`btn small ${confirmReset === m.id ? "danger" : "secondary"}`}
+						<Btn
+							kind={confirmReset === m.id ? "danger" : "secondary"}
+							small
 							onClick={() => void resetOverride(m)}
 						>
 							{confirmReset === m.id ? t.settings.resetModelConfirm : t.settings.resetModel}
-						</button>
+						</Btn>
 					)
 				)}
 			</span>
@@ -208,7 +212,12 @@ function ProviderModels({
 
 	if (loadError) return <div className="provider-models error-banner">{loadError}</div>;
 	if (models === null) {
-		return <div className="provider-models settings-hint">{t.settings.loading}</div>;
+		return (
+			<div className="provider-models settings-loading">
+				<Loader variant="spinner" size={14} />
+				<span>{t.settings.loading}</span>
+			</div>
+		);
 	}
 
 	const builtin = models.filter((m) => !m.custom);
@@ -331,12 +340,14 @@ function ProviderRow({
 			</div>
 			{editing ? (
 				<div className="provider-edit">
-					<input
+					<Input
 						type="password"
 						autoFocus
+						className="flex-1 min-w-[160px]"
+						classNames={{ field: "h-8" }}
 						value={key}
 						placeholder={t.settings.apiKey}
-						onChange={(e) => setKey(e.target.value)}
+						onChange={setKey}
 						onKeyDown={(e) => {
 							if (e.key === "Enter") void save();
 							if (e.key === "Escape") setEditing(false);
@@ -563,16 +574,15 @@ export function ProvidersTab({
 									>
 										{t.settings.editProvider}
 									</Btn>
-									<button
-										className={`btn small ${
-											cpConfirmDelete === entry.id ? "danger" : "secondary"
-										}`}
+									<Btn
+										kind={cpConfirmDelete === entry.id ? "danger" : "secondary"}
+										small
 										onClick={() => void deleteCustomProvider(entry)}
 									>
 										{cpConfirmDelete === entry.id
 											? t.settings.deleteProviderConfirm
 											: t.settings.deleteProvider}
-									</button>
+									</Btn>
 								</div>
 							</li>
 						);

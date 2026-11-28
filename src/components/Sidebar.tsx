@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import type { PiSessionInfo } from "../pi";
 import type { MessageCatalog } from "../i18n";
 import {
@@ -14,6 +14,14 @@ import {
 	AnimatedSidebarMenuSubItem,
 	AnimatedSidebarTrigger,
 } from "./motion/animated-sidebar";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "./motion/dropdown-menu";
+import { Loader } from "./motion/loader";
+import { Tooltip } from "./motion/tooltip";
 import {
 	ArchiveIcon,
 	ChevronLeftIcon,
@@ -112,27 +120,7 @@ export const Sidebar = memo(function Sidebar({
 	binError: string | null;
 	workingPaths: string[];
 }) {
-	const [menuPath, setMenuPath] = useState<string | null>(null);
 	const [dragPath, setDragPath] = useState<string | null>(null);
-
-	// Close the "move to project" popup on outside click or Escape (the popup
-	// and its toggle button stop mousedown propagation so they keep working).
-	useEffect(() => {
-		if (!menuPath) return;
-		const onDown = () => setMenuPath(null);
-		const onKey = (e: KeyboardEvent) => {
-			// Consume Escape here (document level) so it never reaches App's
-			// window handler, which would abort the running turn.
-			e.stopPropagation();
-			if (e.key === "Escape") setMenuPath(null);
-		};
-		document.addEventListener("mousedown", onDown);
-		document.addEventListener("keydown", onKey);
-		return () => {
-			document.removeEventListener("mousedown", onDown);
-			document.removeEventListener("keydown", onKey);
-		};
-	}, [menuPath]);
 
 	const orderedList = useCallback(
 		(list: PiSessionInfo[]) => {
@@ -181,32 +169,35 @@ export const Sidebar = memo(function Sidebar({
 	return (
 		<>
 			<div className="sidebar-brand" data-tauri-drag-region={isMac ? "deep" : undefined}>
-				<AnimatedSidebarTrigger
-					className="icon-btn size-[26px] rounded-[var(--r-sm)]"
-					title={t.sidebar.collapse}
-					aria-label={t.sidebar.collapse}
-				>
-					<PanelLeftCloseIcon size={16} />
-				</AnimatedSidebarTrigger>
+				<Tooltip content={t.sidebar.collapse} side="bottom">
+					<AnimatedSidebarTrigger
+						className="icon-btn size-[26px] rounded-[var(--r-sm)]"
+						aria-label={t.sidebar.collapse}
+					>
+						<PanelLeftCloseIcon size={16} />
+					</AnimatedSidebarTrigger>
+				</Tooltip>
 				<div className="sidebar-nav-btns">
-					<button
-						className="icon-btn"
-						title={t.sidebar.back}
-						aria-label={t.sidebar.back}
-						disabled={!canGoBack}
-						onClick={onBack}
-					>
-						<ChevronLeftIcon size={16} />
-					</button>
-					<button
-						className="icon-btn"
-						title={t.sidebar.forward}
-						aria-label={t.sidebar.forward}
-						disabled={!canGoForward}
-						onClick={onForward}
-					>
-						<ChevronRightIcon size={16} />
-					</button>
+					<Tooltip content={t.sidebar.back} side="bottom">
+						<button
+							className="icon-btn"
+							aria-label={t.sidebar.back}
+							disabled={!canGoBack}
+							onClick={onBack}
+						>
+							<ChevronLeftIcon size={16} />
+						</button>
+					</Tooltip>
+					<Tooltip content={t.sidebar.forward} side="bottom">
+						<button
+							className="icon-btn"
+							aria-label={t.sidebar.forward}
+							disabled={!canGoForward}
+							onClick={onForward}
+						>
+							<ChevronRightIcon size={16} />
+						</button>
+					</Tooltip>
 				</div>
 			</div>
 
@@ -250,14 +241,15 @@ export const Sidebar = memo(function Sidebar({
 				<AnimatedSidebarGroup>
 					<AnimatedSidebarGroupLabel className="flex items-center justify-between">
 						<span>{t.sidebar.projects}</span>
-						<button
-							className="icon-btn"
-							onClick={onOpenWorkspace}
-							title={t.sidebar.addProject}
-							aria-label={t.sidebar.addProject}
-						>
-							<PlusIcon size={14} />
-						</button>
+						<Tooltip content={t.sidebar.addProject} side="right">
+							<button
+								className="icon-btn"
+								onClick={onOpenWorkspace}
+								aria-label={t.sidebar.addProject}
+							>
+								<PlusIcon size={14} />
+							</button>
+						</Tooltip>
 					</AnimatedSidebarGroupLabel>
 					<AnimatedSidebarGroupContent>
 						<AnimatedSidebarMenu>
@@ -289,30 +281,35 @@ export const Sidebar = memo(function Sidebar({
 										</AnimatedSidebarMenuButton>
 										{project !== defaultKey && (
 											<div className="project-row-actions">
+												<Tooltip content={t.sidebar.newTaskInProject} side="top">
 													<button
 														className="icon-btn"
-														title={t.sidebar.newTaskInProject}
 														aria-label={t.sidebar.newTaskInProject}
 														onClick={() => onNewTaskInProject(project)}
 													>
 														<PlusIcon size={13} />
 													</button>
+												</Tooltip>
+												<Tooltip content={t.sidebar.showProjectInFolder} side="top">
 													<button
 														className="icon-btn"
-														title={t.sidebar.showProjectInFolder}
+														aria-label={t.sidebar.showProjectInFolder}
 														onClick={() => onRevealProject(project)}
 													>
 														<FolderOpenIcon size={13} />
 													</button>
+												</Tooltip>
+												<Tooltip content={t.sidebar.deleteProject} side="top">
 													<button
 														className="icon-btn"
-														title={t.sidebar.deleteProject}
+														aria-label={t.sidebar.deleteProject}
 														onClick={() => onDeleteProject(project)}
 													>
 														<TrashIcon size={13} />
 													</button>
-												</div>
-											)}
+												</Tooltip>
+											</div>
+										)}
 										</div>
 										<AnimatedSidebarMenuSub open={expanded}>
 											{orderedList(list).map((s) => {
@@ -361,9 +358,11 @@ export const Sidebar = memo(function Sidebar({
 															<div className="session-main">
 																<span className="session-title">{s.title}</span>
 																{isWorking && (
-																	<span
-																		className="session-spinner"
-																		title={t.sidebar.working}
+																	<Loader
+																		variant="spinner"
+																		size={11}
+																		label={t.sidebar.working}
+																		className="shrink-0 text-primary"
 																	/>
 																)}
 																<span className="session-time">
@@ -375,48 +374,41 @@ export const Sidebar = memo(function Sidebar({
 																	className="session-actions"
 																	onClick={(e) => e.stopPropagation()}
 																>
-																	<button
-																		className="icon-btn pin-btn"
-																		title={pinned ? t.sidebar.unpin : t.sidebar.pin}
-																		onClick={() => onTogglePin(s.path)}
-																	>
-																		<PinIcon size={13} />
-																	</button>
-																	<button
-																		className="icon-btn"
-																		title={t.sidebar.archiveSession}
-																		onClick={() => onArchiveSession(s.path)}
-																	>
-																		<ArchiveIcon size={13} />
-																	</button>
-																	<button
-																		className="icon-btn"
-																		title={t.sidebar.moveToProject}
-																		aria-label={t.sidebar.moreActions}
-																		aria-expanded={menuPath === s.path}
-																		onMouseDown={(e) => e.stopPropagation()}
-																		onClick={() =>
-																			setMenuPath(menuPath === s.path ? null : s.path)
-																		}
-																	>
-																		<MoreIcon size={13} />
-																	</button>
-																	{menuPath === s.path && (
-																		<div
-																			className="session-pop"
-																			onMouseDown={(e) => e.stopPropagation()}
+																	<Tooltip content={pinned ? t.sidebar.unpin : t.sidebar.pin} side="top">
+																		<button
+																			className="icon-btn pin-btn"
+																			aria-label={pinned ? t.sidebar.unpin : t.sidebar.pin}
+																			onClick={() => onTogglePin(s.path)}
 																		>
+																			<PinIcon size={13} />
+																		</button>
+																	</Tooltip>
+																	<Tooltip content={t.sidebar.archiveSession} side="top">
+																		<button
+																			className="icon-btn"
+																			aria-label={t.sidebar.archiveSession}
+																			onClick={() => onArchiveSession(s.path)}
+																		>
+																			<ArchiveIcon size={13} />
+																		</button>
+																	</Tooltip>
+																	<DropdownMenu>
+																		<DropdownMenuTrigger>
 																			<button
-																				onClick={() => {
-																					onMoveSession(s.path);
-																					setMenuPath(null);
-																				}}
+																				className="icon-btn"
+																				aria-label={t.sidebar.moreActions}
+																				title={t.sidebar.moreActions}
 																			>
+																				<MoreIcon size={13} />
+																			</button>
+																		</DropdownMenuTrigger>
+																		<DropdownMenuContent align="end" className="min-w-[150px]">
+																			<DropdownMenuItem onSelect={() => onMoveSession(s.path)}>
 																				<FolderIcon size={13} />
 																				<span>{t.sidebar.moveToProject}</span>
-																			</button>
-																		</div>
-																	)}
+																			</DropdownMenuItem>
+																		</DropdownMenuContent>
+																	</DropdownMenu>
 																</div>
 															)}
 														</div>

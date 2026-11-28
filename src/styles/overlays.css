@@ -11,102 +11,6 @@
 	padding-top: 13vh;
 }
 
-.search-overlay {
-	width: min(560px, calc(100vw - 40px));
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: var(--r-lg);
-	box-shadow: var(--shadow-2);
-	overflow: hidden;
-}
-
-.search-input-row {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-3);
-	padding: var(--sp-3) var(--sp-4);
-	border-bottom: 1px solid var(--menu-border);
-	color: var(--app-muted);
-}
-
-.search-input-row input {
-	flex: 1;
-	background: transparent;
-	border: none;
-	outline: none;
-	font-size: var(--fs-md);
-}
-
-.search-input-row kbd {
-	font-family: var(--font-mono);
-	font-size: var(--fs-xs);
-	color: var(--app-muted);
-	background: var(--hover);
-	padding: 2px var(--sp-2);
-	border-radius: var(--r-sm);
-}
-
-.search-results {
-	max-height: 380px;
-	overflow-y: auto;
-	padding: var(--sp-2);
-}
-
-.search-status {
-	padding: var(--sp-4);
-	text-align: center;
-	font-size: var(--fs-sm);
-	color: var(--app-muted);
-}
-
-.search-hit {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	width: 100%;
-	padding: var(--sp-2) var(--sp-3);
-	border-radius: var(--r-md);
-	text-align: left;
-}
-
-.search-hit.active {
-	background: var(--hover);
-}
-
-.search-hit-title {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	min-width: 0;
-}
-
-.search-hit-name {
-	font-size: var(--fs-sm);
-	font-weight: 550;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.search-hit-project {
-	font-size: var(--fs-xs);
-	color: var(--app-muted);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	max-width: 200px;
-	margin-left: auto;
-}
-
-.search-hit-snippet {
-	font-size: var(--fs-xs);
-	color: var(--app-muted);
-	overflow: hidden;
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
-}
-
 .extension-dialog {
 	width: min(400px, calc(100vw - 40px));
 	background: var(--menu-bg);
@@ -128,30 +32,6 @@
 	color: var(--app-muted);
 	line-height: 1.5;
 	white-space: pre-wrap;
-}
-
-.extension-dialog input {
-	width: 100%;
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-3);
-	font-size: var(--fs-sm);
-	outline: none;
-}
-
-/* Checkboxes/radios keep their native size and look: width:100% above would
- * stretch them, and WebKit then misplaces the adjoining label text. */
-.extension-dialog input[type="checkbox"],
-.extension-dialog input[type="radio"] {
-	width: auto;
-	padding: 0;
-	border: none;
-	background: none;
-}
-
-.extension-dialog input:focus {
-	border-color: var(--app-muted);
 }
 
 .extension-options {
@@ -759,75 +639,6 @@
 	text-align: left;
 }
 
-.mcp-scope-menu {
-	position: absolute;
-	top: calc(100% + 6px);
-	left: 0;
-	min-width: 100%;
-	width: max-content;
-	max-width: 280px;
-	max-height: 280px;
-	overflow-y: auto;
-	padding: var(--sp-1);
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: var(--r-lg);
-	box-shadow: var(--shadow-2);
-	z-index: 70;
-}
-
-.mcp-scope-group {
-	padding: var(--sp-1) 9px 2px;
-	font-size: var(--fs-xs);
-	color: var(--app-muted);
-}
-
-.mcp-scope-item {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: 7px 9px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--text-2);
-	text-align: left;
-	cursor: pointer;
-}
-
-/* Keyboard highlight (aria-activedescendant target). Mirrors :hover so
-   arrow-key navigation is visible, not just announced. */
-.mcp-scope-item.focused,
-.mcp-scope-item:hover,
-.mcp-scope-item.active {
-	background: var(--hover);
-	color: var(--text-1);
-}
-
-.mcp-scope-item-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.mcp-search {
-	flex: 1;
-	min-width: 0;
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-3);
-	font-size: var(--fs-sm);
-	outline: none;
-	color: inherit;
-}
-
-.mcp-search:focus {
-	border-color: var(--app-muted);
-}
-
 .mcp-row {
 	display: flex;
 	align-items: center;
@@ -899,22 +710,6 @@
 	gap: var(--sp-2);
 	flex: 1;
 	max-width: 420px;
-}
-
-.provider-edit input {
-	flex: 1;
-	min-width: 120px;
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-1) var(--sp-2);
-	font-size: var(--fs-sm);
-	outline: none;
-	font-family: var(--font-mono);
-}
-
-.provider-edit input:focus {
-	border-color: var(--app-muted);
 }
 
 /* system prompt */
@@ -1021,20 +816,6 @@
 	margin: 0 0 var(--sp-2);
 }
 
-.package-search-row input {
-	width: 100%;
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-3);
-	font-size: var(--fs-sm);
-	outline: none;
-}
-
-.package-search-row input:focus {
-	border-color: var(--app-muted);
-}
-
 .package-list {
 	list-style: none;
 	margin: 0;
@@ -1118,23 +899,8 @@
 
 .custom-source-row {
 	display: flex;
+	align-items: center;
 	gap: var(--sp-2);
-}
-
-.custom-source-row input {
-	flex: 1;
-	min-width: 0;
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-3);
-	font-size: var(--fs-sm);
-	outline: none;
-	font-family: var(--font-mono);
-}
-
-.custom-source-row input:focus {
-	border-color: var(--app-muted);
 }
 
 .installed-source-list {
@@ -1426,7 +1192,7 @@
  * title text (the old translucent gradient mask let the text show through) */
 .session-row:hover .session-main,
 .session-row:focus-within .session-main,
-.session-row:has(.session-pop) .session-main {
+.session-row:has([aria-expanded="true"]) .session-main {
 	margin-right: 70px;
 }
 
@@ -1436,7 +1202,7 @@
 
 .session-row.pinned:hover .session-main,
 .session-row.pinned:focus-within .session-main,
-.session-row.pinned:has(.session-pop) .session-main {
+.session-row.pinned:has([aria-expanded="true"]) .session-main {
 	margin-right: 70px;
 }
 
@@ -1459,7 +1225,7 @@
 
 .session-row:hover .session-actions .icon-btn,
 .session-row:focus-within .session-actions .icon-btn,
-.session-actions:has(.session-pop) .icon-btn {
+.session-actions:has([aria-expanded="true"]) .icon-btn {
 	opacity: 1;
 }
 
@@ -1471,51 +1237,6 @@
 .session-row.pinned .pin-btn {
 	opacity: 1;
 	color: var(--accent);
-}
-
-.session-pop {
-	position: absolute;
-	right: 0;
-	top: calc(100% + 4px);
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: var(--r-md);
-	box-shadow: var(--shadow-2);
-	padding: var(--sp-1);
-	min-width: 160px;
-	z-index: 60;
-}
-
-.session-pop button {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: var(--sp-2) var(--sp-2);
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--sidebar-fg);
-	text-align: left;
-}
-
-.session-pop button:hover {
-	background: var(--sidebar-hover);
-}
-
-/* The beUI submenu rows are their own stacking contexts (motion keeps
-   filter/transform styles on the li), and the submenu <ul> clips its
-   descendants with a lingering animated clip-path 鈥?together they bury or
-   cut the row's popover: the clip slices anything below the submenu box and
-   the following project group (also a stacking context) paints over it.
-   While a popover is open, drop the submenu clip and lift both the hosting
-   row and its whole project group above their siblings. */
-.project-menu-item:has(.session-pop),
-li:has(.session-pop) {
-	z-index: 60;
-}
-
-ul[data-slot="sidebar-menu-sub"]:has(.session-pop) {
-	clip-path: none !important;
 }
 
 /* drag & drop styling */
@@ -1888,40 +1609,6 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	white-space: nowrap;
 }
 
-.tools-switch {
-	position: relative;
-	width: 30px;
-	height: 17px;
-	border-radius: 999px;
-	background: var(--text-3);
-	opacity: 0.45;
-	transition:
-		background var(--dur) var(--ease),
-		opacity var(--dur) var(--ease);
-	flex-shrink: 0;
-}
-
-.tools-item.enabled .tools-switch {
-	background: var(--link);
-	opacity: 1;
-}
-
-.tools-knob {
-	position: absolute;
-	top: 2px;
-	left: 2px;
-	width: 13px;
-	height: 13px;
-	border-radius: 50%;
-	background: #fff;
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-	transition: left var(--dur) var(--ease);
-}
-
-.tools-item.enabled .tools-knob {
-	left: 15px;
-}
-
 /* ---------------------------------------------------------------------------
  * Misc
  * ------------------------------------------------------------------------- */
@@ -2007,88 +1694,14 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	gap: var(--sp-2);
 }
 
-.usage-toggle {
-	display: inline-flex;
-	background: var(--hover);
-	border-radius: 999px;
-	padding: 2px;
-	gap: 2px;
-}
-
-.usage-toggle button {
-	border: none;
-	background: transparent;
-	color: var(--app-muted);
-	font-size: var(--fs-xs);
-	padding: 3px 12px;
-	border-radius: 999px;
-	cursor: pointer;
-	white-space: nowrap;
-}
-
-.usage-toggle button.active {
-	background: var(--surface-1);
-	color: var(--text-1);
-	font-weight: 600;
-	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
-}
-
-/* GitHub-style activity heatmap: cells fill the container width
-   (equal flexible columns, square cells via aspect-ratio). */
+/* GitHub-style activity heatmap (beUI HeatCalendar inside a scrollable container). */
 .usage-heatmap-scroll {
 	overflow-x: auto;
+	padding-bottom: 2px;
 }
 
-.usage-heatmap-months {
-	position: relative;
-	height: 14px;
-	min-width: 520px;
-	margin-bottom: 4px;
-}
-
-.usage-heatmap-months span {
-	position: absolute;
-	font-size: 10px;
-	color: var(--text-3);
-	white-space: nowrap;
-	user-select: none;
-}
-
-.usage-heatmap {
-	display: grid;
-	grid-template-rows: repeat(7, auto);
-	grid-auto-flow: column;
-	grid-auto-columns: 1fr;
-	gap: 3px;
-	min-width: 520px;
-}
-
-.usage-heatmap-cell {
-	display: block;
+.usage-heat-calendar {
 	width: 100%;
-	aspect-ratio: 1;
-	border-radius: 2px;
-	background: var(--hover);
-}
-
-.usage-heatmap-cell.future {
-	visibility: hidden;
-}
-
-.usage-heatmap-cell.l1 {
-	background: rgb(76 141 255 / 0.25);
-}
-
-.usage-heatmap-cell.l2 {
-	background: rgb(76 141 255 / 0.45);
-}
-
-.usage-heatmap-cell.l3 {
-	background: rgb(76 141 255 / 0.68);
-}
-
-.usage-heatmap-cell.l4 {
-	background: rgb(76 141 255 / 0.95);
 }
 
 /* Trend chart. */

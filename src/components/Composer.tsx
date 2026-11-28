@@ -15,11 +15,15 @@ import type { MessageCatalog } from "../i18n";
 import type { GitBranchState, PiCommand } from "../pi";
 import { externalEdit, projectFiles } from "../pi";
 import { Button } from "./motion/button";
+import { Loader } from "./motion/loader";
 import {
 	MorphPopover,
 	MorphPopoverContent,
 	MorphPopoverTrigger,
 } from "./motion/popover-morph";
+import { Switch } from "./motion/switch";
+import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
+import { Tooltip } from "./motion/tooltip";
 import {
 	CheckIcon,
 	ChevronDownIcon,
@@ -1388,16 +1392,18 @@ export const Composer = memo(function Composer({
 				</div>
 				<div className="composer-toolbar">
 					<div className="composer-left">
-						<Button
-							variant="ghost"
-							size="icon"
-							className="size-7 rounded-[var(--r-md)]"
-							title={t.chat.attach}
-							disabled={!connected && !workspace}
-							onClick={() => fileInputRef.current?.click()}
-						>
-							<PlusIcon size={16} />
-						</Button>
+						<Tooltip content={t.chat.attach} side="top">
+							<Button
+								variant="ghost"
+								size="icon"
+								className="size-7 rounded-[var(--r-md)]"
+								aria-label={t.chat.attach}
+								disabled={!connected && !workspace}
+								onClick={() => fileInputRef.current?.click()}
+							>
+								<PlusIcon size={16} />
+							</Button>
+						</Tooltip>
 						<input
 							ref={fileInputRef}
 							type="file"
@@ -1447,23 +1453,29 @@ export const Composer = memo(function Composer({
 						)}
 
 						{running && hasDraft && (
-							<div className="send-mode">
-								<button
-									className={`mode-btn ${sendDuringRun === "steer" ? "active" : ""}`}
-									title={t.chat.steer}
-									onClick={() => onSendDuringRunChange("steer")}
-								>
-									<BoltIcon size={14} />
-									<span>{t.chat.steer}</span>
-								</button>
-								<button
-									className={`mode-btn ${sendDuringRun === "followUp" ? "active" : ""}`}
-									title={t.chat.followUp}
-									onClick={() => onSendDuringRunChange("followUp")}
-								>
-									<span>{t.chat.followUp}</span>
-								</button>
-							</div>
+							<Tabs
+								value={sendDuringRun}
+								onValueChange={(v) => onSendDuringRunChange(v as "steer" | "followUp")}
+								variant="segment"
+							>
+								<TabsList className="border border-border bg-secondary/60 p-0.5">
+									<TabsTrigger
+										value="steer"
+										className="gap-1 px-2 py-0.5 text-[11px]"
+										title={t.chat.steer}
+									>
+										<BoltIcon size={12} />
+										<span>{t.chat.steer}</span>
+									</TabsTrigger>
+									<TabsTrigger
+										value="followUp"
+										className="px-2 py-0.5 text-[11px]"
+										title={t.chat.followUp}
+									>
+										<span>{t.chat.followUp}</span>
+									</TabsTrigger>
+								</TabsList>
+							</Tabs>
 						)}
 
 						<MorphPopover open={toolsMenuOpen} onOpenChange={handleToolsOpen}>
@@ -1487,19 +1499,17 @@ export const Composer = memo(function Composer({
 								<p className="tools-menu-hint">{t.chat.customToolsHint}</p>
 								{ALL_AGENT_TOOLS.map((tool) => {
 									const enabled = customTools.length === 0 || customTools.includes(tool);
+									const toolLabel =
+										(t.chat.agentToolNames as Record<string, string>)[tool] ?? tool;
 									return (
-										<button
-											key={tool}
-											className={`tools-item ${enabled ? "enabled" : ""}`}
-											onClick={() => toggleCustomTool(tool)}
-										>
-											<span className="tools-item-name">
-												{(t.chat.agentToolNames as Record<string, string>)[tool] ?? tool}
-											</span>
-											<span className="tools-switch" aria-hidden>
-												<span className="tools-knob" />
-											</span>
-										</button>
+										<div key={tool} className="tools-item">
+											<span className="tools-item-name">{toolLabel}</span>
+											<Switch
+												checked={enabled}
+												onCheckedChange={() => toggleCustomTool(tool)}
+												aria-label={toolLabel}
+											/>
+										</div>
 									);
 								})}
 							</MorphPopoverContent>
@@ -1522,7 +1532,7 @@ export const Composer = memo(function Composer({
 											: (selectedModel?.name ?? selectedModel?.id ?? (model || t.app.model))}
 									</span>
 									{modelsLoading ? (
-										<LoaderIcon size={13} className="spin" />
+										<Loader variant="spinner" size={12} label={t.settings.loading} />
 									) : (
 										<ChevronDownIcon size={13} />
 									)}

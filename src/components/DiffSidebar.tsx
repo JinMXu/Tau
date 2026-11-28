@@ -5,6 +5,9 @@ import { STORAGE_KEYS } from "../app-constants";
 import { usePersistedState } from "../hooks/use-persisted-state";
 import { BranchIcon, ChevronDownIcon, XIcon } from "../icons";
 import type { NumDiffLine, TurnChanges } from "./chat-rows";
+import { Button } from "./motion/button";
+import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
+import { Tooltip } from "./motion/tooltip";
 
 /**
  * DiffSidebar — right-hand file-changes column (port of the Percho panel).
@@ -213,29 +216,31 @@ export function DiffSidebar({
 						</span>
 					) : null}
 					<div className="diff-side-actions">
-						<div className="diff-scope-tabs" role="tablist">
-							<button
-								type="button"
-								role="tab"
-								aria-selected={scope === "all"}
-								className={scope === "all" ? "on" : ""}
-								onClick={() => onScopeChange("all")}
+						<Tabs
+							value={scope}
+							onValueChange={(v) => onScopeChange(v as DiffScope)}
+							variant="segment"
+						>
+							<TabsList className="border border-border bg-secondary/60 p-0.5">
+								<TabsTrigger value="all" className="px-2 py-0.5 text-[11px]">
+									{t.diff.scopeAll}
+								</TabsTrigger>
+								<TabsTrigger value="latest" className="px-2 py-0.5 text-[11px]">
+									{t.diff.scopeLatest}
+								</TabsTrigger>
+							</TabsList>
+						</Tabs>
+						<Tooltip content={t.app.close} side="bottom">
+							<Button
+								variant="ghost"
+								size="icon"
+								className="size-6 rounded-md"
+								onClick={onClose}
+								aria-label={t.app.close}
 							>
-								{t.diff.scopeAll}
-							</button>
-							<button
-								type="button"
-								role="tab"
-								aria-selected={scope === "latest"}
-								className={scope === "latest" ? "on" : ""}
-								onClick={() => onScopeChange("latest")}
-							>
-								{t.diff.scopeLatest}
-							</button>
-						</div>
-						<button type="button" className="diff-close" onClick={onClose} aria-label="close">
-							<XIcon size={13} />
-						</button>
+								<XIcon size={13} />
+							</Button>
+						</Tooltip>
 					</div>
 				</div>
 				{branch && (

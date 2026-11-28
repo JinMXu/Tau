@@ -8,17 +8,23 @@ import {
 	type OAuthFlowStatus,
 } from "../pi";
 import { openExternal } from "../lib/open-external";
-import { CheckIcon, CopyIcon, LoaderIcon } from "../icons";
+import { CheckIcon, CopyIcon } from "../icons";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Input } from "./motion/input";
+import { Loader } from "./motion/loader";
 
-/** Overall budget for one login flow before it is auto-cancelled. */
 const FLOW_TIMEOUT_MS = 15 * 60 * 1000;
 const POLL_INTERVAL_MS = 1000;
 
+const INPUT_CLS = {
+	field: "h-8 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
+
 /**
  * Drives one sidecar OAuth login flow: begin → poll status → render
- * device-code / auth-url / prompts → done. Closing the dialog at any point
- * cancels the flow.
+ * device-code / auth-url / prompts → done.
  */
 export function OAuthDialog({
 	t,
@@ -29,9 +35,7 @@ export function OAuthDialog({
 }: {
 	t: MessageCatalog;
 	provider: string;
-	/** Display name used in the title and toasts. */
 	providerLabel: string;
-	/** Flow finished: the host refreshes auth state and toasts. */
 	onDone: () => void;
 	onClose: () => void;
 }) {
@@ -95,8 +99,6 @@ export function OAuthDialog({
 						}
 					})
 					.catch((e) => {
-						// Terminal flows are single-read server-side; a vanished flow
-						// or a dead sidecar both surface as an error here.
 						stopTimers();
 						setStatus({ phase: "error", event: null, prompt: null, error: String(e) });
 					});
@@ -167,12 +169,12 @@ export function OAuthDialog({
 							: t.settings.oauthFailed.replace("{error}", failed ?? "")}
 					</div>
 					<div className="extension-dialog-actions">
-						<button className="btn secondary" onClick={handleClose}>
+						<Button variant="secondary" size="sm" className="rounded-lg" onClick={handleClose}>
 							{t.app.close}
-						</button>
-						<button className="btn primary" onClick={() => void begin()}>
+						</Button>
+						<Button variant="primary" size="sm" className="rounded-lg" onClick={() => void begin()}>
 							{t.settings.oauthRetry}
-						</button>
+						</Button>
 					</div>
 				</>
 			) : (
@@ -182,13 +184,15 @@ export function OAuthDialog({
 							<span className="cp-label">{t.settings.oauthUserCode}</span>
 							<div className="oauth-code-row">
 								<code className="oauth-code">{event.userCode}</code>
-								<button
-									className="btn secondary small"
+								<Button
+									variant="secondary"
+									size="sm"
+									className="h-7 rounded-lg px-2.5 text-xs"
 									onClick={() => void copy("code", event.userCode ?? "")}
 								>
 									{copied === "code" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
 									{copied === "code" ? t.settings.oauthCopied : t.settings.oauthCopy}
-								</button>
+								</Button>
 							</div>
 						</div>
 					)}
@@ -197,16 +201,23 @@ export function OAuthDialog({
 						<div className="oauth-url-row">
 							<span className="oauth-url mono">{authUrl}</span>
 							<div className="oauth-url-actions">
-								<button
-									className="btn primary small"
+								<Button
+									variant="primary"
+									size="sm"
+									className="h-7 rounded-lg px-2.5 text-xs"
 									onClick={() => void openExternal(authUrl).catch(() => {})}
 								>
 									{t.settings.oauthOpenBrowser}
-								</button>
-								<button className="btn secondary small" onClick={() => void copy("url", authUrl)}>
+								</Button>
+								<Button
+									variant="secondary"
+									size="sm"
+									className="h-7 rounded-lg px-2.5 text-xs"
+									onClick={() => void copy("url", authUrl)}
+								>
 									{copied === "url" ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
 									{copied === "url" ? t.settings.oauthCopied : t.settings.oauthCopy}
-								</button>
+								</Button>
 							</div>
 						</div>
 					)}
@@ -217,19 +228,23 @@ export function OAuthDialog({
 							{prompt.kind === "select" && prompt.options ? (
 								<div className="oauth-prompt-options">
 									{prompt.options.map((o) => (
-										<button
+										<Button
 											key={o.id}
-											className="btn secondary small"
+											variant="secondary"
+											size="sm"
+											className="h-7 rounded-lg px-2.5 text-xs"
 											onClick={() => submitPrompt(o.id)}
 										>
 											{o.label ?? o.id}
-										</button>
+										</Button>
 									))}
 								</div>
 							) : (
 								<>
 									<div className="oauth-prompt-input">
-										<input
+										<Input
+											className="flex-1"
+											classNames={INPUT_CLS}
 											type={prompt.kind === "secret" ? "password" : "text"}
 											value={promptValue}
 											autoFocus
@@ -237,14 +252,19 @@ export function OAuthDialog({
 												prompt.placeholder ??
 												(provider === "github-copilot" ? t.settings.oauthEnterpriseHint : undefined)
 											}
-											onChange={(e) => setPromptValue(e.target.value)}
+											onChange={setPromptValue}
 											onKeyDown={(e) => {
 												if (e.key === "Enter") submitPrompt(promptValue);
 											}}
 										/>
-										<button className="btn primary small" onClick={() => submitPrompt(promptValue)}>
+										<Button
+											variant="primary"
+											size="sm"
+											className="h-8 rounded-lg px-3 text-xs"
+											onClick={() => submitPrompt(promptValue)}
+										>
 											{t.settings.oauthSubmit}
-										</button>
+										</Button>
 									</div>
 									{prompt.kind === "manual_code" && (
 										<p className="cp-note">{t.settings.oauthManualCodeHint}</p>
@@ -254,7 +274,7 @@ export function OAuthDialog({
 						</div>
 					) : (
 						<p className="oauth-status-line">
-							<LoaderIcon size={12} className="spin" />
+							<Loader variant="spinner" size={13} />
 							{(event?.type === "progress" || event?.type === "info") && event.message
 								? event.message
 								: t.settings.oauthWaiting}

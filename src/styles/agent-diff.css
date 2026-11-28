@@ -355,227 +355,16 @@ html[data-theme="dark"] {
 	}
 }
 
-/* --- todo panel (floating task list) --- */
+/* --- todo panel (floating beUI TodoList) --- */
 
-.todo-panel {
+.todo-panel-beui {
 	position: absolute;
 	top: 12px;
 	right: 16px;
 	z-index: 30;
-	display: flex;
-	flex-direction: column;
-	align-items: flex-end;
-	width: fit-content;
-	max-width: 280px;
-	background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+	width: min(296px, calc(100% - 32px));
 	backdrop-filter: blur(12px);
 	-webkit-backdrop-filter: blur(12px);
-	border: 1px solid var(--border-1);
-	border-radius: 12px;
-	box-shadow:
-		0 1px 2px rgba(0, 0, 0, 0.05),
-		0 8px 24px -12px rgba(0, 0, 0, 0.18);
-}
-
-.todo-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	padding: 8px 12px;
-	border: none;
-	background: none;
-	cursor: pointer;
-	border-radius: 12px;
-	color: var(--text-1);
-	font-size: var(--fs-sm);
-	font-weight: 600;
-	white-space: nowrap;
-}
-
-.todo-title {
-	flex: none;
-}
-
-.todo-count {
-	flex: none;
-	color: var(--text-3);
-	font-weight: 500;
-	font-variant-numeric: tabular-nums;
-}
-
-.todo-ring {
-	flex: none;
-}
-
-.todo-ring-track {
-	stroke: var(--border-1);
-}
-
-.todo-ring-fill {
-	stroke: var(--todo-green);
-	transition: stroke-dashoffset 500ms ease-out;
-}
-
-.todo-chev {
-	flex: none;
-	color: var(--text-3);
-	transition: transform 200ms ease;
-}
-
-.todo-chev.open {
-	transform: rotate(180deg);
-}
-
-.todo-breath-dot {
-	flex: none;
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: var(--text-3);
-	opacity: 0.5;
-}
-
-.todo-panel[data-has-active] .todo-breath-dot {
-	background: var(--todo-green);
-	opacity: 1;
-	animation: todo-breath 2.2s ease-in-out infinite;
-}
-
-@keyframes todo-breath {
-	0%,
-	100% {
-		transform: scale(0.8);
-		opacity: 0.5;
-	}
-	50% {
-		transform: scale(1.1);
-		opacity: 1;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.todo-panel[data-has-active] .todo-breath-dot {
-		animation: none;
-	}
-}
-
-.todo-body-wrap {
-	display: grid;
-	grid-template-rows: 0fr;
-	opacity: 0;
-	pointer-events: none;
-	width: 100%;
-	transition: all 300ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.todo-body-wrap.open {
-	grid-template-rows: 1fr;
-	opacity: 1;
-	pointer-events: auto;
-}
-
-.todo-body-clip {
-	overflow: hidden;
-}
-
-.todo-list {
-	list-style: none;
-	margin: 0;
-	padding: 4px 8px 10px;
-	max-height: 288px;
-	overflow-y: auto;
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-}
-
-.todo-row {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	padding: 3px 6px;
-	border-radius: 7px;
-	font-size: var(--fs-sm);
-	line-height: 1.45;
-	color: var(--text-1);
-}
-
-.todo-row:hover {
-	background: var(--hover);
-}
-
-.todo-mark {
-	flex: none;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 15px;
-	height: 18px;
-}
-
-.todo-row.completed .todo-mark {
-	color: var(--todo-green);
-}
-
-/* 瀹屾垚瀵瑰嬀鎻忚竟缁樺埗锛坧ercho globals.css:278-288 .todo-check-path + todo-check-draw + 309-312 reduced motion锛夛細
-   鍙湪鍕炬柊鎸傝浇锛堣棣栨鍙樻垚 completed锛夋椂鎾竴娆★紱dash 闀垮害鎸?pi-gui 鍕惧舰璺緞闀垮彇鍊?
-   锛坉="M20 6 9 17l-5-5" 鈮?22.6锛屽彇 23锛沺ercho 鐨?viewBox 0 0 16 16 鍕惧舰闀?16锛屾晠涓よ竟鏁板€间笉鍚岋級锛?
-   鍏抽敭甯?鏃堕暱/缂撳姩涓?percho 涓€鑷淬€?*/
-.todo-check-path {
-	stroke-dasharray: 23;
-	stroke-dashoffset: 23;
-	animation: todo-check-draw 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.05s forwards;
-}
-
-@keyframes todo-check-draw {
-	to {
-		stroke-dashoffset: 0;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.todo-check-path {
-		animation: none;
-		stroke-dashoffset: 0;
-	}
-}
-
-.todo-row.completed .todo-text {
-	text-decoration: line-through;
-	color: var(--text-3);
-}
-
-.todo-row.in_progress .todo-text {
-	color: var(--text-1);
-}
-
-.todo-row.pending .todo-text {
-	color: var(--text-2);
-}
-
-.todo-circle {
-	width: 11px;
-	height: 11px;
-	border-radius: 50%;
-	border: 1.6px solid var(--text-3);
-	opacity: 0.7;
-}
-
-.todo-spinner {
-	width: 12px;
-	height: 12px;
-	border-radius: 50%;
-	border: 1.8px solid var(--todo-green);
-	border-top-color: transparent;
-	animation: meta-orb-spin 0.9s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.todo-spinner {
-		animation: none;
-		border-top-color: var(--todo-green);
-	}
 }
 
 /* --- turn diff row (timer + files chip at turn end) --- */
@@ -827,56 +616,6 @@ html[data-theme="dark"] {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-}
-
-.diff-scope-tabs {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	background: var(--hover);
-	border-radius: 8px;
-	padding: 2px;
-}
-
-.diff-scope-tabs button {
-	border: none;
-	background: none;
-	padding: 3px 10px;
-	border-radius: 6px;
-	font-size: var(--fs-xs);
-	color: var(--text-2);
-	cursor: pointer;
-	transition:
-		background 140ms ease,
-		color 140ms ease;
-}
-
-.diff-scope-tabs button:hover {
-	color: var(--text-1);
-}
-
-.diff-scope-tabs button.on {
-	background: var(--surface-1);
-	color: var(--text-1);
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-}
-
-.diff-close {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 24px;
-	height: 24px;
-	border: none;
-	background: none;
-	border-radius: 6px;
-	color: var(--text-3);
-	cursor: pointer;
-}
-
-.diff-close:hover {
-	background: var(--hover);
-	color: var(--text-1);
 }
 
 .diff-side-branch {
@@ -1587,12 +1326,8 @@ html[data-theme="dark"] {
 
 .oauth-prompt-input {
 	display: flex;
+	align-items: center;
 	gap: 6px;
-}
-
-.oauth-prompt-input input {
-	flex: 1;
-	min-width: 0;
 }
 
 .oauth-status-line {

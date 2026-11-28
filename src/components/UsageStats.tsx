@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Language, MessageCatalog } from "../i18n";
-import { usageStats, type PiUsageEntry } from "../pi";
-import { IconActionButton } from "./motion/button";
 import { RefreshIcon } from "../icons";
+import { usageStats, type PiUsageEntry } from "../pi";
+import {
+	HeatCalendar,
+	HeatCalendarGrid,
+	HeatCalendarLegend,
+	HeatCalendarTooltip,
+} from "./charts/heat-calendar";
+import { IconActionButton } from "./motion/button";
+import { Loader } from "./motion/loader";
+import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 
 /** Series colors for the trend/donut charts (warm editorial palette, legible on both themes). */
 const MODEL_COLORS = ["#c85a32", "#3e8e63", "#d18b34", "#4d7ea8", "#8d6cab", "#3f979b"];
@@ -73,10 +81,14 @@ function fullDate(key: string, lang: Language): string {
 	});
 }
 
-/** 0–4 intensity level for a heatmap cell. */
-function levelOf(v: number, max: number): number {
-	if (v <= 0 || max <= 0) return 0;
-	return Math.min(4, Math.max(1, Math.ceil((v / max) * 4)));
+function utcDayKey(d: Date): string {
+	return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+function utcMondayKey(d: Date): string {
+	const m = new Date(d);
+	m.setUTCDate(m.getUTCDate() - ((m.getUTCDay() + 6) % 7));
+	return utcDayKey(m);
 }
 
 type HeatMode = "daily" | "weekly";
@@ -199,28 +211,15 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 		// Per-mode cell values + scale max.
 		const weekSums = weeks.map((w) => w.reduce((s, d) => s + d.tokens, 0));
 		const weekCounts = weeks.map((w) => w.reduce((s, d) => s + d.count, 0));
+		const weekByMonday = new Map<string, { tokens: number; count: number; monday: string }>();
+		weeks.forEach((w, wi) => {
+			weekByMonday.set(w[0].key, { tokens: weekSums[wi], count: weekCounts[wi], monday: w[0].key });
+		});
 		const maxDaily = Math.max(1, ...weeks.flat().map((d) => d.tokens));
 		const maxWeekly = Math.max(1, ...weekSums);
-		// Month labels at the column where the month changes.
-		const monthLabels: { col: number; label: string }[] = [];
-		let prevMonth = -1;
-		weeks.forEach((w, col) => {
-			const month = Number(w[0].key.split("-")[1]);
-			if (month !== prevMonth) {
-				monthLabels.push({
-					col,
-					label:
-						lang === "zh"
-							? `${month}月`
-							: new Date(`${w[0].key}T00:00:00`).toLocaleString("en", {
-									month: "short",
-								}),
-				});
-				prevMonth = month;
-			}
-		});
-		return { weeks, weekSums, weekCounts, maxDaily, maxWeekly, monthLabels };
-	}, [agg, lang]);
+		const endDateUtc = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()));
+		return { weeks, weekSums, weekCounts, weekByMonday, maxDaily, maxWeekly, endDateUtc };
+	}, [agg]);
 
 	// ---- trend chart data (last N days, per top-model series) ----
 	const trend = useMemo(() => {
@@ -289,7 +288,12 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 	}, [agg, t]);
 
 	if (entries === null || agg === null || !heatmap || !trend || !donut) {
-		return <div className="settings-loading">{t.settings.loading}</div>;
+		return (
+			<div className="settings-loading">
+				<Loader variant="spinner" size={16} />
+				<span>{t.settings.loading}</span>
+			</div>
+		);
 	}
 	if (entries.length === 0) {
 		return <div className="settings-empty">{t.settings.emptyUsage}</div>;
@@ -381,59 +385,96 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 			<div className="usage-section">
 				<div className="usage-section-head">
 					<span className="usage-section-title">{t.settings.usageTokenActivity}</span>
-					<div className="usage-toggle">
-						{(["daily", "weekly"] as const).map((mode) => (
-							<button
-								key={mode}
-								className={heatMode === mode ? "active" : ""}
-								onClick={() => setHeatMode(mode)}
-							>
-								{mode === "daily" ? t.settings.usageDaily : t.settings.usageWeekly}
-							</button>
-						))}
-					</div>
+					<Tabs
+						value={heatMode}
+						onValueChange={(v) => setHeatMode(v as HeatMode)}
+						variant="segment"
+					>
+						<TabsList className="h-7 p-0.5 text-[11px]">
+							<TabsTrigger value="daily" className="h-6 px-2.5 text-[11px]">
+								{t.settings.usageDaily}
+							</TabsTrigger>
+							<TabsTrigger value="weekly" className="h-6 px-2.5 text-[11px]">
+								{t.settings.usageWeekly}
+							</TabsTrigger>
+						</TabsList>
+					</Tabs>
 				</div>
 				<div className="usage-heatmap-scroll">
-					<div className="usage-heatmap-months">
-						{heatmap.monthLabels.map((m) => (
-							<span key={m.col} style={{ left: `${(m.col / heatmap.weeks.length) * 100}%` }}>
-								{m.label}
-							</span>
-						))}
-					</div>
-					<div className="usage-heatmap">
-						{heatmap.weeks.flatMap((week, wi) =>
-							week.map((d) => {
-								const v = heatMode === "daily" ? d.tokens : heatmap.weekSums[wi];
-								const max = heatMode === "daily" ? heatmap.maxDaily : heatmap.maxWeekly;
-								const level = d.future ? -1 : levelOf(v, max);
-								const title =
-									heatMode === "daily"
-										? `${d.key} · ${formatTokens(d.tokens, lang)} tokens · ${d.count} ${t.settings.usageTurns}`
-										: `${fullDate(week[0].key, lang)} ${t.settings.usageWeekOf} · ${formatTokens(heatmap.weekSums[wi], lang)} tokens · ${heatmap.weekCounts[wi]} ${t.settings.usageTurns}`;
-								return (
-									<span
-										key={d.key}
-										className={`usage-heatmap-cell${level < 0 ? " future" : ` l${level}`}`}
-										title={d.future ? undefined : title}
-									/>
-								);
-							}),
-						)}
-					</div>
+					<HeatCalendar
+						className="usage-heat-calendar"
+						weeks={heatmap.weeks.length}
+						endDate={heatmap.endDateUtc}
+						values={
+							heatMode === "daily"
+								? heatmap.weeks.map((w) => w.map((d) => d.tokens / heatmap.maxDaily))
+								: heatmap.weeks.map((w, wi) => w.map(() => heatmap.weekSums[wi] / heatmap.maxWeekly))
+						}
+						maxCount={heatMode === "daily" ? heatmap.maxDaily : heatmap.maxWeekly}
+						color="var(--accent)"
+						unit="tokens"
+						labels={
+							lang === "zh"
+								? { less: "少", more: "多", days: "{days} 天" }
+								: undefined
+						}
+					>
+						<HeatCalendarGrid>
+							<HeatCalendarTooltip>
+								{(tip) => {
+									if (tip.days > 1) {
+										return (
+											<span className="text-[11px] tabular-nums">
+												{shortDate(utcDayKey(tip.startDate), lang)} –{" "}
+												{shortDate(utcDayKey(tip.endDate), lang)} · {formatTokens(tip.total, lang)}{" "}
+												tokens · {tip.days} {t.settings.usageDays}
+											</span>
+										);
+									}
+									if (heatMode === "weekly") {
+										const monKey = utcMondayKey(tip.date);
+										const wk = heatmap.weekByMonday.get(monKey);
+										return (
+											<span className="text-[11px] tabular-nums">
+												{fullDate(monKey, lang)} {t.settings.usageWeekOf} ·{" "}
+												{formatTokens(wk?.tokens ?? 0, lang)} tokens · {wk?.count ?? 0}{" "}
+												{t.settings.usageTurns}
+											</span>
+										);
+									}
+									const key = utcDayKey(tip.date);
+									const tokens = agg.dayTokens.get(key) ?? 0;
+									const turns = agg.dayCounts.get(key) ?? 0;
+									return (
+										<span className="text-[11px] tabular-nums">
+											{key} · {formatTokens(tokens, lang)} tokens · {turns} {t.settings.usageTurns}
+										</span>
+									);
+								}}
+							</HeatCalendarTooltip>
+						</HeatCalendarGrid>
+						<HeatCalendarLegend />
+					</HeatCalendar>
 				</div>
 			</div>
 
 			{/* trend range toggle */}
 			<div className="usage-range-row">
 				<span className="usage-section-title">{t.settings.usageRange}</span>
-				<div className="usage-toggle">
-					{([7, 30] as const).map((r) => (
-						<button key={r} className={range === r ? "active" : ""} onClick={() => setRange(r)}>
-							{r === 7 ? t.settings.usageLast7 : t.settings.usageLast30}
-						</button>
-					))}
-				</div>
+				<Tabs
+					value={String(range)}
+					onValueChange={(v) => setRange(Number(v) as TrendRange)}
+					variant="segment"
+				>
+					<TabsList className="h-7 p-0.5 text-[11px]">
+						<TabsTrigger value="7" className="h-6 px-2.5 text-[11px]">
+							{t.settings.usageLast7}
+						</TabsTrigger>
+						<TabsTrigger value="30" className="h-6 px-2.5 text-[11px]">
+							{t.settings.usageLast30}
+						</TabsTrigger>
+					</TabsList>
+				</Tabs>
 			</div>
 
 			{/* daily trend line chart */}

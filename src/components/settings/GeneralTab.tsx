@@ -4,6 +4,8 @@ import type { MessageCatalog } from "../../i18n";
 import { TerminalIcon } from "../../icons";
 import { llamaHasKey, llamaSetKey } from "../../pi";
 import { ALL_AGENT_TOOLS, type AppSettings } from "../../settings";
+import { Checkbox } from "../motion/checkbox";
+import { Input } from "../motion/input";
 import { Switch } from "../motion/switch";
 import { Btn, Row, SettingSelect } from "./shared";
 
@@ -35,13 +37,14 @@ function LlamaKeyField({ t }: { t: MessageCatalog }) {
 	};
 	return (
 		<div className="llama-key-wrap">
-			<input
+			<Input
 				type="password"
-				className="llama-key-input mono"
+				className="w-[180px]"
+				classNames={{ field: "h-8", input: "mono" }}
 				value={value}
 				placeholder={hasKey ? t.keyDialog.saved : t.settings.llamaApiKeyPlaceholder}
 				spellCheck={false}
-				onChange={(e) => setValue(e.target.value)}
+				onChange={setValue}
 				onKeyDown={(e) => {
 					if (e.key === "Enter") void save();
 				}}
@@ -177,34 +180,34 @@ export function GeneralTab({
 					{ALL_AGENT_TOOLS.map((tool) => {
 						const excluded = settings.excludedTools.includes(tool);
 						return (
-							<label key={tool} className={`excluded-tool-chip ${excluded ? "excluded" : ""}`}>
-								<input
-									type="checkbox"
+							<div key={tool} className={`excluded-tool-chip ${excluded ? "excluded" : ""}`}>
+								<Checkbox
 									checked={excluded}
-									onChange={(e) => {
+									onCheckedChange={(checked) => {
 										const next = new Set(settings.excludedTools);
-										if (e.target.checked) next.add(tool);
+										if (checked) next.add(tool);
 										else next.delete(tool);
 										onChange({
 											...settings,
 											excludedTools: ALL_AGENT_TOOLS.filter((x) => next.has(x)),
 										});
 									}}
+									label={(t.chat.agentToolNames as Record<string, string>)[tool] ?? tool}
 								/>
-								<span>{(t.chat.agentToolNames as Record<string, string>)[tool] ?? tool}</span>
-							</label>
+							</div>
 						);
 					})}
 				</div>
 			</Row>
 			<Row label={t.settings.llama} hint={t.settings.llamaHint} wrap>
 				<div className="llama-settings-row">
-					<input
-						className="llama-url-input mono"
+					<Input
+						className="flex-1 min-w-[200px]"
+						classNames={{ field: "h-8", input: "mono" }}
 						value={settings.llamaServerUrl}
 						placeholder="http://127.0.0.1:8080"
 						spellCheck={false}
-						onChange={(e) => onChange({ ...settings, llamaServerUrl: e.target.value })}
+						onChange={(v) => onChange({ ...settings, llamaServerUrl: v })}
 					/>
 					<LlamaKeyField t={t} />
 					<Btn onClick={onOpenLlama}>

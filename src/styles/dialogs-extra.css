@@ -293,18 +293,9 @@
 /* ---- scoped models dialog ---- */
 .scoped-models-input {
 	display: flex;
+	align-items: center;
 	gap: 8px;
 	margin-bottom: 8px;
-}
-
-.scoped-models-input input {
-	flex: 1;
-}
-
-.scoped-models-input .btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
 }
 
 .scoped-models-list {
@@ -400,16 +391,10 @@
 	background: var(--input-bg);
 	font-size: var(--fs-xs);
 	color: var(--text-2);
-	cursor: pointer;
 	user-select: none;
 	transition:
 		background var(--dur) var(--ease),
 		color var(--dur) var(--ease);
-}
-
-.excluded-tool-chip input {
-	accent-color: var(--link);
-	margin: 0;
 }
 
 .excluded-tool-chip.excluded {
@@ -427,41 +412,10 @@
 	justify-content: flex-end;
 }
 
-.llama-settings-row input {
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-1) var(--sp-2);
-	font-size: var(--fs-sm);
-	color: var(--app-fg);
-	outline: none;
-	font-family: var(--font-mono);
-	transition: border-color var(--dur) var(--ease);
-}
-
-.llama-settings-row input::placeholder {
-	color: var(--app-muted);
-}
-
-.llama-settings-row input:focus {
-	border-color: var(--link);
-}
-
-.llama-settings-row .llama-url-input {
-	flex: 1 1 150px;
-	min-width: 130px;
-}
-
-.llama-settings-row .llama-key-input {
-	flex: 1 1 110px;
-	min-width: 100px;
-}
-
-.llama-settings-row .btn {
-	display: inline-flex;
+.llama-key-wrap {
+	display: flex;
 	align-items: center;
 	gap: 6px;
-	flex-shrink: 0;
 }
 
 /* ---- trust (settings page) ---- */
@@ -594,19 +548,9 @@
 
 .llama-load-row {
 	display: flex;
+	align-items: center;
 	gap: 8px;
 	margin-bottom: 8px;
-}
-
-.llama-load-row input {
-	flex: 1;
-}
-
-.llama-load-row .btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	flex-shrink: 0;
 }
 
 /* ---- extensions reload button ---- */
@@ -702,21 +646,6 @@
 	width: min(640px, calc(100vw - 40px));
 	max-height: calc(100vh - 160px);
 	overflow-y: auto;
-}
-
-.custom-provider-dialog select {
-	width: 100%;
-	background: var(--input-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-3);
-	font-size: var(--fs-sm);
-	outline: none;
-	color: inherit;
-}
-
-.custom-provider-dialog select:focus {
-	border-color: var(--app-muted);
 }
 
 .cp-field {

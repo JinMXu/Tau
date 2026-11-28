@@ -210,29 +210,6 @@
 	color: var(--text-3);
 }
 
-.send-mode {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	background: var(--hover);
-	border-radius: var(--r-md);
-	padding: 2px;
-}
-
-.mode-btn {
-	padding: 3px 8px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-xs);
-	color: var(--text-2);
-	white-space: nowrap;
-}
-
-.mode-btn.active {
-	background: var(--card-bg);
-	color: var(--text-1);
-	box-shadow: var(--shadow-1);
-}
-
 .attachment-strip {
 	display: flex;
 	flex-wrap: wrap;

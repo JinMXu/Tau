@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
+import { Input } from "./motion/input";
 
 export interface ExtensionRequest {
 	id: string;
@@ -11,6 +13,11 @@ export interface ExtensionRequest {
 	placeholder?: string;
 	prefill?: string;
 }
+
+const INPUT_CLS = {
+	field: "h-9 rounded-lg bg-input",
+	input: "text-[13px] leading-5",
+};
 
 export function ExtensionDialog({
 	request,
@@ -35,9 +42,6 @@ export function ExtensionDialog({
 
 	const respond = (payload: Record<string, unknown>) => onRespond(request.id, payload);
 
-	// Dismissing (Escape or the Cancel button) must answer the request —
-	// pi blocks on it — so it maps to the same payload the Cancel button
-	// sends, not to a no-op.
 	const cancel = () =>
 		respond(request.method === "confirm" ? { confirmed: false } : { cancelled: true });
 
@@ -57,22 +61,25 @@ export function ExtensionDialog({
 			{request.method === "select" && (
 				<div className="extension-options">
 					{(request.options ?? []).map((option) => (
-						<button
+						<Button
 							key={option}
-							className="extension-option"
+							variant="secondary"
+							size="sm"
+							className="w-full justify-start rounded-lg"
 							onClick={() => respond({ value: option })}
 						>
 							{option}
-						</button>
+						</Button>
 					))}
 				</div>
 			)}
 			{request.method === "input" && (
-				<input
+				<Input
 					ref={inputRef}
 					value={value}
 					placeholder={request.placeholder}
-					onChange={(e) => setValue(e.target.value)}
+					classNames={INPUT_CLS}
+					onChange={setValue}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") respond({ value });
 					}}
@@ -95,25 +102,29 @@ export function ExtensionDialog({
 				/>
 			)}
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={cancel}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={cancel}>
 					{t.extension.cancel}
-				</button>
+				</Button>
 				{(request.method === "confirm" || request.method === "editor") && (
-					<button
-						className="btn primary"
+					<Button
+						variant="primary"
+						size="sm"
+						className="rounded-lg"
 						onClick={() => respond(request.method === "confirm" ? { confirmed: true } : { value })}
 					>
 						{t.extension.ok}
-					</button>
+					</Button>
 				)}
 				{request.method === "input" && (
-					<button
-						className="btn primary"
+					<Button
+						variant="primary"
+						size="sm"
+						className="rounded-lg"
 						disabled={!value.trim()}
 						onClick={() => respond({ value })}
 					>
 						{t.extension.ok}
-					</button>
+					</Button>
 				)}
 			</div>
 		</Modal>

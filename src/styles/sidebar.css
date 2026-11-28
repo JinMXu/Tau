@@ -206,17 +206,6 @@
 	transition: opacity var(--dur) var(--ease);
 }
 
-/* spinning indicator shown while the session's task is running */
-.session-spinner {
-	width: 12px;
-	height: 12px;
-	flex-shrink: 0;
-	border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
-	border-top-color: var(--accent);
-	border-radius: 50%;
-	animation: spin 0.9s linear infinite;
-}
-
 /* optimistic entry for a brand-new task that hasn't been saved to disk yet */
 .session-row.pending {
 	cursor: default;

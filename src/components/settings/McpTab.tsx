@@ -11,6 +11,7 @@ import {
 } from "../../pi";
 import { McpServerDialog } from "../McpServerDialog";
 import { IconActionButton } from "../motion/button";
+import { Input } from "../motion/input";
 import { Switch } from "../motion/switch";
 import { ScopeSelect } from "../ScopeSelect";
 import { invalidateExtensionCache } from "./ExtensionsTab";
@@ -191,12 +192,13 @@ export function McpTab({
 					t={t}
 					onChange={setMcpScopeSel}
 				/>
-				<input
-					className="mcp-search"
+				<Input
+					className="flex-1 min-w-0"
+					classNames={{ field: "h-8" }}
 					value={mcpQuery}
 					placeholder={t.settings.mcpSearchPlaceholder}
 					spellCheck={false}
-					onChange={(e) => setMcpQuery(e.target.value)}
+					onChange={setMcpQuery}
 				/>
 			</div>
 
@@ -235,16 +237,15 @@ export function McpTab({
 											>
 												{t.settings.editProvider}
 											</Btn>
-											<button
-												className={`btn small ${
-													mcpConfirmDelete === entry.name ? "danger" : "secondary"
-												}`}
+											<Btn
+												kind={mcpConfirmDelete === entry.name ? "danger" : "secondary"}
+												small
 												onClick={() => void deleteMcpServer(entry)}
 											>
 												{mcpConfirmDelete === entry.name
 													? t.settings.deleteProviderConfirm
 													: t.settings.deleteProvider}
-											</button>
+											</Btn>
 										</>
 									)}
 									<Switch

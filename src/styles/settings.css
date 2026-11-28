@@ -501,23 +501,6 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	gap: var(--sp-2);
 }
 
-.settings-loading::before {
-	content: "";
-	width: 12px;
-	height: 12px;
-	border-radius: 50%;
-	border: 2px solid var(--app-border);
-	border-top-color: var(--accent);
-	animation: settings-spin 0.8s linear infinite;
-	flex-shrink: 0;
-}
-
-@keyframes settings-spin {
-	to {
-		transform: rotate(360deg);
-	}
-}
-
 .archived-list {
 	list-style: none;
 	margin: 0;
@@ -573,32 +556,8 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	margin-bottom: var(--sp-4);
 }
 
-.archived-search {
-	flex: 1;
-	min-width: 0;
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	background: var(--hover);
-	/* Transparent border so its box height matches the bordered dropdowns. */
-	border: 1px solid transparent;
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-3);
-	color: var(--app-muted);
-}
-
 .archived-toolbar .mcp-scope-btn {
 	padding: var(--sp-2) var(--sp-3);
-}
-
-.archived-search input {
-	flex: 1;
-	min-width: 0;
-	background: none;
-	border: none;
-	outline: none;
-	color: var(--app-fg);
-	font-size: var(--fs-sm);
 }
 
 .archived-delete-all {
@@ -643,40 +602,6 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	flex-shrink: 0;
 }
 
-.archived-group-dropdown {
-	position: absolute;
-	top: calc(100% + 6px);
-	right: 0;
-	z-index: 30;
-	min-width: 190px;
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	box-shadow: var(--shadow-2);
-	border-radius: var(--r-md);
-	padding: var(--sp-1);
-}
-
-.archived-group-dropdown-item {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: var(--sp-2) var(--sp-3);
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--app-fg);
-	text-align: left;
-	white-space: nowrap;
-}
-
-.archived-group-dropdown-item:hover {
-	background: var(--hover);
-}
-
-.archived-group-dropdown-item.danger {
-	color: var(--err);
-}
-
 .archived-title {
 	background: none;
 	padding: 0;
@@ -686,19 +611,5 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 
 .archived-title:hover {
 	text-decoration: underline;
-}
-
-.archived-unarchive {
-	flex-shrink: 0;
-	padding: var(--sp-1) var(--sp-3);
-	border-radius: var(--r-md);
-	background: var(--active);
-	font-size: var(--fs-xs);
-	color: var(--app-fg);
-	white-space: nowrap;
-}
-
-.archived-unarchive:hover {
-	filter: brightness(1.08);
 }
 

@@ -1,5 +1,6 @@
 import type { MessageCatalog } from "../i18n";
 import { Modal } from "./Modal";
+import { Button } from "./motion/button";
 
 export interface ConfirmState {
 	title: string;
@@ -10,7 +11,7 @@ export interface ConfirmState {
 
 /**
  * Shared destructive-action confirmation (delete session, purge, remove
- * project, …). Extracted from App.tsx.
+ * project, …).
  *
  * Focus starts on the dialog panel rather than on a button, so a stray Enter
  * cannot trigger the danger action — the user has to Tab (or click) to it
@@ -36,11 +37,13 @@ export function ConfirmDialog({
 		>
 			<p className="extension-message">{state.body}</p>
 			<div className="extension-dialog-actions">
-				<button className="btn secondary" onClick={onClose}>
+				<Button variant="secondary" size="sm" className="rounded-lg" onClick={onClose}>
 					{t.app.cancel}
-				</button>
-				<button
-					className="btn danger"
+				</Button>
+				<Button
+					variant="primary"
+					size="sm"
+					className="rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90"
 					onClick={() => {
 						const fn = state.onConfirm;
 						onClose();
@@ -48,7 +51,7 @@ export function ConfirmDialog({
 					}}
 				>
 					{state.confirmLabel ?? t.app.confirm}
-				</button>
+				</Button>
 			</div>
 		</Modal>
 	);
