@@ -1,8 +1,17 @@
-import { memo, useId, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { memo, useId, useMemo, useState } from "react";
+import {
+	ChevronDown,
+	FilePenLine,
+	FileText,
+	FolderSearch,
+	Search,
+	SquareTerminal,
+	Wrench,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { Block } from "../chat-types";
 import type { MessageCatalog } from "../i18n";
+import { AgentActivity, type AgentActivityItem } from "./agents/agent-activity";
 import { AgentDisclosure } from "./agents/agent-disclosure";
 import { ToolResult, ToolResultOutput } from "./agents/tool-result";
 import { SPRING_SWAP } from "@/lib/ease";
@@ -48,6 +57,25 @@ function summarizeArgs(args: string): string {
 
 const displayName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
+function toolIcon(name: string) {
+	const key = name.toLowerCase();
+	if (key === "read") return <FileText className="size-3.5" />;
+	if (key === "edit" || key === "write" || key.includes("apply") || key.includes("patch")) {
+		return <FilePenLine className="size-3.5" />;
+	}
+	if (key.startsWith("grep") || key.startsWith("search")) return <Search className="size-3.5" />;
+	if (
+		key.startsWith("ls") ||
+		key.startsWith("glob") ||
+		key.startsWith("find") ||
+		key.startsWith("tree")
+	) {
+		return <FolderSearch className="size-3.5" />;
+	}
+	if (/bash|command|exec|shell|^cmd$/i.test(key)) return <SquareTerminal className="size-3.5" />;
+	return <Wrench className="size-3.5" />;
+}
+
 export const ToolCard = memo(function ToolCard({
 	block,
 	result,
@@ -84,8 +112,11 @@ export const ToolCard = memo(function ToolCard({
 		<ToolResult
 			tool={displayName(block.name)}
 			title={summary}
+			icon={toolIcon(block.name)}
 			status={running ? "running" : error ? "error" : "success"}
 			kind={/bash|command|exec|shell/i.test(block.name) ? "terminal" : "custom"}
+			compact
+			autoToggleOnRun={false}
 			defaultOpen={false}
 			maxHeight={260}
 			copyText={output || undefined}
@@ -117,42 +148,82 @@ export const ToolCard = memo(function ToolCard({
 
 export const ThinkingBlock = memo(function ThinkingBlock({
 	text,
+	streaming = false,
+	nested = false,
 	t,
 }: {
 	text: string;
+	streaming?: boolean;
+	/** When rendered inside a mixed MetaGroup's AgentActivity, use lightweight
+	 *  AgentDisclosure instead of nesting a second AgentActivity viewport. */
+	nested?: boolean;
 	t: MessageCatalog;
 }) {
 	const [open, setOpen] = useState(false);
 	const reduce = useReducedMotion() ?? false;
 	const baseId = useId();
-	const triggerId = `${baseId}-trigger`;
-	const contentId = `${baseId}-content`;
+	const items = useMemo<AgentActivityItem[]>(() => {
+		if (nested) return [];
+		const paragraphs = text
+			.split(/\n{2,}/)
+			.map((p) => p.trim())
+			.filter(Boolean);
+		if (paragraphs.length === 0) {
+			return [{ id: "thinking-0", type: "text", content: text }];
+		}
+		return paragraphs.map((content, index) => ({
+			id: `thinking-${index}`,
+			type: "text" as const,
+			content: <span className="whitespace-pre-wrap text-xs leading-relaxed">{content}</span>,
+		}));
+	}, [nested, text]);
+
+	if (nested) {
+		const triggerId = `${baseId}-trigger`;
+		const contentId = `${baseId}-content`;
+		return (
+			<div className="think-row">
+				<button
+					id={triggerId}
+					type="button"
+					aria-expanded={open}
+					aria-controls={contentId}
+					onClick={() => setOpen((v) => !v)}
+					className="group flex items-center gap-1.5 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+				>
+					<span>{t.chat.thinking}</span>
+					<motion.span
+						aria-hidden="true"
+						animate={{ rotate: open ? 180 : 0 }}
+						transition={reduce ? { duration: 0 } : SPRING_SWAP}
+						className="flex text-muted-foreground/55 transition-colors group-hover:text-muted-foreground"
+					>
+						<ChevronDown className="size-3" />
+					</motion.span>
+				</button>
+				<AgentDisclosure id={contentId} role="region" aria-labelledby={triggerId} open={open}>
+					<div className="mt-1 border-l-2 border-border/70 pl-2.5 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
+						{text}
+					</div>
+				</AgentDisclosure>
+			</div>
+		);
+	}
 
 	return (
 		<div className="think-row">
-			<button
-				id={triggerId}
-				type="button"
-				aria-expanded={open}
-				aria-controls={contentId}
-				onClick={() => setOpen((v) => !v)}
-				className="group flex items-center gap-1.5 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-			>
-				<span className="think-row-label">{t.chat.thinking}</span>
-				<motion.span
-					aria-hidden="true"
-					animate={{ rotate: open ? 180 : 0 }}
-					transition={reduce ? { duration: 0 } : SPRING_SWAP}
-					className="flex text-muted-foreground/55 transition-colors group-hover:text-muted-foreground"
-				>
-					<ChevronDown className="size-3" />
-				</motion.span>
-			</button>
-			<AgentDisclosure id={contentId} role="region" aria-labelledby={triggerId} open={open}>
-				<div className="mt-1.5 border-l-2 border-border/80 pl-3 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
-					{text}
-				</div>
-			</AgentDisclosure>
+			<AgentActivity
+				items={items}
+				contentType="text"
+				status={streaming ? "working" : "complete"}
+				activeLabel={t.chat.metaThinking}
+				summary={t.chat.thinking}
+				defaultOpen={false}
+				collapseOnComplete
+				maxHeight={180}
+				className="text-xs"
+				contentClassName="border-l-2 border-border/70 pl-2.5 py-1"
+			/>
 		</div>
 	);
 });

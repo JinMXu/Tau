@@ -740,6 +740,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 				<div className="chat-col">
 					<MessageScroller
 						viewportRef={scrollerRef}
+						resetKey={session?.path ?? messages[0]?.id ?? "empty"}
 						busy={working || streaming}
 						navigation={listWindowing ? undefined : "rail"}
 						followOutput

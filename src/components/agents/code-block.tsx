@@ -50,6 +50,8 @@ export interface CodeBlockProps {
   wrap?: boolean;
   /** Shows the copy button. Default: true */
   copyable?: boolean;
+  /** Whether to show the green Ready status badge after streaming finishes. Default: true */
+  showReadyBadge?: boolean;
   /** Runs in place of the clipboard write when copy is pressed. Shows the copy button. */
   onCopy?: () => void | Promise<void>;
   /** Classes merged onto the root element. */
@@ -68,6 +70,7 @@ export function CodeBlock({
   maxHeight = 280,
   wrap = false,
   copyable = true,
+  showReadyBadge = true,
   onCopy,
   className,
   labels,
@@ -105,7 +108,10 @@ export function CodeBlock({
       }
     });
     return () => cancelAnimationFrame(frame);
-  });
+  }, [code, reduce, streaming]);
+
+  const showLanguageLabel = Boolean(language && language !== "text");
+  const showStatusBadge = streaming || showReadyBadge;
 
   return (
     <div
@@ -116,7 +122,7 @@ export function CodeBlock({
         className,
       )}
     >
-      <div className="flex h-10 items-center gap-2.5 px-3">
+      <div className="flex h-9 items-center gap-2 px-3">
         <FileCode2
           aria-hidden="true"
           className="size-3.5 shrink-0 text-muted-foreground/70"
@@ -126,28 +132,32 @@ export function CodeBlock({
             {filename}
           </span>
         ) : null}
-        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/55">
-          {language}
-        </span>
-        <span
-          className={cn(
-            "ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
-            streaming
-              ? "text-blue-600 dark:text-blue-400"
-              : "text-emerald-600 dark:text-emerald-400",
-          )}
-        >
-          <IconSwap id={streaming ? "writing" : "ready"}>
-            {streaming ? (
-              <LoaderCircle className={cn("size-3", !reduce && "animate-spin")} />
-            ) : (
-              <Check className="size-3" />
+        {showLanguageLabel ? (
+          <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/65">
+            {language}
+          </span>
+        ) : null}
+        {showStatusBadge ? (
+          <span
+            className={cn(
+              "ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
+              streaming
+                ? "text-blue-600 dark:text-blue-400"
+                : "text-emerald-600 dark:text-emerald-400",
             )}
-          </IconSwap>
-          <ActionSwapRollText value={status}>
-            {streaming ? t("writing") : t("ready")}
-          </ActionSwapRollText>
-        </span>
+          >
+            <IconSwap id={streaming ? "writing" : "ready"}>
+              {streaming ? (
+                <LoaderCircle className={cn("size-3", !reduce && "animate-spin")} />
+              ) : (
+                <Check className="size-3" />
+              )}
+            </IconSwap>
+            <ActionSwapRollText value={status}>
+              {streaming ? t("writing") : t("ready")}
+            </ActionSwapRollText>
+          </span>
+        ) : null}
         {copyable || onCopy ? (
           <Tooltip content={copied ? t("copied") : t("copy")} side="top">
             <motion.button
@@ -156,7 +166,10 @@ export function CodeBlock({
               onClick={handleCopy}
               whileTap={reduce ? undefined : { scale: 0.95 }}
               transition={SPRING_PRESS}
-              className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                !showStatusBadge && "ml-auto",
+              )}
             >
               <IconSwap id={copied ? "copied" : "copy"}>
                 {copied ? (

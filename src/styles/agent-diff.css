@@ -48,8 +48,6 @@ html[data-theme="dark"] {
 	flex-direction: column;
 	gap: 4px;
 	min-width: 0;
-	/* percho -mb-4: folded rows keep an 8px visual gap to the following text */
-	margin-bottom: calc(0.5rem - var(--chat-spacing));
 }
 
 .meta-head {
@@ -98,7 +96,7 @@ html[data-theme="dark"] {
 }
 
 .meta-seg::after {
-	content: "路";
+	content: "\00b7";
 	margin-left: 10px;
 	color: var(--text-3);
 }
@@ -375,7 +373,6 @@ html[data-theme="dark"] {
 	flex-direction: column;
 	gap: 2px;
 	min-width: 0;
-	margin-top: -6px;
 }
 
 .turn-diff-plain {

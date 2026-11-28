@@ -710,12 +710,10 @@ html[data-platform="macos"] .collapsed-actions-bar {
      路 姝ｆ枃鑷韩鐨勬贰鍏ョ敱 markstream 鐨勮妭鐐圭骇 fade / text-delta fade 璐熻矗
        锛坧ercho 瀵规鏂囧潡鍚屾牱娌℃湁杩欑被鍏ュ満鍔ㄧ敾锛夈€?
    鐢ㄦ埛姘旀场鐨勭被涓嶄細缈昏浆锛屾墍浠ュ彲浠ュ畨鍏ㄤ繚鐣欍€?*/
-.think-row,
 .tool-card,
 .tool-io-card,
 .tool-diffs,
-.msg-error,
-.message.user .text-block {
+.msg-error {
 	animation: dsh-block-in 0.18s var(--dsh-ease);
 }
 

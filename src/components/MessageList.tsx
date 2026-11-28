@@ -13,8 +13,11 @@ import { Check, Copy, RotateCcw } from "lucide-react";
 import type { AutoRetryState, Block, ChatMessage } from "../chat-types";
 import type { SubagentRun } from "../pi";
 import type { MessageCatalog } from "../i18n";
-import { BranchIcon, SparkleIcon } from "../icons";
+import { BranchIcon } from "../icons";
+import { AgentActivity, type AgentActivityItem, type AgentStepStatus } from "./agents/agent-activity";
 import { IconSwap } from "./agents/icon-swap";
+import { AgentProgress } from "./agents/loading-states/agent-progress";
+import { ReasoningText } from "./agents/loading-states/reasoning-text";
 import { ThinkingShimmer } from "./agents/loading-states/thinking-shimmer";
 import {
 	Message,
@@ -59,7 +62,7 @@ import { Markdown } from "./Markdown";
  * right away. `resetKey` change (session switch) resets instantly without
  * leaking the previous session's pending timer.
  */
-const HYSTERESIS_MS = 1500;
+const HYSTERESIS_MS = 250;
 
 function useShownWorking(working: boolean, endImmediately: boolean, resetKey?: number): boolean {
 	const [shown, setShown] = useState(working);
@@ -104,49 +107,83 @@ function useShownWorking(working: boolean, endImmediately: boolean, resetKey?: n
 	return shown;
 }
 
+function mapSubagentStepStatus(status: string): AgentStepStatus {
+	const s = (status || "").toLowerCase();
+	if (s === "done" || s === "completed" || s === "complete" || s === "success") return "complete";
+	if (s === "pending" || s === "queued" || s === "waiting") return "pending";
+	return "active";
+}
+
 /**
- * Live panel for in-flight pi-subagents runs (the extension publishes run
- * state to status.json; the backend polls it). Rendered at the end of the
- * chat column so the user can see what a detached/background subagent is
- * doing — per-step status, latest tool call and turn/tool counts — instead
- * of staring at a static "running" tool card for minutes.
+ * Live panel for in-flight pi-subagents runs rendered via beUI's AgentActivity
+ * (native `step` rows) + AgentProgress (dot-matrix glyph + live elapsed timer).
  */
 export function SubagentLivePanel({ runs, t }: { runs: SubagentRun[]; t: MessageCatalog }) {
 	const statusLabels = t.chat.subagentStatus as Record<string, string>;
 	return (
-		<div className="subagent-live" role="status" aria-live="polite">
-			{runs.map((run) => (
-				<div className="subagent-run" key={run.runId}>
-					<div className="subagent-run-head">
-						<SparkleIcon size={12} />
-						<span className="subagent-run-title">{t.chat.subagents}</span>
-						{run.mode && <span className="subagent-run-mode">{run.mode}</span>}
-					</div>
-					{run.steps.map((s, i) => (
-						<div className="subagent-step" key={`${s.label}-${i}`}>
-							<span className={`subagent-dot ${s.status || "running"}`} />
-							<span className="subagent-step-label">
-								{s.label || s.agent}
-								{s.agent && s.label && s.agent !== s.label ? (
-									<span className="subagent-step-agent"> ({s.agent})</span>
+		<div className="subagent-live space-y-2" role="status" aria-live="polite">
+			{runs.map((run) => {
+				const initialSeconds = run.startedAt
+					? Math.max(0, (Date.now() - run.startedAt) / 1000)
+					: 0;
+				const headerLabel = run.mode ? `${t.chat.subagents} · ${run.mode}` : t.chat.subagents;
+				const items: AgentActivityItem[] = run.steps.map((s, i) => {
+					const title = s.label || s.agent;
+					const agentSuffix =
+						s.agent && s.label && s.agent !== s.label ? ` (${s.agent})` : "";
+					const counts =
+						s.turnCount > 0 || s.toolCount > 0
+							? `${s.turnCount} ${t.chat.subagentTurns} · ${s.toolCount} ${t.chat.subagentTools}`
+							: statusLabels[s.status] ?? s.status;
+					return {
+						id: `${run.runId}-${s.label}-${i}`,
+						type: "step",
+						status: mapSubagentStepStatus(s.status),
+						label: (
+							<span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+								<span className="font-medium text-foreground/90">
+									{title}
+									{agentSuffix ? (
+										<span className="font-normal text-muted-foreground">{agentSuffix}</span>
+									) : null}
+								</span>
+								{s.lastTool ? (
+									<span
+										className="truncate font-mono text-[11px] text-muted-foreground/75"
+										title={s.lastToolArgs ?? ""}
+									>
+										{s.lastTool}
+										{s.lastToolArgs ? `: ${s.lastToolArgs}` : ""}
+									</span>
 								) : null}
 							</span>
-							<span className="subagent-step-status">{statusLabels[s.status] ?? s.status}</span>
-							{(s.turnCount > 0 || s.toolCount > 0) && (
-								<span className="subagent-step-counts">
-									{s.turnCount} {t.chat.subagentTurns} · {s.toolCount} {t.chat.subagentTools}
-								</span>
+						),
+						meta: <span className="text-[11px] tabular-nums">{counts}</span>,
+					};
+				});
+				return (
+					<div
+						className="rounded-xl border border-border/75 bg-card/60 px-3 py-2"
+						key={run.runId}
+					>
+						<AgentActivity
+							items={items}
+							contentType="step"
+							status="working"
+							maxHeight={220}
+							className="text-xs"
+							renderWorkingStatus={() => (
+								<AgentProgress
+									label={headerLabel}
+									initialSeconds={initialSeconds}
+									running
+									className="gap-2 text-xs"
+								/>
 							)}
-							{s.lastTool && (
-								<span className="subagent-step-activity" title={s.lastToolArgs ?? ""}>
-									{s.lastTool}
-									{s.lastToolArgs ? `: ${s.lastToolArgs}` : ""}
-								</span>
-							)}
-						</div>
-					))}
-				</div>
-			))}
+						/>
+					</div>
+				);
+			})}
 		</div>
 	);
 }
@@ -518,10 +555,38 @@ interface RowWindow {
  * live header, so the hand-off is seamless. Announced politely (like the
  * auto-retry / subagent panels) so the first-token wait isn't silent for
  * screen readers. */
-const GapLiveChip = memo(function GapLiveChip({ label }: { label: string }) {
+const GAP_PHRASES_ZH_THINKING = ["思考中", "理解需求", "分析上下文", "组织思路"];
+const GAP_PHRASES_ZH_WORKING = ["处理中", "推进任务", "整理上下文", "准备下一步"];
+const GAP_PHRASES_EN_THINKING = [
+	"Thinking",
+	"Reading the context",
+	"Connecting the details",
+	"Forming a response",
+];
+const GAP_PHRASES_EN_WORKING = ["Working", "Processing context", "Preparing next step"];
+
+const GapLiveChip = memo(function GapLiveChip({
+	mode,
+	isZh,
+}: {
+	mode: "thinking" | "working";
+	isZh: boolean;
+}) {
+	const phrases = isZh
+		? mode === "thinking"
+			? GAP_PHRASES_ZH_THINKING
+			: GAP_PHRASES_ZH_WORKING
+		: mode === "thinking"
+			? GAP_PHRASES_EN_THINKING
+			: GAP_PHRASES_EN_WORKING;
 	return (
 		<div className="meta-group live py-1" role="status" aria-live="polite">
-			<ThinkingShimmer className="text-xs">{label}</ThinkingShimmer>
+			<ReasoningText
+				variant="swap"
+				phrases={phrases}
+				interval={2200}
+				className="text-xs"
+			/>
 		</div>
 	);
 });
@@ -1033,22 +1098,35 @@ export const MessageList = memo(function MessageList({
 		return null;
 	}, [all, streaming, working]);
 
-	// Live wait chip: shown while the run is live but NOTHING is producing
-	// output right now — the first-token wait (the last message is still the
-	// user's own) and mid-run pauses (LLM request in flight after tool
-	// results, long tool executions) that otherwise read as dead air: the
-	// transcript looks finished, then output "resumes by itself". Once any
-	// entry runs again — or the final answer text streams, which ends the
-	// live shell via `endImmediately` — it disappears. The auto-retry chip
-	// takes precedence during retry backoff windows.
+	// Codex-style continuous live group: while the turn is running (and not in
+	// auto-retry backoff or streaming visible answer text), if the trailing
+	// content row before the turn footer is a MetaGroup, keep THAT group
+	// continuously live across tool-execution and LLM-thinking pauses. It folds
+	// ONCE when text starts or the turn ends, instead of snapping shut and
+	// popping back open between every tool call.
+	let liveGroupRowIndex = -1;
+	if (shownWorking && !textStreaming && !autoRetry) {
+		for (let idx = rows.length - 1; idx >= 0; idx--) {
+			const r = rows[idx];
+			if (r.kind === "turn") continue;
+			if (r.kind === "group") liveGroupRowIndex = idx;
+			break;
+		}
+	}
+
+	// Live wait chip: shown while the run is live and NOTHING is visibly
+	// streaming or running (no trailing live group, no streaming answer text).
 	const gapLive =
 		shownWorking &&
+		!textStreaming &&
 		!autoRetry &&
+		liveGroupRowIndex === -1 &&
 		!rows.some((r) => r.kind === "group" && r.entries.some((e) => e.running));
 	// First-token wait (nothing but the user's own message so far) reads as
-	// "Thinking"; any other contentless window reads as "Working".
-	const gapLabel =
-		all.length > 0 && all[all.length - 1].role === "user" ? t.chat.metaThinking : t.chat.metaWorking;
+	// "thinking"; any other contentless window reads as "working".
+	const gapMode: "thinking" | "working" =
+		all.length > 0 && all[all.length - 1].role === "user" ? "thinking" : "working";
+	const isZh = t.app.close === "关闭";
 	// The last assistant message carrying text — the ONLY one that gets
 	// actions (percho showActions = turn-final text id): intermediate
 	// narration between tool bursts renders bare; the turn's final answer
@@ -1083,7 +1161,7 @@ export const MessageList = memo(function MessageList({
 					const gapChip =
 						gapLive && i === rows.length - 1 ? (
 							<div data-gap-chip="">
-								<GapLiveChip label={gapLabel} />
+								<GapLiveChip mode={gapMode} isZh={isZh} />
 							</div>
 						) : null;
 					return (
@@ -1107,7 +1185,10 @@ export const MessageList = memo(function MessageList({
 						<MetaGroup
 							key={row.key}
 							entries={row.entries}
-							live={shownWorking && row.entries.some((e) => e.running)}
+							live={
+								i === liveGroupRowIndex ||
+								(shownWorking && row.entries.some((e) => e.running))
+							}
 							t={t}
 						/>
 					);
@@ -1142,7 +1223,7 @@ export const MessageList = memo(function MessageList({
 			{autoRetry && <AutoRetryChip state={autoRetry} t={t} />}
 			{/* Fallback: same chip when the list ends without a turn row. */}
 			{!autoRetry && gapLive && (rows.length === 0 || rows[rows.length - 1].kind !== "turn") && (
-				<GapLiveChip label={gapLabel} />
+				<GapLiveChip mode={gapMode} isZh={isZh} />
 			)}
 		</MessageGroup>
 	);

@@ -218,9 +218,15 @@ export function ResourceRow({
       data-drop={dropPosition ?? undefined}
       data-dragging={isDragging || undefined}
       onFocus={onFocus}
-      onKeyDown={onKeyDown}
+      onKeyDown={(event) => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        onKeyDown(event);
+      }}
       onClick={(event) => {
+        // React synthetic events bubble from portaled popovers back up the
+        // component tree to this row; ignore anything outside the row's DOM.
         if (
+          !event.currentTarget.contains(event.target as Node) ||
           event.defaultPrevented ||
           draggedRef.current ||
           renaming ||
@@ -231,6 +237,7 @@ export function ResourceRow({
         else onSelect();
       }}
       onDoubleClick={(event) => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (acceptsChildren || !canRename) return;
         event.preventDefault();
         onRenameStart();
@@ -346,7 +353,14 @@ export function ResourceRow({
             sideOffset={6}
             className={cn("w-44 p-1.5", menuClassName)}
           >
-            <div data-sidebar-resource-menu={row.item.id}>{menu}</div>
+            <div
+              data-sidebar-resource-menu={row.item.id}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              {menu}
+            </div>
           </MorphPopoverContent>
         </MorphPopover>
       ) : null}

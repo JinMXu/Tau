@@ -124,6 +124,29 @@
 }
 
 :root {
+	/* Direct shadcn semantic variable aliases — mirrors @theme inline so raw
+	   var(--foreground) / var(--muted-foreground) references inside gradients
+	   (e.g. TextShimmer / ReasoningText) resolve cleanly across all themes. */
+	--background: var(--panel-bg);
+	--foreground: var(--app-fg);
+	--card: var(--card-bg);
+	--card-foreground: var(--app-fg);
+	--popover: var(--menu-bg);
+	--popover-foreground: var(--app-fg);
+	--primary: var(--accent);
+	--primary-foreground: var(--accent-fg);
+	--secondary: var(--tool-bg);
+	--secondary-foreground: var(--app-fg);
+	--muted: var(--active);
+	--muted-foreground: var(--app-muted);
+	--accent-surface: var(--hover);
+	--accent-foreground: var(--app-fg);
+	--destructive: var(--err);
+	--destructive-foreground: #ffffff;
+	--border: var(--app-border);
+	--input: var(--input-bg);
+	--ring: var(--accent);
+
 	--border-strong: oklch(15% 0 0 / 0.12);
 	--neon: oklch(80% 0.22 145);
 	--success: oklch(70% 0.18 155);
@@ -132,6 +155,21 @@
 	--glass-border: oklch(15% 0 0 / 0.08);
 	--glass-strong-bg: rgb(255 255 255 / 0.7);
 	--glass-thin-bg: rgb(255 255 255 / 0.45);
+}
+
+@keyframes beui-text-shimmer {
+	from {
+		background-position: 200% 0;
+	}
+	to {
+		background-position: -200% 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.beui-text-shimmer {
+		animation: none !important;
+	}
 }
 
 [data-theme="dark"],

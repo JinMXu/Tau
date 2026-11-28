@@ -123,6 +123,8 @@ export interface MessageScrollerProps extends ComponentPropsWithRef<"div"> {
   label?: string;
   /** Marks the transcript as waiting for more streamed content. */
   busy?: boolean;
+  /** Changing this key (e.g. switching sessions) resets follow-to-bottom and jumps to the latest message. */
+  resetKey?: string | number | null;
   /** Adds a compact rail for navigating between rendered Message rows. */
   navigation?: "rail";
   /** Shows a button back to the latest message once the reader scrolls up. Default true. */
@@ -158,6 +160,7 @@ export function MessageScroller({
   onFollowChange,
   label,
   busy,
+  resetKey,
   navigation,
   jumpButton = true,
   navigationLabel,
@@ -370,7 +373,7 @@ export function MessageScroller({
       if (!viewport) return;
 
       programmaticScrollRef.current = true;
-      if (typeof viewport.scrollTo === "function") {
+      if (behavior === "smooth" && typeof viewport.scrollTo === "function") {
         viewport.scrollTo({ top: viewport.scrollHeight, behavior });
       } else {
         viewport.scrollTop = viewport.scrollHeight;
@@ -387,22 +390,27 @@ export function MessageScroller({
     const distance =
       viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
     setFollowing(distance <= followThreshold);
-    updateActiveRailItem();
-  }, [followThreshold, setFollowing, updateActiveRailItem]);
+    if (!busy) updateActiveRailItem();
+  }, [busy, followThreshold, setFollowing, updateActiveRailItem]);
 
   const leaveLiveEdge = useCallback(() => {
     programmaticScrollRef.current = false;
   }, []);
 
+  // Reset follow state and snap to bottom whenever the session changes.
   useLayoutEffect(() => {
     followingRef.current = followOutput;
+    setAtLiveEdge(true);
     if (!followOutput) return;
 
-    frameRef.current = requestAnimationFrame(() => scrollToEnd("auto"));
+    frameRef.current = requestAnimationFrame(() => {
+      scrollToEnd("auto");
+      scheduleRailSync();
+    });
     return () => {
       if (frameRef.current) cancelAnimationFrame(frameRef.current);
     };
-  }, [followOutput, scrollToEnd]);
+  }, [followOutput, resetKey, scheduleRailSync, scrollToEnd]);
 
   useEffect(() => {
     const content = contentRef.current;
@@ -410,7 +418,7 @@ export function MessageScroller({
 
     let raf = 0;
     const observer = new ResizeObserver(() => {
-      scheduleRailSync();
+      if (!busy) scheduleRailSync();
       if (!followOutput || !followingRef.current) return;
       if (raf) return;
       raf = requestAnimationFrame(() => {
@@ -436,32 +444,34 @@ export function MessageScroller({
       return;
     }
 
+    // Pause PreviewRail DOM scanning during active token streaming so we never
+    // trigger per-token querySelectorAll/getBoundingClientRect layout thrash.
+    if (busy) return;
+
     const content = contentRef.current;
     const viewport = viewportRef.current;
     if (!content || !viewport) return;
 
     scheduleRailSync();
+    // Observe only direct message list additions/removals (not subtree text deltas).
+    const listRoot = content.querySelector('[data-slot="message-group"]') ?? content;
     const mutationObserver =
       typeof MutationObserver === "undefined"
         ? null
         : new MutationObserver(scheduleRailSync);
-    mutationObserver?.observe(content, {
-      childList: true,
-      subtree: true,
-    });
+    mutationObserver?.observe(listRoot, { childList: true });
 
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(scheduleRailSync);
-    resizeObserver?.observe(content);
     resizeObserver?.observe(viewport);
 
     return () => {
       mutationObserver?.disconnect();
       resizeObserver?.disconnect();
     };
-  }, [navigation, scheduleRailSync]);
+  }, [busy, navigation, resetKey, scheduleRailSync]);
 
   useEffect(
     () => () => {
@@ -550,9 +560,6 @@ export function MessageScroller({
     >
       <div
         ref={contentRef}
-        role="log"
-        aria-live="polite"
-        aria-relevant="additions text"
         aria-busy={busy}
         className={contentClassName}
         {...contentProps}

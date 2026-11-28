@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { AgentActivityMessages } from "./messages";
 
 export type AgentActivityStatus = "working" | "complete";
 export type AgentStepStatus = "pending" | "active" | "complete";
@@ -99,8 +100,12 @@ export interface AgentActivityProps {
     summary: ReactNode;
     duration: number;
   }) => ReactNode;
-  /** Maximum visible activity height before the stream begins gliding. */
-  maxHeight?: number;
+  /** Maximum visible activity height before the stream begins gliding. Pass null for uncapped height. */
+  maxHeight?: number | null;
+  /** Override any built-in string. Pick `One`/`Other` keys by count; `{count}`, `{duration}`, `{seconds}` and `{minutes}` fill the matching messages. */
+  labels?: Partial<AgentActivityMessages>;
+  /** Classes merged onto the root element. */
   className?: string;
+  /** Classes merged onto the list of activity items. */
   contentClassName?: string;
 }

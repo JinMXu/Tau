@@ -100,40 +100,77 @@ export const MetaGroup = memo(
 		t: MessageCatalog;
 	}) {
 		const summary = useMemo(() => summarizeCategories(entries), [entries]);
+		const errorCount = useMemo(
+			() =>
+				entries.reduce(
+					(acc, e) => (e.kind === "tool" && (e.block?.error || e.result?.error) ? acc + 1 : acc),
+					0,
+				),
+			[entries],
+		);
 		const lastEntry = entries[entries.length - 1];
 		const preview = useMemo(() => previewOf(lastEntry), [lastEntry]);
 		const label = preview.kind === "thinking" && live ? t.chat.metaThinking : t.chat.metaWorking;
+
+		// Pure thinking group: stream paragraphs directly into AgentActivity's
+		// native `text` mode (capped viewport + top mask + auto-collapse) with
+		// no nested disclosure chrome.
+		const thinkingOnly = entries.length > 0 && entries.every((e) => e.kind === "thinking");
+		const thinkingItems = useMemo<AgentActivityItem[]>(() => {
+			if (!thinkingOnly) return [];
+			const merged = entries
+				.map((e) => e.text ?? "")
+				.join("\n\n")
+				.split(/\n{2,}/)
+				.map((p) => p.trim())
+				.filter(Boolean);
+			if (merged.length === 0) return [];
+			return merged.map((content, index) => ({
+				id: `think-${index}`,
+				type: "text" as const,
+				content: <span className="whitespace-pre-wrap text-xs leading-relaxed">{content}</span>,
+			}));
+		}, [entries, thinkingOnly]);
 
 		// Activity items: one per entry, content = the existing full renderer
 		// (ThinkingBlock / ToolCard) so expansion keeps the complete args +
 		// output. The beUI shell contributes the shimmer, disclosure, and summary.
 		const items = useMemo<AgentActivityItem[]>(
 			() =>
-				entries.map((e) => ({
-					id: `${e.msgId}:${e.blockIndex}`,
-					type: "text" as const,
-					content:
-						e.kind === "thinking" ? (
-							<ThinkingBlock text={e.text ?? ""} t={t} />
-						) : (
-							<ToolCard
-								block={e.block!}
-								result={e.result}
-								running={live && e.running}
-								t={t}
-							/>
-						),
-				})),
-			[entries, live, t],
+				thinkingOnly
+					? thinkingItems
+					: entries.map((e) => ({
+							id: `${e.msgId}:${e.blockIndex}`,
+							type: "text" as const,
+							content:
+								e.kind === "thinking" ? (
+									<ThinkingBlock text={e.text ?? ""} nested t={t} />
+								) : (
+									<ToolCard
+										block={e.block!}
+										result={e.result}
+										running={live && e.running}
+										t={t}
+									/>
+								),
+						})),
+			[entries, live, t, thinkingItems, thinkingOnly],
 		);
 
-		const summaryLine = (
+		const summaryLine = thinkingOnly ? (
+			<span>{t.chat.thinking}</span>
+		) : (
 			<span className="meta-summary-line">
 				{summary.map((seg, i) => (
 					<span key={i} className="meta-seg">
 						{summaryLabel(t, seg)}
 					</span>
 				))}
+				{errorCount > 0 ? (
+					<span className="meta-seg text-rose-600 dark:text-rose-400">
+						{errorCount} {t.chat.toolFailed}
+					</span>
+				) : null}
 			</span>
 		);
 
@@ -155,14 +192,23 @@ export const MetaGroup = memo(
 			<div className={`meta-group${live ? " live" : ""}`}>
 				<AgentActivity
 					items={items}
+					contentType={thinkingOnly ? "text" : "mixed"}
 					status={live ? "working" : "complete"}
 					activeLabel={label}
 					summary={summaryLine}
 					collapseOnComplete
+					// Keep live multi-step bursts inside a calm rolling viewport (220px)
+					// and leave settled groups uncapped (null) so expanding any step
+					// never hits a nested scroll trap.
+					maxHeight={thinkingOnly ? 180 : live ? 220 : null}
 					renderWorkingStatus={() => (
 						<div className="flex min-w-0 items-center gap-2 text-xs">
 							<ThinkingShimmer className="shrink-0 text-xs">{label}</ThinkingShimmer>
-							{preview.text ? (
+							{!thinkingOnly && summary.length > 0 ? (
+								<span className="min-w-0 truncate text-[11px] text-muted-foreground/75">
+									{summary.map((seg) => summaryLabel(t, seg)).join(" · ")}
+								</span>
+							) : !thinkingOnly && preview.text ? (
 								<span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/75">
 									{preview.name ? `${preview.name}: ` : ""}
 									{preview.text}
@@ -170,7 +216,7 @@ export const MetaGroup = memo(
 							) : null}
 						</div>
 					)}
-					contentClassName="meta-body"
+					contentClassName={thinkingOnly ? "border-l-2 border-border/70 pl-2.5 py-1" : "meta-body"}
 				/>
 			</div>
 		);
@@ -194,7 +240,8 @@ export const MetaGroup = memo(
 	},
 );
 
-/** Compact ticking timer (codex-style): live runs tick every second. */
+/** Quiet ticking wall-clock timer: never renders a second spinner/verb so it
+ *  never competes with ReasoningText or MetaGroup's ThinkingShimmer above it. */
 function TurnTimer({
 	startedAt,
 	endedAt,
@@ -269,7 +316,12 @@ export function TurnDiffRow({
 	const contentId = `${baseId}-content`;
 	const enterCls = entering ? " turn-diff-enter" : "";
 	const timer = (
-		<TurnTimer startedAt={startedAt} endedAt={endedAt} live={live} liveStart={liveStart} />
+		<TurnTimer
+			startedAt={startedAt}
+			endedAt={endedAt}
+			live={live}
+			liveStart={liveStart}
+		/>
 	);
 	if (!changes) {
 		return <div className={`turn-diff-plain${live ? " live" : ""}${enterCls}`}>{timer}</div>;

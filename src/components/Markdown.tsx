@@ -41,6 +41,7 @@ function BeuiMarkdownCodeBlock(props: CodeBlockNodeProps) {
 				code={code}
 				language={lang}
 				status={loading ? "streaming" : "complete"}
+				showReadyBadge={false}
 				showLineNumbers
 				maxHeight={420}
 			/>

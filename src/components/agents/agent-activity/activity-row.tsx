@@ -1,4 +1,5 @@
 import {
+  Brain,
   Check,
   Circle,
   FileText,
@@ -7,13 +8,14 @@ import {
   MessageSquare,
   PencilLine,
   Search,
-  Sparkles,
   SquareTerminal,
   Wrench,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { IconSwap } from "@/components/agents/icon-swap";
 import { EASE_OUT, SPRING_LAYOUT } from "@/lib/ease";
 import { cn } from "@/lib/utils";
+import type { AgentActivityTranslate } from "./messages";
 import type {
   AgentActivityItem,
   AgentActivitySearch,
@@ -29,24 +31,28 @@ function StepRow({ item }: { item: AgentActivityStep }) {
 
   return (
     <div className="flex min-h-7 items-start gap-2.5 rounded-md px-1.5 py-1">
+      {/* The marker morphs as the step moves on: a finished step's dot
+          blurs into its check rather than snapping. */}
       <span
         aria-hidden="true"
-        className="mt-0.5 grid size-4 shrink-0 place-items-center text-muted-foreground/70"
+        className="relative mt-0.5 grid size-4 shrink-0 place-items-center text-muted-foreground/70"
       >
-        {state === "complete" ? (
-          <Check className="size-4" strokeWidth={1.8} />
-        ) : state === "active" ? (
-          <span className="relative grid size-3 place-items-center">
-            <motion.span
-              className="absolute inset-0 rounded-full bg-foreground/10"
-              animate={{ opacity: [0.35, 0.8, 0.35] }}
-              transition={{ duration: 1.5, repeat: Number.POSITIVE_INFINITY }}
-            />
-            <span className="size-1.5 rounded-full bg-foreground/60" />
-          </span>
-        ) : (
-          <Circle className="size-3" strokeWidth={1.5} />
-        )}
+        <IconSwap id={state}>
+            {state === "complete" ? (
+              <Check className="size-4" strokeWidth={1.8} />
+            ) : state === "active" ? (
+              <span className="relative grid size-3 place-items-center">
+                <motion.span
+                  className="absolute inset-0 rounded-full bg-foreground/10"
+                  animate={{ opacity: [0.35, 0.8, 0.35] }}
+                  transition={{ duration: 1.5, ease: "easeInOut", repeat: Number.POSITIVE_INFINITY }}
+                />
+                <span className="size-1.5 rounded-full bg-foreground/60" />
+              </span>
+            ) : (
+              <Circle className="size-3" strokeWidth={1.5} />
+            )}
+        </IconSwap>
       </span>
       <span
         className={cn(
@@ -67,7 +73,7 @@ function StepRow({ item }: { item: AgentActivityStep }) {
 
 function TextRow({ item }: { item: AgentActivityText }) {
   return (
-    <div className="rounded-md px-1.5 py-1 leading-5 text-muted-foreground">
+    <div className="rounded-md px-1 py-0.5 leading-5 text-muted-foreground">
       {item.content}
     </div>
   );
@@ -98,7 +104,7 @@ function SearchResultRow({
   );
   const className = cn(
     "flex min-h-7 items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors",
-    result.url && "focus-visible:ring-2 focus-visible:ring-ring",
+    result.url && "hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring",
   );
 
   return result.url ? (
@@ -110,7 +116,13 @@ function SearchResultRow({
   );
 }
 
-function SearchRow({ item }: { item: AgentActivitySearch }) {
+function SearchRow({
+  item,
+  t,
+}: {
+  item: AgentActivitySearch;
+  t: AgentActivityTranslate;
+}) {
   const reduce = useReducedMotion() ?? false;
   const enter = reduce ? { opacity: 1 } : { opacity: 0, y: 6 };
   const visible = { opacity: 1, y: 0 };
@@ -157,7 +169,7 @@ function SearchRow({ item }: { item: AgentActivitySearch }) {
             transition={transition}
             className="px-1.5 py-1 pl-8 text-muted-foreground/55"
           >
-            +{item.moreCount} more
+            {t("moreResults", { count: item.moreCount })}
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -174,8 +186,19 @@ function ActionIcon({ action }: { action: string }) {
   return <Wrench className="size-4" />;
 }
 
-function ToolRow({ item }: { item: AgentActivityTool }) {
-  const action = item.action.charAt(0).toUpperCase() + item.action.slice(1);
+const KNOWN_ACTIONS = ["read", "edit", "write", "run"] as const;
+
+function ToolRow({
+  item,
+  t,
+}: {
+  item: AgentActivityTool;
+  t: AgentActivityTranslate;
+}) {
+  const known = KNOWN_ACTIONS.find((action) => action === item.action);
+  const action = known
+    ? t(known)
+    : item.action.charAt(0).toUpperCase() + item.action.slice(1);
 
   return (
     <div className="flex min-h-8 min-w-0 items-center gap-2.5 rounded-md px-1.5 py-0.5 leading-5">
@@ -186,7 +209,7 @@ function ToolRow({ item }: { item: AgentActivityTool }) {
         <ActionIcon action={item.action} />
       </span>
       <span className="shrink-0 font-medium text-foreground/90">{action}</span>
-      <span className="min-w-0 flex-1 truncate rounded-lg bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground/70">
+      <span className="min-w-0 flex-1 truncate rounded-full bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground/70">
         {item.target}
       </span>
       {typeof item.additions === "number" || typeof item.deletions === "number" ? (
@@ -204,7 +227,7 @@ function ToolRow({ item }: { item: AgentActivityTool }) {
 }
 
 function TraceIcon({ kind }: { kind: AgentActivityTrace["kind"] }) {
-  if (kind === "thinking") return <Sparkles className="size-4" />;
+  if (kind === "thinking") return <Brain className="size-4" />;
   if (kind === "message") return <MessageSquare className="size-4" />;
   if (kind === "write") return <PencilLine className="size-4" />;
   if (kind === "run") return <SquareTerminal className="size-4" />;
@@ -223,7 +246,7 @@ function TraceRow({ item }: { item: AgentActivityTrace }) {
       </span>
       <span className="font-medium text-foreground/90">{item.label}</span>
       {item.detail ? (
-        <span className="min-w-0 truncate rounded-lg bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground/70">
+        <span className="min-w-0 truncate rounded-full bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground/70">
           {item.detail}
         </span>
       ) : (
@@ -233,10 +256,16 @@ function TraceRow({ item }: { item: AgentActivityTrace }) {
   );
 }
 
-export function ActivityRow({ item }: { item: AgentActivityItem }) {
+export function ActivityRow({
+  item,
+  t,
+}: {
+  item: AgentActivityItem;
+  t: AgentActivityTranslate;
+}) {
   if (item.type === "text") return <TextRow item={item} />;
-  if (item.type === "search") return <SearchRow item={item} />;
-  if (item.type === "tool") return <ToolRow item={item} />;
+  if (item.type === "search") return <SearchRow item={item} t={t} />;
+  if (item.type === "tool") return <ToolRow item={item} t={t} />;
   if (item.type === "trace") return <TraceRow item={item} />;
   return <StepRow item={item} />;
 }

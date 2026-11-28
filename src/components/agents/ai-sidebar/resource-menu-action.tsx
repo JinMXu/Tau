@@ -19,7 +19,10 @@ export function ResourceMenuAction({
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect();
+      }}
       // The same row shape as every library menu: rounded-lg inside the
       // panel's p-2 (16 - 8), and a foreground tint for hover and focus.
       className={cn(

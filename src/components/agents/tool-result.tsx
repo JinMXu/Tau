@@ -70,6 +70,10 @@ export interface ToolResultProps {
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   collapseOnComplete?: boolean;
+  /** When false, status changes (running ↔ done) never hijack the user's open/closed state. */
+  autoToggleOnRun?: boolean;
+  /** Codex-style compact timeline row: action label + target, quiet on success, highlighted only while running or on error. */
+  compact?: boolean;
   maxHeight?: number;
   copyText?: string;
   onCopy?: () => void | Promise<void>;
@@ -189,6 +193,8 @@ export function ToolResult({
   defaultOpen = true,
   onOpenChange,
   collapseOnComplete = true,
+  autoToggleOnRun = true,
+  compact = false,
   maxHeight = 220,
   copyText,
   onCopy,
@@ -224,6 +230,10 @@ export function ToolResult({
   );
 
   useEffect(() => {
+    if (!autoToggleOnRun) {
+      previousStatus.current = status;
+      return;
+    }
     if (previousStatus.current !== "running" && status === "running") {
       setOpen(true);
     }
@@ -235,7 +245,7 @@ export function ToolResult({
       setOpen(false);
     }
     previousStatus.current = status;
-  }, [collapseOnComplete, setOpen, status]);
+  }, [autoToggleOnRun, collapseOnComplete, setOpen, status]);
 
   useEffect(
     () => () => {
@@ -274,7 +284,7 @@ export function ToolResult({
     <div
       data-state={status}
       aria-busy={running}
-      className={cn("w-full text-sm", className)}
+      className={cn("w-full", compact ? "text-xs" : "text-sm", className)}
     >
       <button
         id={triggerId}
@@ -282,49 +292,93 @@ export function ToolResult({
         aria-expanded={currentOpen}
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
-        className="group flex min-h-9 w-full items-center gap-2 rounded-md py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className={cn(
+          "group flex w-full items-center gap-2 rounded-md text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          compact
+            ? "min-h-7 px-1 py-0.5 hover:bg-muted/45"
+            : "min-h-9 py-1",
+        )}
       >
         <span
           aria-hidden="true"
-          className="grid size-4 shrink-0 place-items-center text-muted-foreground"
-        >
-          {icon ?? <KindIcon kind={kind} />}
-        </span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="min-w-0 truncate font-medium text-foreground/90">
-            <ActionSwapRollText value={titleKey}>
-              {title}
-            </ActionSwapRollText>
-          </span>
-          {meta ? (
-            <span className="shrink-0 text-xs text-muted-foreground/60">
-              <ActionSwapRollText value={metaKey}>
-                {meta}
-              </ActionSwapRollText>
-            </span>
-          ) : null}
-          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/55">
-            <ActionSwapRollText value={toolKey}>
-              {tool}
-            </ActionSwapRollText>
-          </span>
-        </span>
-        <span
           className={cn(
-            "inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
-            getStatusClass(status),
+            "grid shrink-0 place-items-center",
+            compact ? "size-3.5" : "size-4",
+            running
+              ? "text-blue-500 dark:text-blue-400"
+              : status === "error"
+                ? "text-rose-500 dark:text-rose-400"
+                : "text-muted-foreground/75",
           )}
         >
-          <StatusIcon status={status} reduce={reduce} />
-          <ActionSwapRollText value={status}>{statusLabel}</ActionSwapRollText>
+          {compact && running ? (
+            <LoaderCircle className={cn("size-3.5", !reduce && "animate-spin")} />
+          ) : (
+            (icon ?? <KindIcon kind={kind} />)
+          )}
         </span>
+        {compact ? (
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="shrink-0 font-medium text-foreground/80">
+              {tool}
+            </span>
+            {title ? (
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">
+                {title}
+              </span>
+            ) : null}
+            {meta ? (
+              <span className="shrink-0 text-[11px] text-muted-foreground/60">
+                {meta}
+              </span>
+            ) : null}
+          </span>
+        ) : (
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span className="min-w-0 truncate font-medium text-foreground/90">
+              <ActionSwapRollText value={titleKey}>
+                {title}
+              </ActionSwapRollText>
+            </span>
+            {meta ? (
+              <span className="shrink-0 text-xs text-muted-foreground/60">
+                <ActionSwapRollText value={metaKey}>
+                  {meta}
+                </ActionSwapRollText>
+              </span>
+            ) : null}
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground/55">
+              <ActionSwapRollText value={toolKey}>
+                {tool}
+              </ActionSwapRollText>
+            </span>
+          </span>
+        )}
+        {(!compact || status === "error" || status === "cancelled") ? (
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
+              getStatusClass(status),
+            )}
+          >
+            <StatusIcon status={status} reduce={reduce} />
+            {compact ? (
+              <span>{statusLabel}</span>
+            ) : (
+              <ActionSwapRollText value={status}>{statusLabel}</ActionSwapRollText>
+            )}
+          </span>
+        ) : null}
         <motion.span
           aria-hidden="true"
           animate={{ rotate: currentOpen ? 180 : 0 }}
           transition={reduce ? { duration: 0 } : SPRING_SWAP}
-          className="shrink-0 text-muted-foreground/50 transition-colors group-hover:text-muted-foreground"
+          className={cn(
+            "shrink-0 text-muted-foreground/50 transition-opacity transition-colors group-hover:text-muted-foreground",
+            compact && !currentOpen && "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
+          )}
         >
-          <ChevronDown className="size-3.5" />
+          <ChevronDown className={compact ? "size-3" : "size-3.5"} />
         </motion.span>
       </button>
 
@@ -334,12 +388,12 @@ export function ToolResult({
         aria-labelledby={triggerId}
         open={currentOpen}
       >
-        <div className="pl-6 pt-1.5">
+        <div className={compact ? "pl-5 pt-1 pb-1" : "pl-6 pt-1.5"}>
           <div className="overflow-hidden rounded-xl bg-muted/80">
           <div
             ref={viewportRef}
-            role="log"
-            aria-live="polite"
+            role={currentOpen && running ? "log" : undefined}
+            aria-live={currentOpen && running ? "polite" : undefined}
             className="scrollbar-hide overflow-y-auto"
             style={{ maxHeight }}
           >

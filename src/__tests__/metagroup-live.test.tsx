@@ -84,4 +84,63 @@ describe("live meta group streaming", () => {
 		// the group's expanded body shows the output text
 		expect(container.textContent).toContain("file one");
 	});
+
+	it("keeps the trailing work group continuously live across inter-tool pauses and folds once text starts", async () => {
+		const call1: ChatMessage = {
+			id: 2,
+			role: "assistant",
+			blocks: [{ kind: "tool", name: "read", args: '{"path":"readme.md"}' }],
+			streaming: false,
+		};
+		const res1: ChatMessage = {
+			id: 3,
+			role: "tool",
+			blocks: [{ kind: "tool", name: "read", args: "# readme", result: true }],
+			streaming: false,
+		};
+
+		// Inter-tool pause: tool #1 has committed (nothing currently streaming),
+		// but the turn is still `working`. The trailing group must stay live
+		// (not collapse to .meta-bare or flash GapLiveChip).
+		await act(async () => {
+			root.render(
+				<div className="chat-scroll">
+					<MessageList
+						messages={[user, call1, res1]}
+						stream={null}
+						streaming={false}
+						working
+						textStreaming={false}
+						t={t}
+					/>
+				</div>,
+			);
+		});
+		expect(container.querySelector(".meta-group.live")).toBeTruthy();
+		expect(container.querySelector(".meta-bare")).toBeNull();
+		expect(container.querySelector("[data-gap-chip]")).toBeNull();
+
+		// Final answer text starts streaming: the preceding group folds ONCE.
+		const finalText: ChatMessage = {
+			id: 4,
+			role: "assistant",
+			blocks: [{ kind: "text", text: "Done reading." }],
+			streaming: true,
+		};
+		await act(async () => {
+			root.render(
+				<div className="chat-scroll">
+					<MessageList
+						messages={[user, call1, res1]}
+						stream={finalText}
+						streaming
+						working
+						textStreaming
+						t={t}
+					/>
+				</div>,
+			);
+		});
+		expect(container.querySelector(".meta-group.live")).toBeNull();
+	});
 });
