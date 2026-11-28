@@ -1,41 +1,28 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { MessageCatalog } from "../i18n";
 import { STORAGE_KEYS } from "../app-constants";
 import { usePersistedState } from "../hooks/use-persisted-state";
-import { BranchIcon, ChevronDownIcon, XIcon } from "../icons";
-import type { NumDiffLine, TurnChanges } from "./chat-rows";
+import { BranchIcon, XIcon } from "../icons";
+import type { TurnChanges } from "./chat-rows";
+import { languageFromPath } from "./agents/agent-code";
+import { FileDiff, type FileDiffLine } from "./agents/file-diff";
 import { Button } from "./motion/button";
 import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 import { Tooltip } from "./motion/tooltip";
 
 /**
- * DiffSidebar — right-hand file-changes column (port of the Percho panel).
- * Push layout: opening it compresses the chat column (width transition).
- * Data source: the same deriveTurnChanges() the turn chips use.
+ * DiffSidebar — right-hand file-changes column powered by beUI's <FileDiff>
+ * (Shiki syntax highlighting, GitHub-style DiffStat bar, smooth AgentDisclosure
+ * folding, and built-in floating copy-diff button).
  */
 
-const COLLAPSE_LINES = 120;
+const COLLAPSE_LINES = 160;
 
 const DEFAULT_WIDTH = 420;
 const MIN_WIDTH = 300;
 const MAX_WIDTH = 760;
 
-/** Single diff line: double gutter line numbers + sign column. */
-function DiffLineView({ line, index }: { line: NumDiffLine; index: number }) {
-	return (
-		<div className={`diff-line-row ${line.kind}`} style={{ ["--i" as string]: index }}>
-			<span className="diff-g diff-g-old">{line.oldNo ?? ""}</span>
-			<span className="diff-g diff-g-new">{line.newNo ?? ""}</span>
-			<span className="diff-sign" aria-hidden="true">
-				{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
-			</span>
-			<span className="diff-code">{line.text || " "}</span>
-		</div>
-	);
-}
-
-/** One file card: collapsible, long diffs truncated with an expand-all. */
 function DiffFileCard({
 	file,
 	defaultOpen,
@@ -45,64 +32,65 @@ function DiffFileCard({
 	defaultOpen: boolean;
 	t: MessageCatalog;
 }) {
-	const [open, setOpen] = useState(defaultOpen);
-	const totalLines = file.sections.reduce((n, s) => n + s.length, 0);
-	const capped = totalLines > COLLAPSE_LINES;
 	const [expandedAll, setExpandedAll] = useState(false);
+
+	const { allLines, copyText } = useMemo(() => {
+		const lines: FileDiffLine[] = [];
+		const copyRows: string[] = [];
+		file.sections.forEach((sec, si) => {
+			if (si > 0) {
+				lines.push({
+					id: `sep-${si}`,
+					type: "context",
+					content: "···",
+				});
+				copyRows.push("@@ ... @@");
+			}
+			sec.forEach((l, li) => {
+				const type = l.kind === "add" ? "added" : l.kind === "del" ? "removed" : "context";
+				lines.push({
+					id: `${si}-${li}`,
+					type,
+					oldLine: l.oldNo ?? undefined,
+					newLine: l.newNo ?? undefined,
+					content: l.text,
+				});
+				const sign = l.kind === "add" ? "+" : l.kind === "del" ? "-" : " ";
+				copyRows.push(`${sign}${l.text}`);
+			});
+		});
+		return { allLines: lines, copyText: copyRows.join("\n") };
+	}, [file.sections]);
+
+	const capped = allLines.length > COLLAPSE_LINES;
+	const visibleLines = capped && !expandedAll ? allLines.slice(0, COLLAPSE_LINES) : allLines;
+	const language = useMemo(() => languageFromPath(file.path), [file.path]);
+
 	return (
-		<div className={`diff-file-card${open ? " open" : ""}`}>
-			<button
-				type="button"
-				className="diff-file-head"
-				aria-expanded={open}
-				onClick={() => setOpen((v) => !v)}
-			>
-				<span className="diff-file-chev" aria-hidden="true">
-					<ChevronDownIcon size={11} className={open ? "open" : ""} />
-				</span>
-				<span className="diff-file-path" title={file.path}>{`\u200e${file.path}`}</span>
-				<span className="turn-diff-stat">
-					<span className="turn-diff-added">+{file.added}</span>{" "}
-					<span className="turn-diff-removed">−{file.removed}</span>
-				</span>
-			</button>
-			{open && (
-				<div className="diff-card-body">
-					{file.sections.map((sec, i) => {
-						if (capped && !expandedAll) {
-							// Show only the first COLLAPSE_LINES lines overall.
-							const before = file.sections.slice(0, i).reduce((n, s) => n + s.length, 0);
-							if (before >= COLLAPSE_LINES) return null;
-							const visible = sec.slice(0, Math.max(0, COLLAPSE_LINES - before));
-							return (
-								<Fragment key={i}>
-									{i > 0 && <div className="diff-section-sep" aria-hidden="true" />}
-									<div className="diff-table">
-										{visible.map((l, j) => (
-											<DiffLineView key={j} line={l} index={j} />
-										))}
-									</div>
-								</Fragment>
-							);
-						}
-						return (
-							<Fragment key={i}>
-								{i > 0 && <div className="diff-section-sep" aria-hidden="true" />}
-								<div className="diff-table">
-									{sec.map((l, j) => (
-										<DiffLineView key={j} line={l} index={j} />
-									))}
-								</div>
-							</Fragment>
-						);
-					})}
-					{capped && !expandedAll && (
-						<button type="button" className="diff-expand-more" onClick={() => setExpandedAll(true)}>
-							{t.diff.expandMore.replace("{lines}", String(totalLines - COLLAPSE_LINES))}
-						</button>
-					)}
-				</div>
-			)}
+		<div className="rounded-xl border border-border/70 bg-card/45 px-2.5 py-1">
+			<FileDiff
+				file={<span title={file.path}>{`\u200e${file.path}`}</span>}
+				lines={visibleLines}
+				status="complete"
+				defaultOpen={defaultOpen}
+				collapseOnComplete={false}
+				language={language}
+				maxHeight={380}
+				copyText={copyText}
+				labels={{
+					copy: t.chat.copyText,
+					copied: t.chat.copied,
+				}}
+			/>
+			{capped && !expandedAll ? (
+				<button
+					type="button"
+					className="diff-expand-more mt-1.5 rounded-lg"
+					onClick={() => setExpandedAll(true)}
+				>
+					{t.diff.expandMore.replace("{lines}", String(allLines.length - COLLAPSE_LINES))}
+				</button>
+			) : null}
 		</div>
 	);
 }
@@ -156,16 +144,11 @@ export function DiffSidebar({
 			e.preventDefault();
 			resizeRef.current = { startX: e.clientX, startW: width };
 			setResizing(true);
-			// Narrow windows render the panel as an overlay; cap it so a pull
-			// can never swallow the whole chat column.
 			const maxW = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - 320));
-			// rAF-throttled like the left sidebar resizer: pointermove can fire
-			// far faster than a frame.
 			let raf = 0;
 			let pendingW = 0;
 			const onMove = (ev: PointerEvent) => {
 				if (!resizeRef.current) return;
-				// The handle sits on the LEFT edge: dragging left widens the panel.
 				pendingW = Math.min(
 					maxW,
 					Math.max(MIN_WIDTH, resizeRef.current.startW + resizeRef.current.startX - ev.clientX),
@@ -264,15 +247,16 @@ export function DiffSidebar({
 										<span className="turn-diff-removed">−{tc.totalRemoved}</span>
 									</span>
 								</div>
-								{tc.files.map((f, fi) => (
-									<DiffFileCard
-										// biome-ignore lint/suspicious/noArrayIndexKey: 同一文件在同轮只出现一次
-										key={`${tc.turnIndex}:${f.path}`}
-										file={f}
-										defaultOpen={gi === 0 && fi === 0}
-										t={t}
-									/>
-								))}
+								<div className="flex flex-col gap-2">
+									{tc.files.map((f, fi) => (
+										<DiffFileCard
+											key={`${tc.turnIndex}:${f.path}`}
+											file={f}
+											defaultOpen={gi === 0 && fi === 0}
+											t={t}
+										/>
+									))}
+								</div>
 							</div>
 						))
 					)}

@@ -6,16 +6,105 @@ import {
   useEffect,
   useState,
 } from "react";
-import { createHighlighter, type Highlighter } from "shiki";
+import { createHighlighter, type BundledLanguage, type Highlighter } from "shiki";
 import { cn } from "@/lib/utils";
 
-export type AgentCodeLanguage =
-  | "bash"
-  | "diff"
-  | "json"
-  | "text"
-  | "tsx"
-  | "typescript";
+export type AgentCodeLanguage = string;
+
+const LANGUAGE_ALIASES: Record<string, string> = {
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  powershell: "powershell",
+  ps1: "powershell",
+  py: "python",
+  rs: "rust",
+  yml: "yaml",
+  md: "markdown",
+  htm: "html",
+  cs: "csharp",
+  "c++": "cpp",
+  "c#": "csharp",
+  rb: "ruby",
+  kt: "kotlin",
+  dockerfile: "docker",
+  plaintext: "text",
+  txt: "text",
+  plain: "text",
+};
+
+const PRELOADED_LANGS: BundledLanguage[] = ["bash", "diff", "json", "tsx", "typescript"];
+
+const EXT_TO_LANGUAGE: Record<string, string> = {
+  ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  tsx: "tsx",
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  jsx: "jsx",
+  json: "json",
+  jsonc: "jsonc",
+  md: "markdown",
+  mdx: "mdx",
+  css: "css",
+  scss: "scss",
+  less: "less",
+  html: "html",
+  htm: "html",
+  xml: "xml",
+  svg: "xml",
+  php: "php",
+  blade: "blade",
+  py: "python",
+  rs: "rust",
+  go: "go",
+  java: "java",
+  kt: "kotlin",
+  swift: "swift",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  rb: "ruby",
+  sh: "bash",
+  bash: "bash",
+  zsh: "bash",
+  ps1: "powershell",
+  sql: "sql",
+  yaml: "yaml",
+  yml: "yaml",
+  toml: "toml",
+  ini: "ini",
+  vue: "vue",
+  svelte: "svelte",
+  diff: "diff",
+  patch: "diff",
+};
+
+export function normalizeCodeLanguage(lang?: string): string {
+  const raw = (lang ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";
+  if (!raw) return "text";
+  return LANGUAGE_ALIASES[raw] ?? raw;
+}
+
+export function languageFromPath(filePath: string): string {
+  const base = filePath.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  if (base === "dockerfile") return "docker";
+  if (base.endsWith(".blade.php")) return "blade";
+  const dot = base.lastIndexOf(".");
+  if (dot < 0) return "text";
+  return EXT_TO_LANGUAGE[base.slice(dot + 1)] ?? "text";
+}
 
 export interface AgentCodeToken {
   content: string;
@@ -70,14 +159,38 @@ function tokenCacheSet(key: string, lines: AgentCodeTokenLines) {
   }
 }
 
+const failedLangs = new Set<string>();
+const pendingLangLoads = new Map<string, Promise<boolean>>();
+
 function getAgentCodeHighlighter() {
   if (!agentCodeHighlighter) {
     agentCodeHighlighter = createHighlighter({
       themes: [LIGHT_THEME, DARK_THEME],
-      langs: ["bash", "diff", "json", "tsx", "typescript"],
+      langs: PRELOADED_LANGS,
     });
   }
   return agentCodeHighlighter;
+}
+
+async function ensureLanguageLoaded(highlighter: Highlighter, lang: string): Promise<string> {
+  if (!lang || lang === "text" || failedLangs.has(lang)) return "text";
+  if (highlighter.getLoadedLanguages().includes(lang)) return lang;
+  let pending = pendingLangLoads.get(lang);
+  if (!pending) {
+    pending = highlighter
+      .loadLanguage(lang as BundledLanguage)
+      .then(() => true)
+      .catch(() => {
+        failedLangs.add(lang);
+        return false;
+      })
+      .finally(() => {
+        pendingLangLoads.delete(lang);
+      });
+    pendingLangLoads.set(lang, pending);
+  }
+  const ok = await pending;
+  return ok ? lang : "text";
 }
 
 function tokenCacheKey(code: string, language: AgentCodeLanguage) {
@@ -89,7 +202,8 @@ export function useAgentCodeTokens(
   language: AgentCodeLanguage,
   streaming = false,
 ) {
-  const key = tokenCacheKey(code, language);
+  const normalizedLang = normalizeCodeLanguage(language);
+  const key = tokenCacheKey(code, normalizedLang);
   // Sync read at mount so a remounted block (search bypass, scroll window)
   // paints highlighted on the first frame; recency refresh happens in the
   // effect below.
@@ -99,7 +213,7 @@ export function useAgentCodeTokens(
     code: string;
     language: AgentCodeLanguage;
     lines: AgentCodeTokenLines;
-  } | null>(cached ? { key, code, language, lines: cached } : null);
+  } | null>(cached ? { key, code, language: normalizedLang, lines: cached } : null);
 
   useEffect(() => {
     // A growing tool call streams a new (longer) `code` on every delta frame,
@@ -107,19 +221,21 @@ export function useAgentCodeTokens(
     // the whole growing text — and each intermediate result evicts useful LRU
     // entries. Render plain text while it grows, then highlight once when it
     // settles.
-    if (streaming) return;
+    if (streaming || normalizedLang === "text") return;
     const current = tokenCacheGet(key);
     if (current) {
-      setResult({ key, code, language, lines: current });
+      setResult({ key, code, language: normalizedLang, lines: current });
       return;
     }
 
     let cancelled = false;
-    getAgentCodeHighlighter().then((highlighter) => {
+    getAgentCodeHighlighter().then(async (highlighter) => {
       if (cancelled) return;
+      const resolvedLang = await ensureLanguageLoaded(highlighter, normalizedLang);
+      if (cancelled || resolvedLang === "text") return;
       const lines = highlighter
         .codeToTokensWithThemes(code, {
-          lang: language,
+          lang: resolvedLang as BundledLanguage,
           themes: {
             light: LIGHT_THEME,
             dark: DARK_THEME,
@@ -134,18 +250,18 @@ export function useAgentCodeTokens(
           })),
         );
       tokenCacheSet(key, lines);
-      setResult({ key, code, language, lines });
+      setResult({ key, code, language: normalizedLang, lines });
     });
     return () => {
       cancelled = true;
     };
-  }, [code, key, language, streaming]);
+  }, [code, key, normalizedLang, streaming]);
 
   if (result?.key === key) return result.lines;
   // Reuse the previous highlight while the code only grew (a settled call
   // whose output is being appended to). Skipped while streaming: returning
   // tokens measured for a shorter string would mis-render the longer one.
-  if (!streaming && result?.language === language && code.startsWith(result.code)) {
+  if (!streaming && result?.language === normalizedLang && code.startsWith(result.code)) {
     return result.lines;
   }
   return null;

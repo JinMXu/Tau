@@ -7,20 +7,31 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type RefObject,
 } from "react";
+import { Check, Copy, RotateCcw } from "lucide-react";
 import type { AutoRetryState, Block, ChatMessage } from "../chat-types";
 import type { SubagentRun } from "../pi";
 import type { MessageCatalog } from "../i18n";
-import { BranchIcon, CheckIcon, CopyIcon, SparkleIcon, UndoIcon } from "../icons";
-import { Button } from "./motion/button";
+import { BranchIcon, SparkleIcon } from "../icons";
+import { IconSwap } from "./agents/icon-swap";
+import { ThinkingShimmer } from "./agents/loading-states/thinking-shimmer";
+import {
+	Message,
+	MessageBubble,
+	MessageBubbleContent,
+	MessageContent,
+	MessageFooter,
+	MessageGroup,
+} from "./agents/message";
+import { ResponseAction, StreamingResponse } from "./agents/streaming-response";
+import { useCopy } from "@/lib/hooks/use-copy";
 import { MessageBoundary } from "./MessageBoundary";
 import { ErrorNote } from "./ErrorNote";
 import { formatClockDuration } from "../format";
 import { splitOnQuery } from "./message-utils";
 import { ToolCard, ThinkingBlock } from "./ToolCard";
 import { MetaGroup, TurnDiffRow } from "./MetaGroup";
-import { ThinkingOrb } from "thinking-orbs";
-import { PreviewTicker } from "./PreviewTicker";
 import {
 	attachWithPending,
 	buildChatRows,
@@ -218,88 +229,41 @@ function messageText(m: ChatMessage): string {
 		.trim();
 }
 
-function MessageActions({
+const UserMessageFooter = memo(function UserMessageFooter({
 	text,
 	canRecall,
-	canFork,
 	onCopy,
 	onRecall,
-	onFork,
 	t,
 }: {
 	text: string;
 	canRecall: boolean;
-	canFork: boolean;
 	onCopy?: (text: string) => void;
 	onRecall?: () => void;
-	onFork?: () => void;
 	t: MessageCatalog;
 }) {
-	const [copied, setCopied] = useState(false);
-	const timerRef = useRef<number | null>(null);
-	useEffect(
-		() => () => {
-			if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-		},
-		[],
-	);
-	if (!text || (!canRecall && !canFork)) return null;
-	const copy = () => {
+	const handleCopy = useCallback(async () => {
 		if (!text) return;
-		void navigator.clipboard
-			.writeText(text)
-			.then(() => {
-				setCopied(true);
-				if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-				timerRef.current = window.setTimeout(() => setCopied(false), 1200);
-			})
-			.catch(() => {});
+		if (navigator.clipboard) {
+			await navigator.clipboard.writeText(text);
+		}
 		onCopy?.(text);
-	};
+	}, [text, onCopy]);
+	const { copied, copy } = useCopy({ text, onCopy: handleCopy });
+	if (!text || !canRecall) return null;
 	return (
-		<div className="message-actions">
-			{text && (
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					className="message-action size-7 rounded-[var(--r-sm)]"
-					aria-label={copied ? t.chat.copied : t.chat.copyText}
-					title={copied ? t.chat.copied : t.chat.copyText}
-					onClick={copy}
-				>
-					{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-				</Button>
-			)}
-			{canFork && (
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					className="message-action size-7 rounded-[var(--r-sm)]"
-					aria-label={t.chat.fork}
-					title={t.chat.fork}
-					onClick={() => onFork?.()}
-				>
-					<BranchIcon size={14} />
-				</Button>
-			)}
-			{canRecall && (
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					className="message-action size-7 rounded-[var(--r-sm)]"
-					aria-label={t.chat.recall}
-					title={t.chat.recall}
-					onClick={() => onRecall?.()}
-				>
-					<UndoIcon size={14} />
-				</Button>
-			)}
-		</div>
+		<MessageFooter className="message-actions">
+			<ResponseAction label={copied ? t.chat.copied : t.chat.copyText} onClick={() => void copy()}>
+				<IconSwap id={copied ? "copied" : "copy"}>
+					{copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+				</IconSwap>
+			</ResponseAction>
+			<ResponseAction label={t.chat.recall} onClick={() => onRecall?.()}>
+				<RotateCcw className="size-3.5" />
+			</ResponseAction>
+		</MessageFooter>
 	);
-}
+});
 
 /** One message row (user / assistant text / orphan tool results) with search
  * highlighting and the streaming cursor. `skip` lists block indices folded
@@ -369,6 +333,14 @@ const MessageRow = memo(function MessageRow({
 	const handleRecall = useCallback(() => onRecall?.(m), [onRecall, m]);
 	const handleFork = useCallback(() => onFork?.(m), [onFork, m]);
 	const handleRetry = useCallback(() => onRetry?.(m), [onRetry, m]);
+	const plainText = useMemo(() => messageText(m), [m]);
+	const handleAssistantCopy = useCallback(async () => {
+		if (!plainText) return;
+		if (navigator.clipboard) {
+			await navigator.clipboard.writeText(plainText);
+		}
+		onCopy?.(plainText);
+	}, [plainText, onCopy]);
 
 	const blocks = m.blocks.map((b: Block, i: number) => {
 		if (item.consumed.has(i) || skip.has(i)) return null;
@@ -438,55 +410,81 @@ const MessageRow = memo(function MessageRow({
 		);
 	});
 
-	const actions =
-		last && !m.streaming && (m.role === "user" || canFork) ? (
-			<MessageActions
-				text={messageText(m)}
-				canRecall={m.role === "user" && canRecall}
-				canFork={canFork}
-				onCopy={onCopy}
-				onRecall={handleRecall}
-				onFork={handleFork}
-				t={t}
-			/>
-		) : null;
+	const hasVisibleBlocks = blocks.some((b) => b !== null);
+	const errorNode = (
+		<>
+			{last && m.error && typeof m.error !== "string" && (
+				<ErrorNote
+					error={m.error}
+					t={t}
+					onRetry={handleRetry}
+					onCompact={onCompact}
+					onOpenSettings={onOpenSettings}
+				/>
+			)}
+			{last && typeof m.error === "string" && <div className="msg-error">error: {m.error}</div>}
+		</>
+	);
 
 	return (
 		// A throw inside one message's renderer (markstream / shiki / mermaid run
 		// on every streamed delta) must not take the whole app down — the root
-		// boundary would unmount the tree and lose the transcript. The boundary
-		// renders its children directly, so this adds no DOM node.
-		<MessageBoundary text={() => messageText(m)} t={t}>
-			{/* Plain elements, not beui's Message/MessageBubble: those are motion
-			    components whose layout measurement rewrites style attributes on
-			    every streaming re-render of the list — the transcript's perf
-			    contract (stream mutations never touch committed rows' DOM, guarded
-			    by stream-split.test) forbids that. The existing .message.user CSS
-			    already renders the tinted end-aligned user bubble. */}
-			<div
-				ref={(el) => refCb(m.id, el)}
+		// boundary would unmount the tree and lose the transcript.
+		<MessageBoundary text={() => plainText} t={t}>
+			<Message
+				from={m.role === "user" ? "user" : "assistant"}
+				animateIn={false}
+				ref={(el) => refCb(m.id, el as HTMLDivElement | null)}
 				className={`message ${m.role}${isSearchTarget ? " message-search-target" : ""}`}
 			>
-				{m.role === "user" && m.images && m.images.length > 0 && (
-					<MessageImages images={m.images} t={t} />
-				)}
-				{blocks}
-				{actions}
-				{/* Error cards render on ANY role that carries one: the assistant
-				    (LLM failure), the user message (send failure) and the bash tool
-				    message (direct-command failure). onRetry resends the turn's
-				    user text in every case (retryTextFor). */}
-				{last && m.error && typeof m.error !== "string" && (
-					<ErrorNote
-						error={m.error}
-						t={t}
-						onRetry={handleRetry}
-						onCompact={onCompact}
-						onOpenSettings={onOpenSettings}
-					/>
-				)}
-				{last && typeof m.error === "string" && <div className="msg-error">error: {m.error}</div>}
-			</div>
+				<MessageContent className="w-full gap-1.5">
+					{m.role === "user" ? (
+						<>
+							{m.images && m.images.length > 0 && <MessageImages images={m.images} t={t} />}
+							{hasVisibleBlocks && (
+								<MessageBubble variant="soft" align="end" animateIn={false}>
+									<MessageBubbleContent className="bg-transparent text-[length:var(--ousia-chat-font-size)] leading-[var(--ousia-chat-line-height)]">
+										{blocks}
+									</MessageBubbleContent>
+								</MessageBubble>
+							)}
+							{last && !m.streaming && (
+								<UserMessageFooter
+									text={plainText}
+									canRecall={canRecall}
+									onCopy={onCopy}
+									onRecall={handleRecall}
+									t={t}
+								/>
+							)}
+						</>
+					) : (
+						<MessageBubble variant="ghost" align="start" animateIn={false} className="w-full">
+							<MessageBubbleContent className="w-full">
+								<StreamingResponse
+									status={m.streaming ? "streaming" : m.error ? "error" : "complete"}
+									showActions={Boolean(last && !m.streaming && canFork && plainText)}
+									showFeedback={false}
+									announce={false}
+									copyText={plainText}
+									onCopy={handleAssistantCopy}
+									labels={{ copy: t.chat.copyText, copied: t.chat.copied }}
+									extraActions={
+										canFork ? (
+											<ResponseAction label={t.chat.fork} onClick={handleFork}>
+												<BranchIcon size={14} />
+											</ResponseAction>
+										) : null
+									}
+								>
+									{blocks}
+								</StreamingResponse>
+							</MessageBubbleContent>
+						</MessageBubble>
+					)}
+					{errorNode}
+				</MessageContent>
+			</Message>
 		</MessageBoundary>
 	);
 });
@@ -522,25 +520,12 @@ interface RowWindow {
  * screen readers. */
 const GapLiveChip = memo(function GapLiveChip({ label }: { label: string }) {
 	return (
-		<div className="meta-group live" role="status" aria-live="polite">
-			<div className="meta-head" style={{ cursor: "default" }}>
-				<ThinkingOrb state="working" size={20} paused={false} />
-				<span className="meta-label">{label}</span>
-				<span className="meta-preview">
-					<PreviewTicker items={[]} reserveSpace />
-				</span>
-			</div>
+		<div className="meta-group live py-1" role="status" aria-live="polite">
+			<ThinkingShimmer className="text-xs">{label}</ThinkingShimmer>
 		</div>
 	);
 });
 
-/** Live chip for pi's auto-retry backoff window: the LLM request failed with
- * a retryable error (timeout / overloaded / unresponsive provider), the run
- * ended with agent_end(willRetry) and reopens after an exponential backoff.
- * `working` stays true through the window (no idle teardown, no copy/fork
- * buttons); this chip keeps the wait legible — orb + attempt + countdown +
- * error preview — instead of dead air that reads as the conversation having
- * ended, only for output to "resume by itself" seconds later. */
 const AutoRetryChip = memo(function AutoRetryChip({
 	state,
 	t,
@@ -559,10 +544,9 @@ const AutoRetryChip = memo(function AutoRetryChip({
 		return () => window.clearInterval(id);
 	}, [state.delayMs, state.startedAt]);
 	return (
-		<div className="meta-group live auto-retry" role="status" aria-live="polite">
-			<div className="meta-head" style={{ cursor: "default" }}>
-				<ThinkingOrb state="working" size={20} paused={false} />
-				<span className="meta-label">{t.chat.autoRetryWaiting}</span>
+		<div className="meta-group live auto-retry py-1" role="status" aria-live="polite">
+			<div className="flex flex-wrap items-center gap-2 text-xs">
+				<ThinkingShimmer className="shrink-0 text-xs">{t.chat.autoRetryWaiting}</ThinkingShimmer>
 				{state.maxAttempts > 0 && (
 					<span className="auto-retry-count">
 						{state.attempt}/{state.maxAttempts}
@@ -603,6 +587,9 @@ export const MessageList = memo(function MessageList({
 	onRetryMessage,
 	onCompact,
 	onOpenSettings,
+	scrollerRef,
+	externalScrollControl = false,
+	onWindowingChange,
 }: {
 	messages: ChatMessage[];
 	/** The in-flight pi message (kept out of `messages`; see App.tsx). */
@@ -635,9 +622,23 @@ export const MessageList = memo(function MessageList({
 	onRetryMessage?: (msg: ChatMessage) => void;
 	onCompact?: () => void;
 	onOpenSettings?: () => void;
+	/** Optional external scrolling viewport ref (e.g. beUI MessageScroller's viewportRef). */
+	scrollerRef?: RefObject<HTMLElement | null>;
+	/** When true, an outer MessageScroller owns follow-to-bottom; MessageList only runs search-jump & virtualization. */
+	externalScrollControl?: boolean;
+	/** Notifies the outer MessageScroller when row virtualization toggles so PreviewRail can adapt. */
+	onWindowingChange?: (windowing: boolean) => void;
 }) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const msgElsRef = useRef(new Map<number, HTMLDivElement>());
+	const getScroller = useCallback(
+		(): HTMLElement | null =>
+			scrollerRef?.current ??
+			(scrollRef.current?.closest("section, .chat-scroll") as HTMLElement | null) ??
+			scrollRef.current?.parentElement ??
+			null,
+		[scrollerRef],
+	);
 	// ---- row windowing state ----
 	/** Measured height per row key. Only rows that have been on screen are in
 	 *  here; everything else uses ROW_ESTIMATE_PX. */
@@ -663,17 +664,15 @@ export const MessageList = memo(function MessageList({
 	// (or history) is loaded; only the user's own scrolling can unstick it.
 	const stickRef = useRef(true);
 
-	// The ref element (`.messages`) grows with content; the actual scroll
-	// container is its parent `.chat-scroll`, so scroll that instead.
 	const follow = useCallback(() => {
-		if (autoScroll === false) return;
+		if (autoScroll === false || externalScrollControl) return;
 		const el = scrollRef.current;
-		const scroller = el?.parentElement;
+		const scroller = getScroller();
 		if (!el || !scroller) return;
 		if (stickRef.current) {
 			scroller.scrollTop = scroller.scrollHeight;
 		}
-	}, [autoScroll]);
+	}, [autoScroll, externalScrollControl, getScroller]);
 
 	// Follow growth driven by React state (streaming deltas, message end,
 	// history load…).
@@ -681,14 +680,10 @@ export const MessageList = memo(function MessageList({
 		follow();
 	}, [all, streaming, autoScroll, follow]);
 
-	// Also follow growth that never re-renders: async content (images, fonts),
-	// the working-status row, window resizes.  Both observers are coalesced
-	// into a single rAF so that a burst of mutations (e.g. streaming text
-	// deltas re-rendering many nodes) produces at most one follow() per frame
-	// instead of dozens of forced reflows.
 	useEffect(() => {
+		if (externalScrollControl) return;
 		const el = scrollRef.current;
-		const scroller = el?.parentElement;
+		const scroller = getScroller();
 		if (!el || !scroller) return;
 		let rafId: number | null = null;
 		const throttledFollow = () => {
@@ -797,17 +792,12 @@ export const MessageList = memo(function MessageList({
 			scroller.removeEventListener("pointerdown", onPointerDown);
 			scroller.removeEventListener("keydown", onKeyDown);
 		};
-	}, [follow]);
+	}, [externalScrollControl, follow, getScroller]);
 
-	// Scroll the active search hit into view within the chat scroller (its
-	// parent `.chat-scroll`), not via scrollIntoView (which can also scroll
-	// ancestor containers). Jumping to a hit is explicit user intent: stop
-	// following so the stream can't yank the view back down (scroll events
-	// are no longer treated as user scrolling — see the observer effect).
 	useEffect(() => {
 		if (searchActiveMessageId == null) return;
 		const el = msgElsRef.current.get(searchActiveMessageId);
-		const scroller = scrollRef.current?.parentElement;
+		const scroller = getScroller();
 		if (el && scroller) {
 			stickRef.current = false;
 			const elRect = el.getBoundingClientRect();
@@ -818,7 +808,7 @@ export const MessageList = memo(function MessageList({
 				(scrollerRect.height - elRect.height) / 2;
 			scroller.scrollTo({ top, behavior: "smooth" });
 		}
-	}, [searchActiveMessageId]);
+	}, [searchActiveMessageId, getScroller]);
 
 	const refCb = useCallback((id: number, el: HTMLDivElement | null) => {
 		if (el) msgElsRef.current.set(id, el);
@@ -867,6 +857,9 @@ export const MessageList = memo(function MessageList({
 
 	// ---- which rows are on screen ----
 	const windowing = rows.length > VIRTUALIZE_THRESHOLD;
+	useEffect(() => {
+		onWindowingChange?.(windowing);
+	}, [windowing, onWindowingChange]);
 
 	/** Prefix sums of measured/estimated heights; offs[i] = top of row i. */
 	const offsetsFor = useCallback(
@@ -923,7 +916,7 @@ export const MessageList = memo(function MessageList({
 	);
 
 	const updateWindow = useCallback(() => {
-		const scroller = scrollRef.current?.parentElement;
+		const scroller = getScroller();
 		if (!scroller) return;
 		const next = computeWindow(
 			rows,
@@ -936,12 +929,12 @@ export const MessageList = memo(function MessageList({
 		setRowWindow((prev) =>
 			prev && prev.start === next.start && prev.end === next.end ? prev : next,
 		);
-	}, [computeWindow, rows, searchActiveMessageId]);
+	}, [computeWindow, getScroller, rows, searchActiveMessageId]);
 
 	// Re-window on scroll, coalesced to one update per frame.
 	useEffect(() => {
 		if (!windowing) return;
-		const scroller = scrollRef.current?.parentElement;
+		const scroller = getScroller();
 		if (!scroller) return;
 		let raf = 0;
 		const onScroll = () => {
@@ -956,7 +949,7 @@ export const MessageList = memo(function MessageList({
 			if (raf) cancelAnimationFrame(raf);
 			scroller.removeEventListener("scroll", onScroll);
 		};
-	}, [windowing, updateWindow]);
+	}, [getScroller, windowing, updateWindow]);
 
 	// The effective window. `rowWindow` is null until the first scroll or
 	// measurement lands, so a pure fallback keeps the FIRST paint bounded too —
@@ -980,7 +973,7 @@ export const MessageList = memo(function MessageList({
 	useLayoutEffect(() => {
 		if (!windowing || !win) return;
 		const container = scrollRef.current;
-		const scroller = container?.parentElement;
+		const scroller = getScroller();
 		if (!container || !scroller) return;
 		let changed = false;
 		let idx = win.start;
@@ -1006,7 +999,7 @@ export const MessageList = memo(function MessageList({
 		// looking at; compensate. While following, follow() re-pins instead.
 		if (delta !== 0 && !stickRef.current) scroller.scrollTop += delta;
 		updateWindow();
-	}, [windowing, win, rows, offsetsFor, updateWindow]);
+	}, [getScroller, windowing, win, rows, offsetsFor, updateWindow]);
 
 	// Leaving the windowed regime (a short session, or a session switch) drops
 	// the measurements — they are keyed by row key and would otherwise leak
@@ -1074,7 +1067,7 @@ export const MessageList = memo(function MessageList({
 	}, [all, streaming, working]);
 
 	return (
-		<div ref={scrollRef} className="messages">
+		<MessageGroup ref={scrollRef} spacing="default" className="messages">
 			{/* Windowing spacers keep the scroll height (and therefore the
 			    scrollbar and any auto-scroll to the bottom) honest while only a
 			    slice of the rows is mounted. */}
@@ -1151,6 +1144,6 @@ export const MessageList = memo(function MessageList({
 			{!autoRetry && gapLive && (rows.length === 0 || rows[rows.length - 1].kind !== "turn") && (
 				<GapLiveChip label={gapLabel} />
 			)}
-		</div>
+		</MessageGroup>
 	);
 });

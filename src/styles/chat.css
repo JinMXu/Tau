@@ -641,17 +641,13 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	border-radius: 999px;
 }
 
-/* DSH user bubble: radius 22, 16/24 text, soft blue tint */
+/* User bubble surface now lives in beUI MessageBubble (variant="soft"). */
 .message.user .text-block {
-	background: var(--dsh-bubble);
-	color: var(--dsh-fg-primary);
-	border-radius: 22px;
-	padding: 10px 16px;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-	max-width: min(525px, 82%);
-	font-size: 16px;
-	line-height: 24px;
+	color: inherit;
+	font-size: var(--ousia-chat-font-size);
+	line-height: var(--ousia-chat-line-height);
 }
 
 .message-meta {

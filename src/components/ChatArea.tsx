@@ -27,6 +27,7 @@ import {
 } from "../icons";
 import { Composer } from "./Composer";
 import { MessageList, SubagentLivePanel } from "./MessageList";
+import { MessageScroller } from "./agents/message-scroller";
 import { TodoPanel } from "./TodoPanel";
 import { DiffSidebar, type DiffScope } from "./DiffSidebar";
 import { deriveTurnChanges, extractTodos } from "./chat-rows";
@@ -272,6 +273,8 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 	}, [turnChanges]);
 	const [diffOpen, setDiffOpen] = useState(false);
 	const [diffScope, setDiffScope] = useState<DiffScope>("all");
+	const scrollerRef = useRef<HTMLElement>(null);
+	const [listWindowing, setListWindowing] = useState(false);
 	// Starter prompt prefill on the welcome screen, layered cleanly with
 	// extension-driven externalDraft without interfering with it.
 	const [starterDraft, setStarterDraft] = useState<string | null>(null);
@@ -735,7 +738,24 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 
 			<div className="chat-main-row">
 				<div className="chat-col">
-					<div className="chat-scroll">
+					<MessageScroller
+						viewportRef={scrollerRef}
+						busy={working || streaming}
+						navigation={listWindowing ? undefined : "rail"}
+						followOutput
+						jumpButton
+						className="min-h-0 flex-1"
+						labels={
+							t.app.close === "关闭"
+								? {
+										label: "对话记录",
+										jumpToLatest: "回到底部",
+										navigationLabel: "对话导航",
+										preview: "消息",
+									}
+								: undefined
+						}
+					>
 						<MessageList
 							messages={messages}
 							stream={stream}
@@ -755,9 +775,12 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 							onRetryMessage={onRetryMessage}
 							onCompact={onCompactSession}
 							onOpenSettings={openSettings}
+							scrollerRef={scrollerRef}
+							externalScrollControl
+							onWindowingChange={setListWindowing}
 						/>
 						{subagentRuns.length > 0 && <SubagentLivePanel runs={subagentRuns} t={t} />}
-					</div>
+					</MessageScroller>
 					<TodoPanel todos={todos} agentActive={working} t={t} />
 					{aboveEditorWidgets.map((w, i) => (
 						<div className="ext-widget" key={`above-${i}`}>

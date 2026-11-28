@@ -1,8 +1,11 @@
-import { memo, useState } from "react";
+import { memo, useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import type { Block } from "../chat-types";
 import type { MessageCatalog } from "../i18n";
-import { ChevronRightIcon } from "../icons";
+import { AgentDisclosure } from "./agents/agent-disclosure";
 import { ToolResult, ToolResultOutput } from "./agents/tool-result";
+import { SPRING_SWAP } from "@/lib/ease";
 
 /**
  * Tool call / thinking rendering, shared by the message rows and the folded
@@ -119,22 +122,37 @@ export const ThinkingBlock = memo(function ThinkingBlock({
 	text: string;
 	t: MessageCatalog;
 }) {
-	// Percho ThinkingRow verbatim: a bare "思考过程" label row (no icon, the
-	// arrow only appears on hover, rotates 90° when open) with the raw
-	// thinking text indented beneath. No streaming variants — inside a live
-	// group the label stays put while the body grows.
 	const [open, setOpen] = useState(false);
+	const reduce = useReducedMotion() ?? false;
+	const baseId = useId();
+	const triggerId = `${baseId}-trigger`;
+	const contentId = `${baseId}-content`;
+
 	return (
-		<details
-			className="think-row"
-			open={open}
-			onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
-		>
-			<summary className="think-row-head">
+		<div className="think-row">
+			<button
+				id={triggerId}
+				type="button"
+				aria-expanded={open}
+				aria-controls={contentId}
+				onClick={() => setOpen((v) => !v)}
+				className="group flex items-center gap-1.5 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+			>
 				<span className="think-row-label">{t.chat.thinking}</span>
-				<ChevronRightIcon size={12} className="think-row-arrow" />
-			</summary>
-			<div className="think-row-text">{text}</div>
-		</details>
+				<motion.span
+					aria-hidden="true"
+					animate={{ rotate: open ? 180 : 0 }}
+					transition={reduce ? { duration: 0 } : SPRING_SWAP}
+					className="flex text-muted-foreground/55 transition-colors group-hover:text-muted-foreground"
+				>
+					<ChevronDown className="size-3" />
+				</motion.span>
+			</button>
+			<AgentDisclosure id={contentId} role="region" aria-labelledby={triggerId} open={open}>
+				<div className="mt-1.5 border-l-2 border-border/80 pl-3 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
+					{text}
+				</div>
+			</AgentDisclosure>
+		</div>
 	);
 });

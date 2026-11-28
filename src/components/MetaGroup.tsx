@@ -1,12 +1,13 @@
-import { memo, useEffect, useMemo, useReducer, useState } from "react";
+import { memo, useEffect, useId, useMemo, useReducer, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import type { MessageCatalog } from "../i18n";
-import { ChevronDownIcon } from "../icons";
-import { useSweepHighlight } from "./use-sweep-highlight";
-import { ThinkingOrb } from "thinking-orbs";
-import { PreviewTicker, type LivePreviewItem } from "./PreviewTicker";
 import { ToolCard, ThinkingBlock } from "./ToolCard";
 import { formatDuration } from "../format";
 import { AgentActivity, type AgentActivityItem } from "./agents/agent-activity";
+import { AgentDisclosure } from "./agents/agent-disclosure";
+import { ThinkingShimmer } from "./agents/loading-states/thinking-shimmer";
+import { SPRING_SWAP } from "@/lib/ease";
 import {
 	summarizeCategories,
 	type GroupEntry,
@@ -15,12 +16,10 @@ import {
 } from "./chat-rows";
 
 /**
- * MetaGroup — the folded work group, now rendered through beui's
- * AgentActivity: while the agent works the header is a ThinkingShimmer line
- * and entries stream in; once settled it folds under a category-summary line
- * ("读取 1 个文件 · 编辑 2 个文件"). Expanding shows the same full thinking
- * rows and tool cards as before (carried as text-type activity items, which
- * render their content verbatim).
+ * MetaGroup — the folded work group rendered through beUI's AgentActivity +
+ * ThinkingShimmer. While the agent works, the header shows a pure beUI
+ * ThinkingShimmer status line alongside the latest tool/thinking preview; once
+ * settled it folds under a category-summary line ("读取 1 个文件 · 编辑 2 个文件").
  */
 
 /** en plural units (zh templates ignore the {unit} param). */
@@ -107,8 +106,7 @@ export const MetaGroup = memo(
 
 		// Activity items: one per entry, content = the existing full renderer
 		// (ThinkingBlock / ToolCard) so expansion keeps the complete args +
-		// output exactly as before. The beui shell contributes the live
-		// shimmer, the streaming entrance, and the folded summary.
+		// output. The beUI shell contributes the shimmer, disclosure, and summary.
 		const items = useMemo<AgentActivityItem[]>(
 			() =>
 				entries.map((e) => ({
@@ -129,26 +127,6 @@ export const MetaGroup = memo(
 			[entries, live, t],
 		);
 
-		// Live preview items: one per activity (thinking text / tool name +
-		// summarized args), in arrival order. PreviewTicker shows the newest
-		// (latest-wins) and slides rows up as activities change.
-		const liveItems = useMemo<LivePreviewItem[]>(
-			() =>
-				entries.map((e) => {
-					const p = previewOf(e);
-					const id = `${e.msgId}:${e.blockIndex}`;
-					return p.kind === "tool"
-						? { kind: "tool" as const, id, name: p.name ?? "", text: p.text }
-						: { kind: "thinking" as const, id, text: p.text };
-				}),
-			[entries],
-		);
-		// Codex-style sweep highlight shared by the label and the preview's
-		// tool name (percho: one band, constant speed, rAF-painted).
-		const { labelRef, wrapRef } = useSweepHighlight(live, liveItems.map((i) => i.id).join(","));
-
-		// Working status row: the sweep-highlighted label + per-activity ticker
-		// (our orb/ticker language) rendered through beui's working-status slot.
 		const summaryLine = (
 			<span className="meta-summary-line">
 				{summary.map((seg, i) => (
@@ -159,9 +137,7 @@ export const MetaGroup = memo(
 			</span>
 		);
 
-		// Single settled entry (e.g. one thinking block before the text)
-		// renders as a bare row without the folding chrome — same as percho,
-		// which only wraps groups of 2+ (or working) in the shell.
+		// Single settled entry renders cleanly without redundant group chrome.
 		if (entries.length === 1 && !live) {
 			const e = entries[0];
 			return (
@@ -184,18 +160,14 @@ export const MetaGroup = memo(
 					summary={summaryLine}
 					collapseOnComplete
 					renderWorkingStatus={() => (
-						<div className="meta-head" style={{ cursor: "default" }}>
-							<ThinkingOrb
-								state={preview.kind === "tool" ? "connecting" : "working"}
-								size={20}
-								paused={false}
-							/>
-							<span ref={labelRef} className="meta-label sweep-target">
-								{label}
-							</span>
-							<span className="meta-preview" ref={wrapRef}>
-								<PreviewTicker items={liveItems} reserveSpace />
-							</span>
+						<div className="flex min-w-0 items-center gap-2 text-xs">
+							<ThinkingShimmer className="shrink-0 text-xs">{label}</ThinkingShimmer>
+							{preview.text ? (
+								<span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/75">
+									{preview.name ? `${preview.name}: ` : ""}
+									{preview.text}
+								</span>
+							) : null}
 						</div>
 					)}
 					contentClassName="meta-body"
@@ -205,10 +177,6 @@ export const MetaGroup = memo(
 	},
 	(prev, next) => {
 		// Cheap equality: same live flag, same length, same per-entry identity.
-		// Deltas update blocks immutably (flushDeltas / toolcall_end always
-		// create fresh block objects), so reference equality is enough to
-		// catch a streaming tool call's growing args / arriving result —
-		// without these the live group freezes on its first args snapshot.
 		if (prev.live !== next.live || prev.t !== next.t || prev.entries.length !== next.entries.length)
 			return false;
 		for (let i = 0; i < prev.entries.length; i++) {
@@ -272,8 +240,8 @@ function TurnTimer({
 
 /**
  * Turn footer row: timer first (every turn), file-change chip when the turn
- * touched files. With changes the whole row is expandable to a file list;
- * clicking a file opens the diff sidebar.
+ * touched files. Expanding uses beUI's AgentDisclosure; clicking a file opens
+ * the diff sidebar.
  */
 export function TurnDiffRow({
 	changes,
@@ -281,8 +249,6 @@ export function TurnDiffRow({
 	endedAt,
 	live,
 	liveStart,
-	/** 该 chip 刚出现（轮末首次渲染）时为 true：最外层额外挂 .turn-diff-enter 播一次入场 pop
-	 *  （percho globals.css:988-1002），由 MessageList 传入。 */
 	entering,
 	onOpenDiff,
 	t,
@@ -297,6 +263,10 @@ export function TurnDiffRow({
 	t: MessageCatalog;
 }) {
 	const [open, setOpen] = useState(false);
+	const reduce = useReducedMotion() ?? false;
+	const baseId = useId();
+	const triggerId = `${baseId}-trigger`;
+	const contentId = `${baseId}-content`;
 	const enterCls = entering ? " turn-diff-enter" : "";
 	const timer = (
 		<TurnTimer startedAt={startedAt} endedAt={endedAt} live={live} liveStart={liveStart} />
@@ -308,9 +278,11 @@ export function TurnDiffRow({
 	return (
 		<div className={`turn-diff${live ? " live" : ""}${enterCls}`}>
 			<button
+				id={triggerId}
 				type="button"
 				className="turn-diff-head"
 				aria-expanded={open}
+				aria-controls={contentId}
 				onClick={() => setOpen((v) => !v)}
 			>
 				{timer}
@@ -325,11 +297,16 @@ export function TurnDiffRow({
 				</span>
 				<span className="turn-diff-stat turn-diff-added">+{changes.totalAdded}</span>
 				<span className="turn-diff-stat turn-diff-removed">−{changes.totalRemoved}</span>
-				<span className="turn-diff-chev" aria-hidden="true">
-					<ChevronDownIcon size={11} className={open ? "open" : ""} />
-				</span>
+				<motion.span
+					aria-hidden="true"
+					animate={{ rotate: open ? 180 : 0 }}
+					transition={reduce ? { duration: 0 } : SPRING_SWAP}
+					className="flex shrink-0 text-muted-foreground/60"
+				>
+					<ChevronDown className="size-3" />
+				</motion.span>
 			</button>
-			{open && (
+			<AgentDisclosure id={contentId} role="region" aria-labelledby={triggerId} open={open}>
 				<div className="turn-diff-files">
 					{changes.files.map((f) => (
 						<button
@@ -350,7 +327,7 @@ export function TurnDiffRow({
 						</button>
 					))}
 				</div>
-			)}
+			</AgentDisclosure>
 		</div>
 	);
 }
