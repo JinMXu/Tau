@@ -613,9 +613,37 @@ export async function compactSessionImages(
 	return invoke("pi_compact_session_images", { path });
 }
 
-/** List project files (relative paths, dirs end with "/") for `@` completion. */
+/** List project files (relative paths, dirs end with "/") for `@` completion & file browser. */
 export async function projectFiles(project: string): Promise<string[]> {
 	return invoke("pi_project_files", { project });
+}
+
+export interface WorkspaceFilePreview {
+	path: string;
+	size: number;
+	kind: "text" | "image" | "binary";
+	mime: string | null;
+	content: string | null;
+	truncated: boolean;
+	totalLines: number | null;
+}
+
+/** Read a workspace file for in-app preview (text/code/markdown/image/binary). */
+export async function readWorkspaceFile(
+	project: string,
+	path: string,
+): Promise<WorkspaceFilePreview> {
+	return invoke("pi_read_workspace_file", { project, path });
+}
+
+/** Reveal a workspace file in Explorer / Finder. */
+export async function revealWorkspaceFile(project: string, path: string): Promise<void> {
+	return invoke("pi_reveal_workspace_file", { project, path });
+}
+
+/** Open a workspace file with the OS default application. */
+export async function openWorkspaceFile(project: string, path: string): Promise<void> {
+	return invoke("pi_open_workspace_file", { project, path });
 }
 
 /** Pick an external JSONL session and import it into the sessions directory. */

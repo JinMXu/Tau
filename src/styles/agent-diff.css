@@ -4,23 +4,13 @@
  * ----------------------------------------------------------------------- */
 
 :root {
-	--diff-add: #2d7a4d;
-	--diff-add-bg: rgba(45, 122, 77, 0.085);
-	--diff-add-gutter: rgba(45, 122, 77, 0.13);
-	--diff-del: #c24136;
-	--diff-del-bg: rgba(194, 65, 54, 0.075);
-	--diff-del-gutter: rgba(194, 65, 54, 0.12);
-	--todo-green: #2d7a4d;
-}
-
-html[data-theme="dark"] {
-	--diff-add: #58b87e;
-	--diff-add-bg: rgba(88, 184, 126, 0.09);
-	--diff-add-gutter: rgba(88, 184, 126, 0.14);
-	--diff-del: #e06c60;
-	--diff-del-bg: rgba(224, 108, 96, 0.09);
-	--diff-del-gutter: rgba(224, 108, 96, 0.13);
-	--todo-green: #58b87e;
+	--diff-add: var(--status-ok);
+	--diff-add-bg: color-mix(in srgb, var(--status-ok) 9%, transparent);
+	--diff-add-gutter: color-mix(in srgb, var(--status-ok) 14%, transparent);
+	--diff-del: var(--status-err);
+	--diff-del-bg: color-mix(in srgb, var(--status-err) 9%, transparent);
+	--diff-del-gutter: color-mix(in srgb, var(--status-err) 13%, transparent);
+	--todo-green: var(--status-ok);
 }
 
 /* --- layout: chat column + push diff sidebar --- */
@@ -985,19 +975,25 @@ html[data-theme="dark"] {
 	--markdown-link-hover: var(--link);
 }
 .markdown-body .paragraph-node {
-	margin: 0.55rem 0;
+	margin: 0.6em 0;
+}
+.markdown-body .paragraph-node:first-child {
+	margin-top: 0;
+}
+.markdown-body .paragraph-node:last-child {
+	margin-bottom: 0;
 }
 .markdown-body ul,
 .markdown-body ol {
-	margin: 0.55rem 0;
-	padding-left: 1.25rem;
+	margin: 0.6em 0;
+	padding-left: 1.35em;
 }
 .markdown-body li {
-	margin: 0.35rem 0;
+	margin: 0.3em 0;
 }
 .markdown-body .blockquote-node {
-	margin: 0.55rem 0;
-	padding-left: 0.75rem;
+	margin: 0.7em 0;
+	padding-left: 0.85em;
 	border-left: 2px solid var(--markdown-quote-border);
 	font-weight: normal;
 	font-style: normal;
@@ -1005,27 +1001,29 @@ html[data-theme="dark"] {
 }
 .markdown-body .heading-node {
 	font-weight: 600;
+	letter-spacing: -0.015em;
 }
 .markdown-body .heading-1 {
-	margin: 0.9rem 0 0.35rem;
-	font-size: 1.25rem;
-	line-height: 1.4;
+	margin: 1.15em 0 0.4em;
+	font-size: 1.35em;
+	line-height: 1.35;
 }
 .markdown-body .heading-2 {
-	margin: 0.85rem 0 0.35rem;
-	font-size: 1.125rem;
-	line-height: 1.4;
+	margin: 1.05em 0 0.35em;
+	font-size: 1.2em;
+	line-height: 1.38;
 }
 .markdown-body .heading-3 {
-	margin: 0.65rem 0 0.3rem;
-	font-size: 1rem;
+	margin: 0.85em 0 0.3em;
+	font-size: 1.08em;
 	line-height: 1.4;
 }
 .markdown-body .heading-4,
 .markdown-body .heading-5,
 .markdown-body .heading-6 {
-	margin: 0.6rem 0 0.3rem;
-	font-size: 0.9375rem;
+	margin: 0.75em 0 0.25em;
+	font-size: 1em;
+	line-height: 1.45;
 }
 .markdown-body .link-node {
 	text-decoration: underline;
@@ -1127,24 +1125,26 @@ html[data-theme="dark"] {
 /* monaco 灏辩华鍓?澶辫触鏃剁殑绾枃鏈?fallback锛氬簱榛樿 font-family/background 鍏?inherit锛堟贩鍏ユ鏂囦綋锛夛紝
    琛ラ綈绛夊瀛椾綋涓庝富棰樿壊琛ㄩ潰锛屽姞杞界灛闂翠笉绐佸厐 */
 .markdown-body .code-fallback-plain {
-	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-	font-size: 12.5px;
+	font-family: var(--font-mono);
+	font-size: 0.88em;
 	padding: 0.75rem 1rem;
 }
 .markdown-body .inline-code {
-	padding: 0.125rem 0.25rem;
-	border-radius: 0.25rem;
+	font-family: var(--font-mono);
+	padding: 0.12em 0.35em;
+	border-radius: 5px;
 	background: var(--markdown-code-bg);
 	color: var(--markdown-code-text);
-	font-size: 12.5px;
+	font-size: 0.88em;
 }
 .markdown-body .table-node {
-	font-size: 13px;
+	font-size: 0.92em;
+	line-height: 1.5;
 }
 .markdown-body .table-node th,
 .markdown-body .table-node td {
 	border: 1px solid var(--markdown-table-border);
-	padding: 0.25rem 0.5rem;
+	padding: 0.35rem 0.625rem;
 	text-align: left;
 }
 .markdown-body .table-node th {

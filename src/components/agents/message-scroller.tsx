@@ -192,6 +192,7 @@ export function MessageScroller({
   const [railItems, setRailItems] = useState<PreviewRailItem[]>([]);
   const [activeRailId, setActiveRailId] = useState("");
   const [railOverflowing, setRailOverflowing] = useState(false);
+  const [railItemSize, setRailItemSize] = useState(15);
   // Mirrors followingRef for rendering: the jump button shows while false.
   const [atLiveEdge, setAtLiveEdge] = useState(true);
   const {
@@ -272,12 +273,13 @@ export function MessageScroller({
     if (!content || !viewport) return;
 
     // Show user turns in the rail (paired with the following assistant reply
-    // preview) when user messages exist, keeping the rail crisp and scannable.
+    // preview) when there are multiple user turns; for single-turn long
+    // transcripts, fall back to all messages so the rail still navigates cleanly.
     const allMessages = Array.from(
       content.querySelectorAll<HTMLElement>('[data-slot="message"]'),
     );
     const userMessages = allMessages.filter((m) => m.dataset.from === "user");
-    const railSources = userMessages.length > 0 ? userMessages : allMessages;
+    const railSources = userMessages.length >= 2 ? userMessages : allMessages;
     const targets = new Map<string, HTMLElement>();
     const nextItems = railSources.map((message, index) => {
       let id = railIdRef.current.get(message);
@@ -329,6 +331,12 @@ export function MessageScroller({
         );
       return unchanged ? current : nextItems;
     });
+    const availableHeight = Math.max(120, viewport.clientHeight - 48);
+    const computedSize = Math.max(
+      8,
+      Math.min(16, Math.floor(availableHeight / Math.max(1, railSources.length))),
+    );
+    setRailItemSize((current) => (current === computedSize ? current : computedSize));
     setRailOverflowing(
       viewport.scrollHeight > viewport.clientHeight + 1 && railSources.length > 1,
     );
@@ -345,8 +353,8 @@ export function MessageScroller({
 
   useLayoutEffect(() => {
     tRef.current = t;
-    scheduleRailSync();
-  }, [t, scheduleRailSync]);
+    if (!busy) scheduleRailSync();
+  }, [busy, t, scheduleRailSync]);
 
   const releaseAfterScroll = useCallback(
     (viewport: HTMLElement, behavior: ScrollBehavior) => {
@@ -488,7 +496,14 @@ export function MessageScroller({
       const target = railTargetsRef.current.get(item.id);
       if (!viewport || !target) return;
 
+      const isLast = railItems.at(-1)?.id === item.id;
       setActiveRailId(item.id);
+      if (isLast) {
+        setFollowing(true);
+        scrollToEnd(reduce || !smooth ? "auto" : "smooth");
+        return;
+      }
+
       setFollowing(false);
       programmaticScrollRef.current = true;
       const viewportRect = viewport.getBoundingClientRect();
@@ -506,7 +521,7 @@ export function MessageScroller({
       }
       releaseAfterScroll(viewport, behavior);
     },
-    [reduce, releaseAfterScroll, setFollowing, smooth],
+    [railItems, reduce, releaseAfterScroll, scrollToEnd, setFollowing, smooth],
   );
 
   const viewport = (
@@ -551,11 +566,10 @@ export function MessageScroller({
       }}
       className={cn(
         "chat-scroll h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        navigation === "rail"
-          ? "[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        navigation === "rail" && railOverflowing
+          ? "[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pr-10"
           : "[scrollbar-gutter:stable]",
         viewportClassName,
-        navigation === "rail" && railOverflowing && "pr-8",
       )}
     >
       <div
@@ -589,12 +603,12 @@ export function MessageScroller({
           onItemSelect={scrollToRailItem}
           previewSide="before"
           highlightActive
-          itemSize={14}
+          itemSize={railItemSize}
           className="h-full min-h-0 overflow-hidden"
-          previewContainerClassName="right-8 left-3"
-          previewClassName="mr-1 w-64 max-w-full [&_[data-slot=preview-rail-card]]:h-20 [&_[data-slot=preview-rail-card]]:overflow-hidden [&_[data-slot=preview-rail-card]]:p-3 [&_[data-slot=preview-rail-title]]:line-clamp-1 [&_[data-slot=preview-rail-title]]:text-xs [&_[data-slot=preview-rail-title]]:leading-4 [&_[data-slot=preview-rail-description]]:line-clamp-2 [&_[data-slot=preview-rail-description]]:text-xs [&_[data-slot=preview-rail-description]]:leading-4"
+          previewContainerClassName="right-11 left-3"
+          previewClassName="mr-1 w-68 max-w-full [&_[data-slot=preview-rail-card]]:max-h-24 [&_[data-slot=preview-rail-card]]:overflow-hidden [&_[data-slot=preview-rail-card]]:rounded-xl [&_[data-slot=preview-rail-card]]:border-border/90 [&_[data-slot=preview-rail-card]]:bg-popover/95 [&_[data-slot=preview-rail-card]]:p-3 [&_[data-slot=preview-rail-card]]:shadow-lg [&_[data-slot=preview-rail-card]]:backdrop-blur-md [&_[data-slot=preview-rail-title]]:line-clamp-1 [&_[data-slot=preview-rail-title]]:text-xs [&_[data-slot=preview-rail-title]]:font-medium [&_[data-slot=preview-rail-title]]:leading-4 [&_[data-slot=preview-rail-description]]:line-clamp-2 [&_[data-slot=preview-rail-description]]:text-[11.5px] [&_[data-slot=preview-rail-description]]:leading-4"
           railClassName={cn(
-            "absolute inset-y-3 right-1 w-7 content-center py-1 [&_[data-slot=preview-rail-item]]:w-7 [&_[data-slot=preview-rail-item]]:justify-end [&_[data-slot=preview-rail-tick]]:h-px [&_[data-slot=preview-rail-tick]]:w-4 [&_[data-slot=preview-rail-tick]]:origin-right",
+            "absolute inset-y-4 right-2 w-8 content-center py-1 transition-opacity duration-200 [&_[data-slot=preview-rail-item]]:w-8 [&_[data-slot=preview-rail-item]]:justify-end [&_[data-slot=preview-rail-item]]:pr-0.5 [&_[data-slot=preview-rail-tick]]:h-[2px] [&_[data-slot=preview-rail-tick]]:w-5 [&_[data-slot=preview-rail-tick]]:origin-right [&_[data-slot=preview-rail-tick]]:rounded-full [&_[data-slot=preview-rail-item][aria-current=location]_[data-slot=preview-rail-tick]]:text-primary",
             railOverflowing
               ? "pointer-events-auto opacity-100"
               : "pointer-events-none opacity-0",
@@ -621,9 +635,16 @@ export function MessageScroller({
                 type="button"
                 onClick={jumpToLatest}
                 aria-label={t("jumpToLatest")}
-                className="pointer-events-auto inline-flex size-8 items-center justify-center rounded-full border border-(--color-border-strong) bg-card text-muted-foreground shadow-[0_8px_24px_-8px_rgb(0_0_0/0.16)] outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]"
+                className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-(--color-border-strong) bg-card/95 px-3 text-xs font-medium text-muted-foreground shadow-[0_8px_24px_-8px_rgb(0_0_0/0.22)] backdrop-blur-md outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]"
               >
-                <ArrowDown aria-hidden="true" className="size-4" />
+                {busy ? (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 animate-pulse rounded-full bg-primary"
+                  />
+                ) : null}
+                <span>{t("jumpToLatest")}</span>
+                <ArrowDown aria-hidden="true" className="size-3.5" />
               </button>
             </Tooltip>
           </motion.div>

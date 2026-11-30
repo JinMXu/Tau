@@ -2060,6 +2060,10 @@ useEffect(() => {
 						id: m.id,
 						name: m.name,
 						thinkingLevels: m.thinkingLevels,
+						contextWindow: m.contextWindow,
+						maxTokens: m.maxTokens,
+						reasoning: m.reasoning,
+						input: m.input,
 					}));
 					break;
 				} catch (e) {

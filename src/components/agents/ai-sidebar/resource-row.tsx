@@ -261,7 +261,7 @@ export function ResourceRow({
       onDragOver={(event) => onDragOver(event, row)}
       onDrop={onDrop}
       className={cn(
-        "group/resource relative flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-[10px] border border-transparent pr-2 text-xs outline-none",
+        "group/resource relative flex min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-[10px] border border-transparent pr-2 text-[13px] outline-none",
         "text-sidebar-muted transition-colors hover:bg-sidebar-hover hover:text-sidebar-foreground",
         "focus-visible:bg-sidebar-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         "data-[menu-open=true]:bg-sidebar-hover data-[menu-open=true]:text-sidebar-foreground",

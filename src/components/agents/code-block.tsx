@@ -118,7 +118,7 @@ export function CodeBlock({
       data-state={status}
       aria-busy={streaming}
       className={cn(
-        "w-full overflow-hidden rounded-2xl bg-muted/80 text-sm",
+        "w-full overflow-hidden rounded-xl border border-border/75 bg-[var(--code-bg)] text-sm",
         className,
       )}
     >
@@ -142,8 +142,8 @@ export function CodeBlock({
             className={cn(
               "ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
               streaming
-                ? "text-blue-600 dark:text-blue-400"
-                : "text-emerald-600 dark:text-emerald-400",
+                ? "text-primary"
+                : "text-success",
             )}
           >
             <IconSwap id={streaming ? "writing" : "ready"}>

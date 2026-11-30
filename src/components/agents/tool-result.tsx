@@ -104,13 +104,13 @@ function getSwapKey(value: ReactNode, fallback: string) {
 
 function getStatusClass(status: ToolResultStatus) {
   if (status === "running") {
-    return "text-blue-600 dark:text-blue-400";
+    return "text-primary";
   }
   if (status === "success") {
-    return "text-emerald-600 dark:text-emerald-400";
+    return "text-success";
   }
   if (status === "error") {
-    return "text-rose-600 dark:text-rose-400";
+    return "text-destructive";
   }
   return "text-muted-foreground";
 }
@@ -305,9 +305,9 @@ export function ToolResult({
             "grid shrink-0 place-items-center",
             compact ? "size-3.5" : "size-4",
             running
-              ? "text-blue-500 dark:text-blue-400"
+              ? "text-primary"
               : status === "error"
-                ? "text-rose-500 dark:text-rose-400"
+                ? "text-destructive"
                 : "text-muted-foreground/75",
           )}
         >
@@ -389,7 +389,7 @@ export function ToolResult({
         open={currentOpen}
       >
         <div className={compact ? "pl-5 pt-1 pb-1" : "pl-6 pt-1.5"}>
-          <div className="overflow-hidden rounded-xl bg-muted/80">
+          <div className="overflow-hidden rounded-xl border border-border/75 bg-[var(--tool-bg)]">
           <div
             ref={viewportRef}
             role={currentOpen && running ? "log" : undefined}

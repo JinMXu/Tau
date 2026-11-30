@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { Eye, FolderTree, GitCompareArrows } from "lucide-react";
 import type { MessageCatalog } from "../i18n";
 import { STORAGE_KEYS } from "../app-constants";
 import { usePersistedState } from "../hooks/use-persisted-state";
@@ -10,6 +11,7 @@ import { FileDiff, type FileDiffLine } from "./agents/file-diff";
 import { Button } from "./motion/button";
 import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 import { Tooltip } from "./motion/tooltip";
+import { WorkspaceFilesPane, type ModifiedFileBadge } from "./WorkspaceFilesPane";
 
 /**
  * DiffSidebar — right-hand file-changes column powered by beUI's <FileDiff>
@@ -26,10 +28,12 @@ const MAX_WIDTH = 760;
 function DiffFileCard({
 	file,
 	defaultOpen,
+	onPreviewFile,
 	t,
 }: {
 	file: TurnChanges["files"][number];
 	defaultOpen: boolean;
+	onPreviewFile?: (path: string) => void;
 	t: MessageCatalog;
 }) {
 	const [expandedAll, setExpandedAll] = useState(false);
@@ -67,9 +71,13 @@ function DiffFileCard({
 	const language = useMemo(() => languageFromPath(file.path), [file.path]);
 
 	return (
-		<div className="rounded-xl border border-border/70 bg-card/45 px-2.5 py-1">
+		<div className="relative rounded-xl border border-border/70 bg-card/45 px-2.5 py-1">
 			<FileDiff
-				file={<span title={file.path}>{`\u200e${file.path}`}</span>}
+				file={
+					<span className="inline-flex min-w-0 items-center gap-1.5" title={file.path}>
+						<span className="truncate">{`\u200e${file.path}`}</span>
+					</span>
+				}
 				lines={visibleLines}
 				status="complete"
 				defaultOpen={defaultOpen}
@@ -82,6 +90,18 @@ function DiffFileCard({
 					copied: t.chat.copied,
 				}}
 			/>
+			{onPreviewFile ? (
+				<div className="mt-1 flex justify-end border-t border-border/45 pt-1">
+					<button
+						type="button"
+						onClick={() => onPreviewFile(file.path)}
+						className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+					>
+						<Eye className="size-3" aria-hidden="true" />
+						<span>{t.diff.viewFile}</span>
+					</button>
+				</div>
+			) : null}
 			{capped && !expandedAll ? (
 				<button
 					type="button"
@@ -96,9 +116,25 @@ function DiffFileCard({
 }
 
 export type DiffScope = "all" | "latest";
+export type RightPanelTab = "diff" | "files";
+
+function toWorkspaceRelative(filePath: string, workspace: string | null): string {
+	const norm = filePath.replace(/\\/g, "/");
+	if (!workspace) return norm.replace(/^\.\//, "");
+	const wsNorm = workspace.replace(/\\/g, "/").replace(/\/+$/, "");
+	if (norm.toLowerCase().startsWith(`${wsNorm.toLowerCase()}/`)) {
+		return norm.slice(wsNorm.length + 1);
+	}
+	return norm.replace(/^\.\//, "");
+}
 
 export function DiffSidebar({
 	open,
+	tab = "diff",
+	onTabChange,
+	workspace = null,
+	selectedFile = null,
+	onSelectFile,
 	turns,
 	scope,
 	onScopeChange,
@@ -107,6 +143,11 @@ export function DiffSidebar({
 	t,
 }: {
 	open: boolean;
+	tab?: RightPanelTab;
+	onTabChange?: (tab: RightPanelTab) => void;
+	workspace?: string | null;
+	selectedFile?: string | null;
+	onSelectFile?: (path: string | null) => void;
 	/** All turns' changes, newest last. */
 	turns: TurnChanges[];
 	scope: DiffScope;
@@ -123,6 +164,31 @@ export function DiffSidebar({
 	const totalAdded = turns.reduce((n, c) => n + c.totalAdded, 0);
 	const totalRemoved = turns.reduce((n, c) => n + c.totalRemoved, 0);
 	const hasContent = visible.length > 0;
+
+	const modifiedFiles = useMemo(() => {
+		const map = new Map<string, ModifiedFileBadge>();
+		for (const turn of turns) {
+			for (const f of turn.files) {
+				const rel = toWorkspaceRelative(f.path, workspace);
+				const prev = map.get(rel);
+				if (prev) {
+					prev.added += f.added;
+					prev.removed += f.removed;
+				} else {
+					map.set(rel, { added: f.added, removed: f.removed });
+				}
+			}
+		}
+		return map;
+	}, [turns, workspace]);
+
+	const handlePreviewFromDiff = useCallback(
+		(filePath: string) => {
+			onSelectFile?.(filePath);
+			onTabChange?.("files");
+		},
+		[onSelectFile, onTabChange],
+	);
 	// Re-run the slide-in content animation whenever the sidebar opens.
 	const [openCount, setOpenCount] = useState(0);
 	useEffect(() => {
@@ -188,31 +254,44 @@ export function DiffSidebar({
 			)}
 			<div className="diff-sidebar-in" key={openCount} style={{ width }}>
 				<div className="diff-side-head">
-					<span className="diff-side-title">{t.diff.title}</span>
-					{hasContent ? (
-						<span className="diff-side-sum">
-							<span className="diff-side-files">
-								{t.diff.filesSummary.replace("{count}", String(totalFiles))}
-							</span>{" "}
-							<span className="turn-diff-added">+{totalAdded}</span>{" "}
-							<span className="turn-diff-removed">−{totalRemoved}</span>
-						</span>
-					) : null}
+					<Tabs
+						value={tab}
+						onValueChange={(v) => onTabChange?.(v as RightPanelTab)}
+						variant="segment"
+					>
+						<TabsList className="border border-border bg-secondary/60 p-0.5">
+							<TabsTrigger value="diff" className="gap-1.5 px-2.5 py-1 text-[11.5px]">
+								<GitCompareArrows className="size-3" aria-hidden="true" />
+								<span>{t.diff.title}</span>
+								{totalFiles > 0 ? (
+									<span className="font-mono text-[10px] tabular-nums opacity-70">
+										{totalFiles}
+									</span>
+								) : null}
+							</TabsTrigger>
+							<TabsTrigger value="files" className="gap-1.5 px-2.5 py-1 text-[11.5px]">
+								<FolderTree className="size-3" aria-hidden="true" />
+								<span>{t.files.title}</span>
+							</TabsTrigger>
+						</TabsList>
+					</Tabs>
 					<div className="diff-side-actions">
-						<Tabs
-							value={scope}
-							onValueChange={(v) => onScopeChange(v as DiffScope)}
-							variant="segment"
-						>
-							<TabsList className="border border-border bg-secondary/60 p-0.5">
-								<TabsTrigger value="all" className="px-2 py-0.5 text-[11px]">
-									{t.diff.scopeAll}
-								</TabsTrigger>
-								<TabsTrigger value="latest" className="px-2 py-0.5 text-[11px]">
-									{t.diff.scopeLatest}
-								</TabsTrigger>
-							</TabsList>
-						</Tabs>
+						{tab === "diff" && hasContent ? (
+							<Tabs
+								value={scope}
+								onValueChange={(v) => onScopeChange(v as DiffScope)}
+								variant="segment"
+							>
+								<TabsList className="border border-border bg-secondary/60 p-0.5">
+									<TabsTrigger value="all" className="px-2 py-0.5 text-[11px]">
+										{t.diff.scopeAll}
+									</TabsTrigger>
+									<TabsTrigger value="latest" className="px-2 py-0.5 text-[11px]">
+										{t.diff.scopeLatest}
+									</TabsTrigger>
+								</TabsList>
+							</Tabs>
+						) : null}
 						<Tooltip content={t.app.close} side="bottom">
 							<Button
 								variant="ghost"
@@ -226,41 +305,67 @@ export function DiffSidebar({
 						</Tooltip>
 					</div>
 				</div>
-				{branch && (
-					<div className="diff-side-branch">
-						<BranchIcon size={12} />
-						<span>{branch}</span>
+				{tab === "diff" && (branch || hasContent) ? (
+					<div className="diff-side-branch justify-between">
+						<span className="inline-flex min-w-0 items-center gap-1.5">
+							{branch ? (
+								<>
+									<BranchIcon size={12} />
+									<span className="truncate">{branch}</span>
+								</>
+							) : null}
+						</span>
+						{hasContent ? (
+							<span className="diff-side-sum shrink-0">
+								<span className="diff-side-files">
+									{t.diff.filesSummary.replace("{count}", String(totalFiles))}
+								</span>{" "}
+								<span className="turn-diff-added">+{totalAdded}</span>{" "}
+								<span className="turn-diff-removed">−{totalRemoved}</span>
+							</span>
+						) : null}
+					</div>
+				) : null}
+				{tab === "files" ? (
+					<WorkspaceFilesPane
+						workspace={workspace}
+						selectedPath={selectedFile}
+						onSelectPath={(p) => onSelectFile?.(p)}
+						modifiedFiles={modifiedFiles}
+						t={t}
+					/>
+				) : (
+					<div className="diff-side-scroll">
+						{!hasContent ? (
+							<div className="diff-empty">{t.diff.empty}</div>
+						) : (
+							visible.map((tc, gi) => (
+								<div className="diff-turn-group" key={tc.turnIndex}>
+									<div className="diff-tg-head">
+										<span className="diff-tg-title">
+											{t.diff.turnLabel.replace("{n}", String(tc.turnIndex + 1))}
+										</span>
+										<span className="diff-tg-sum">
+											<span className="turn-diff-added">+{tc.totalAdded}</span>{" "}
+											<span className="turn-diff-removed">−{tc.totalRemoved}</span>
+										</span>
+									</div>
+									<div className="flex flex-col gap-2">
+										{tc.files.map((f, fi) => (
+											<DiffFileCard
+												key={`${tc.turnIndex}:${f.path}`}
+												file={f}
+												defaultOpen={gi === 0 && fi === 0}
+												onPreviewFile={workspace ? handlePreviewFromDiff : undefined}
+												t={t}
+											/>
+										))}
+									</div>
+								</div>
+							))
+						)}
 					</div>
 				)}
-				<div className="diff-side-scroll">
-					{!hasContent ? (
-						<div className="diff-empty">{t.diff.empty}</div>
-					) : (
-						visible.map((tc, gi) => (
-							<div className="diff-turn-group" key={tc.turnIndex}>
-								<div className="diff-tg-head">
-									<span className="diff-tg-title">
-										{t.diff.turnLabel.replace("{n}", String(tc.turnIndex + 1))}
-									</span>
-									<span className="diff-tg-sum">
-										<span className="turn-diff-added">+{tc.totalAdded}</span>{" "}
-										<span className="turn-diff-removed">−{tc.totalRemoved}</span>
-									</span>
-								</div>
-								<div className="flex flex-col gap-2">
-									{tc.files.map((f, fi) => (
-										<DiffFileCard
-											key={`${tc.turnIndex}:${f.path}`}
-											file={f}
-											defaultOpen={gi === 0 && fi === 0}
-											t={t}
-										/>
-									))}
-								</div>
-							</div>
-						))
-					)}
-				</div>
 			</div>
 		</aside>
 	);

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Bug, Layers, ScanSearch } from "lucide-react";
+import { ArrowUpRight, Bug, FolderTree, Layers, ScanSearch } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { MessageCatalog } from "../i18n";
 import { EASE_OUT } from "@/lib/ease";
@@ -29,7 +29,7 @@ import { Composer } from "./Composer";
 import { MessageList, SubagentLivePanel } from "./MessageList";
 import { MessageScroller } from "./agents/message-scroller";
 import { TodoPanel } from "./TodoPanel";
-import { DiffSidebar, type DiffScope } from "./DiffSidebar";
+import { DiffSidebar, type DiffScope, type RightPanelTab } from "./DiffSidebar";
 import { deriveTurnChanges, extractTodos } from "./chat-rows";
 import { searchMessages } from "./message-utils";
 import { projectNameFromPath } from "../format";
@@ -123,12 +123,22 @@ function CollapsedActions({
 function ConnectionPill({ connected, label }: { connected: boolean; label: string }) {
 	if (!connected) return null;
 	return (
-		<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-			<span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+		<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-[11px] font-medium text-success">
+			<span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
 			<span>{label}</span>
 		</span>
 	);
 }
+
+const SCROLLER_LABELS_ZH = {
+	label: "对话记录",
+	jumpToLatest: "回到底部",
+	navigationLabel: "对话导航",
+	preview: "消息",
+	goToUser: "跳转到第 {index}/{total} 条用户消息",
+	goToAssistant: "跳转到第 {index}/{total} 条助手消息",
+	goToMessage: "跳转到第 {index}/{total} 条消息",
+} as const;
 
 export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 	const reduce = useReducedMotion() ?? false;
@@ -272,7 +282,25 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		return { files, added, removed };
 	}, [turnChanges]);
 	const [diffOpen, setDiffOpen] = useState(false);
+	const [rightTab, setRightTab] = useState<RightPanelTab>("diff");
+	const [previewFilePath, setPreviewFilePath] = useState<string | null>(null);
 	const [diffScope, setDiffScope] = useState<DiffScope>("all");
+	const effectiveWorkspace = session?.project ?? workspace;
+	// Clear previewed file when switching workspaces so stale paths don't linger.
+	useEffect(() => {
+		setPreviewFilePath(null);
+	}, [effectiveWorkspace]);
+	const toggleRightPanel = useCallback(
+		(target: RightPanelTab) => {
+			if (diffOpen && rightTab === target) {
+				setDiffOpen(false);
+			} else {
+				setRightTab(target);
+				setDiffOpen(true);
+			}
+		},
+		[diffOpen, rightTab],
+	);
 	const scrollerRef = useRef<HTMLElement>(null);
 	const [listWindowing, setListWindowing] = useState(false);
 	// Starter prompt prefill on the welcome screen, layered cleanly with
@@ -367,6 +395,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 			commands={commands}
 			showContextUsage={showContextUsage}
 			stats={stats}
+			onCompact={onCompact}
 			workspacePath={workspace}
 			externalDraft={effectiveExternalDraft}
 			onExternalDraftConsumed={handleExternalDraftConsumed}
@@ -584,15 +613,29 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 						<Tooltip content={t.diff.title} side="bottom">
 							<button
 								type="button"
-								className={`header-diff-btn${diffOpen ? " active" : ""}`}
-								aria-pressed={diffOpen}
-								onClick={() => setDiffOpen((v) => !v)}
+								className={`header-diff-btn${diffOpen && rightTab === "diff" ? " active" : ""}`}
+								aria-pressed={diffOpen && rightTab === "diff"}
+								onClick={() => toggleRightPanel("diff")}
 							>
 								<span className="turn-diff-added">+{diffTotals.added}</span>
 								<span className="turn-diff-removed">−{diffTotals.removed}</span>
 								<span className="header-diff-files">
 									· {t.diff.filesSummary.replace("{count}", String(diffTotals.files))}
 								</span>
+							</button>
+						</Tooltip>
+					)}
+					{effectiveWorkspace && (
+						<Tooltip content={t.files.title} side="bottom">
+							<button
+								type="button"
+								className={`header-diff-btn${diffOpen && rightTab === "files" ? " active" : ""}`}
+								aria-pressed={diffOpen && rightTab === "files"}
+								aria-label={t.files.title}
+								onClick={() => toggleRightPanel("files")}
+							>
+								<FolderTree className="size-3.5 text-muted-foreground" aria-hidden="true" />
+								<span className="header-diff-files">{t.files.title}</span>
 							</button>
 						</Tooltip>
 					)}
@@ -746,16 +789,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 						followOutput
 						jumpButton
 						className="min-h-0 flex-1"
-						labels={
-							t.app.close === "关闭"
-								? {
-										label: "对话记录",
-										jumpToLatest: "回到底部",
-										navigationLabel: "对话导航",
-										preview: "消息",
-									}
-								: undefined
-						}
+						labels={t.app.close === "关闭" ? SCROLLER_LABELS_ZH : undefined}
 					>
 						<MessageList
 							messages={messages}
@@ -769,7 +803,10 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 							searchActiveMessageId={activeMessageId}
 							turnStartTime={turnStartTime}
 							turnChanges={turnChanges}
-							onOpenDiff={() => setDiffOpen(true)}
+							onOpenDiff={() => {
+								setRightTab("diff");
+								setDiffOpen(true);
+							}}
 							onCopyMessage={onCopyMessage}
 							onRecallMessage={onRecallMessage}
 							onForkMessage={onForkMessage}
@@ -807,6 +844,11 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 				</div>
 				<DiffSidebar
 					open={diffOpen}
+					tab={rightTab}
+					onTabChange={setRightTab}
+					workspace={effectiveWorkspace}
+					selectedFile={previewFilePath}
+					onSelectFile={setPreviewFilePath}
 					turns={turnChanges}
 					scope={diffScope}
 					onScopeChange={setDiffScope}

@@ -480,7 +480,7 @@ const MessageRow = memo(function MessageRow({
 							{m.images && m.images.length > 0 && <MessageImages images={m.images} t={t} />}
 							{hasVisibleBlocks && (
 								<MessageBubble variant="soft" align="end" animateIn={false}>
-									<MessageBubbleContent className="bg-transparent text-[length:var(--ousia-chat-font-size)] leading-[var(--ousia-chat-line-height)]">
+									<MessageBubbleContent className="bg-[var(--user-bubble)] text-[length:var(--ousia-chat-font-size)] leading-[var(--ousia-chat-line-height)]">
 										{blocks}
 									</MessageBubbleContent>
 								</MessageBubble>
@@ -1145,7 +1145,7 @@ export const MessageList = memo(function MessageList({
 	}, [all, streaming, working]);
 
 	return (
-		<MessageGroup ref={scrollRef} spacing="default" className="messages">
+		<MessageGroup ref={scrollRef} spacing="default" className="messages gap-[var(--chat-spacing)]">
 			{/* Windowing spacers keep the scroll height (and therefore the
 			    scrollbar and any auto-scroll to the bottom) honest while only a
 			    slice of the rows is mounted. */}

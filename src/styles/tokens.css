@@ -129,10 +129,11 @@
 	--dsh-font-code:
 		"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier,
 		"PingFang SC", "Microsoft YaHei", monospace;
-	/* markdown typography 鈥?16/28 base expressed in em so the user's
-	 * font-size setting scales it proportionally. */
-	--md-base-size: calc(var(--ousia-chat-font-size) * 16 / 14);
-	--md-line-height: calc(var(--ousia-chat-line-height) * 1.0606); /* 28/16 @1.65 */
+	/* markdown typography — harmonized close to user/composer body size
+	 * (~14.5px @ 14px base) and expressed in em so font-size settings scale
+	 * headings, inline code, tables, and prose proportionally. */
+	--md-base-size: calc(var(--ousia-chat-font-size) * 1.035);
+	--md-line-height: var(--ousia-chat-line-height);
 	--md-h1: 700 1.5em/1.4167em var(--chat-font, var(--font-sans));
 	--md-h2: 700 1.375em/1.4545em var(--chat-font, var(--font-sans));
 	--md-h3: 700 1.25em/1.5em var(--chat-font, var(--font-sans));

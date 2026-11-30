@@ -418,7 +418,7 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	display: flex;
 	flex-direction: column;
 	gap: var(--chat-spacing);
-	padding: 24px var(--chat-gutter) 12px;
+	padding: 20px var(--chat-gutter) 20px;
 	max-width: var(--chat-max-width);
 	width: 100%;
 	margin: 0 auto;
@@ -752,10 +752,10 @@ html[data-platform="macos"] .collapsed-actions-bar {
 /* Per-message render failure (MessageBoundary): one message degrades to plain
    text instead of the whole app unmounting at the root boundary. */
 .markdown-error {
-	border: 1px solid var(--danger, #c0392b);
+	border: 1px solid var(--status-err);
 	border-radius: var(--r-md, 8px);
 	padding: 10px 12px;
-	background: color-mix(in srgb, var(--danger, #c0392b) 6%, transparent);
+	background: color-mix(in srgb, var(--status-err) 6%, transparent);
 }
 
 .markdown-error-head {
@@ -765,7 +765,7 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	gap: 12px;
 	font-size: var(--fs-sm);
 	font-weight: 600;
-	color: var(--danger, #c0392b);
+	color: var(--status-err);
 }
 
 .markdown-error-retry {

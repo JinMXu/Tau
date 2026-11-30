@@ -25,7 +25,6 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "./motion/dropdown-menu";
-import { Loader } from "./motion/loader";
 import { MENU_ITEM_CLASS, MenuItemHighlight } from "./motion/menu/menu-item-highlight";
 import {
 	MorphPopover,
@@ -59,12 +58,9 @@ import {
 import type { AgentToolName } from "../settings";
 import { ALL_AGENT_TOOLS } from "../settings";
 import type { QueuedChatMessage, SessionStats } from "../chat-types";
-export interface ModelEntry {
-	provider: string;
-	id: string;
-	name?: string;
-	thinkingLevels?: string[];
-}
+import { ContextUsagePopover } from "./ContextUsagePopover";
+import { ModelPicker, type ModelEntry } from "./ModelPicker";
+export type { ModelEntry };
 
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES = 300 * 1024;
@@ -117,111 +113,6 @@ function AttachmentChip({
 	);
 }
 
-function ContextUsageRing({ stats, t }: { stats: SessionStats; t: MessageCatalog }) {
-	const usage = stats.contextUsage;
-	if (!usage) return null;
-	const pct = Math.round(Math.max(0, Math.min(100, usage.percent)));
-	const R = 15.5;
-	const C = 2 * Math.PI * R;
-	const tone = pct >= 80 ? "danger" : pct >= 55 ? "warn" : "ok";
-	const remaining = Math.max(0, usage.contextWindow - usage.tokens);
-	const fmt = (n: number) => n.toLocaleString();
-	const perf = stats.perf;
-	const fmtTTFT = (ms: number) =>
-		ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
-	return (
-		<div className={`context-ring-wrap ${tone}`}>
-			<svg
-				viewBox="0 0 36 36"
-				className="context-ring"
-				width="16"
-				height="16"
-				role="img"
-				aria-label={`${t.chat.contextUsage}: ${pct}%`}
-			>
-				<circle cx="18" cy="18" r={R} className="ring-bg" />
-				<circle
-					cx="18"
-					cy="18"
-					r={R}
-					className="ring-fg"
-					strokeDasharray={`${C} ${C}`}
-					strokeDashoffset={C - (C * pct) / 100}
-					transform="rotate(-90 18 18)"
-				/>
-			</svg>
-			<div className="context-tooltip">
-				<div className="context-tooltip-header">
-					<span className="context-tooltip-label">{t.chat.contextUsage}</span>
-					<span className="context-tooltip-pct">{pct}%</span>
-				</div>
-				<div className="context-tooltip-bar">
-					<div className="context-tooltip-bar-fill" style={{ width: `${pct}%` }} />
-				</div>
-				<div className="context-tooltip-rows">
-					<div className="context-tooltip-row">
-						<span className="ct-label">{t.chat.contextWindow}</span>
-						<span className="ct-value">
-							{fmt(usage.tokens)} / {fmt(usage.contextWindow)}
-						</span>
-					</div>
-					<div className="context-tooltip-row">
-						<span className="ct-label">{t.chat.remaining}</span>
-						<span className="ct-value">{fmt(remaining)}</span>
-					</div>
-				</div>
-				{stats.tokens && (
-					<>
-						<div className="context-tooltip-divider" />
-						<div className="context-tooltip-rows">
-							<div className="context-tooltip-row">
-								<span className="ct-label">{t.chat.tokensIn}</span>
-								<span className="ct-value">{fmt(stats.tokens.input)}</span>
-							</div>
-							<div className="context-tooltip-row">
-								<span className="ct-label">{t.chat.tokensOut}</span>
-								<span className="ct-value">{fmt(stats.tokens.output)}</span>
-							</div>
-							{stats.tokens.cacheRead > 0 && (
-								<div className="context-tooltip-row">
-									<span className="ct-label">{t.chat.tokensCache}</span>
-									<span className="ct-value">{fmt(stats.tokens.cacheRead)}</span>
-								</div>
-							)}
-						</div>
-					</>
-				)}
-				{perf &&
-					(perf.cacheHitRate != null || perf.avgTTFT != null || perf.tokensPerSec != null) && (
-						<>
-							<div className="context-tooltip-divider" />
-							<div className="context-tooltip-rows">
-								{perf.cacheHitRate != null && (
-									<div className="context-tooltip-row">
-										<span className="ct-label">{t.chat.cacheHitRate}</span>
-										<span className="ct-value">{perf.cacheHitRate.toFixed(1)}%</span>
-									</div>
-								)}
-								{perf.avgTTFT != null && (
-									<div className="context-tooltip-row">
-										<span className="ct-label">{t.chat.avgTTFT}</span>
-										<span className="ct-value">{fmtTTFT(perf.avgTTFT)}</span>
-									</div>
-								)}
-								{perf.tokensPerSec != null && (
-									<div className="context-tooltip-row">
-										<span className="ct-label">{t.chat.tokensPerSec}</span>
-										<span className="ct-value">{perf.tokensPerSec.toFixed(1)} t/s</span>
-									</div>
-								)}
-							</div>
-						</>
-					)}
-			</div>
-		</div>
-	);
-}
-
 /**
  * The composer is memoized: ChatArea re-renders on every streamed delta
  * (App keeps the in-flight message in state), and without this the whole
@@ -268,6 +159,7 @@ export const Composer = memo(function Composer({
 	commands,
 	showContextUsage,
 	stats,
+	onCompact,
 	workspacePath,
 	externalDraft,
 	onExternalDraftConsumed,
@@ -316,6 +208,7 @@ export const Composer = memo(function Composer({
 	commands: PiCommand[];
 	showContextUsage: boolean;
 	stats: SessionStats | null;
+	onCompact?: () => void;
 	workspacePath: string | null;
 	externalDraft: string | null;
 	onExternalDraftConsumed: () => void;
@@ -328,7 +221,6 @@ export const Composer = memo(function Composer({
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [addMenuOpen, setAddMenuOpen] = useState(false);
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
-	const [modelQuery, setModelQuery] = useState("");
 	const [isComposing, setIsComposing] = useState(false);
 	const [branchMenuOpen, setBranchMenuOpen] = useState(false);
 	const [branchCreating, setBranchCreating] = useState(false);
@@ -590,20 +482,6 @@ export const Composer = memo(function Composer({
 		() =>
 			(selectedModel?.thinkingLevels?.length ? selectedModel.thinkingLevels : thinkingLevels) ?? [],
 		[selectedModel, thinkingLevels],
-	);
-	const normalizedQuery = modelQuery.trim().toLowerCase();
-	const visibleModels = useMemo(
-		() =>
-			normalizedQuery
-				? models.filter((m) =>
-						`${m.provider} ${m.id} ${m.name ?? ""}`.toLowerCase().includes(normalizedQuery),
-					)
-				: models,
-		[models, normalizedQuery],
-	);
-	const providers = useMemo(
-		() => [...new Set(visibleModels.map((m) => m.provider))],
-		[visibleModels],
 	);
 
 	const normalizedWorkspaceQuery = workspaceQuery.trim().toLowerCase();
@@ -1713,87 +1591,25 @@ export const Composer = memo(function Composer({
 					</div>
 
 					<div className="composer-right">
-						{showContextUsage && stats && <ContextUsageRing stats={stats} t={t} />}
-						<MorphPopover open={modelMenuOpen} onOpenChange={setModelMenuOpen}>
-							<MorphPopoverTrigger>
-								<Button
-									variant="ghost"
-									size="sm"
-									className="h-8 max-w-[196px] rounded-full px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-								>
-									<span className="model-dot" />
-									<span className="composer-model-name">
-										{modelsLoading
-											? t.settings.loading
-											: (selectedModel?.name ?? selectedModel?.id ?? (model || t.app.model))}
-									</span>
-									{modelsLoading ? (
-										<Loader variant="spinner" size={12} label={t.settings.loading} />
-									) : (
-										<motion.span
-											aria-hidden="true"
-											animate={{ rotate: modelMenuOpen ? 180 : 0 }}
-											transition={reduce ? { duration: 0 } : SPRING_SWAP}
-											className="flex shrink-0"
-										>
-											<ChevronDownIcon size={12} />
-										</motion.span>
-									)}
-								</Button>
-							</MorphPopoverTrigger>
-							<MorphPopoverContent side="top" align="end" radius={14} className="model-menu">
-								<div className="menu-search">
-									<SearchIcon size={13} />
-									<input
-										autoFocus
-										value={modelQuery}
-										placeholder={t.chat.searchModels}
-										onChange={(e) => setModelQuery(e.target.value)}
-										onKeyDown={(e) => {
-											e.stopPropagation();
-											if (e.key === "Escape") setModelMenuOpen(false);
-										}}
-									/>
-								</div>
-								<div className="model-menu-list">
-									{!connected ? (
-										<div className="model-menu-empty">{t.chat.connectToPickModel}</div>
-									) : providers.length === 0 ? (
-										<div className="model-menu-empty">{t.chat.noModels}</div>
-									) : (
-										providers.map((provider) => (
-											<div className="model-group" key={provider} role="group" aria-label={provider}>
-												<div className="model-group-label" aria-hidden="true">
-													{provider}
-												</div>
-												{visibleModels
-													.filter((m) => m.provider === provider)
-													.map((m) => {
-														const value = `${m.provider}/${m.id}`;
-														const active = value === model;
-														return (
-															<button
-																key={value}
-																className={`model-item ${active ? "active" : ""}`}
-																role="option"
-																aria-selected={active}
-																onClick={() => {
-																	onModelChange(value);
-																	setModelMenuOpen(false);
-																}}
-															>
-																<span className="model-item-name">{m.name ?? m.id}</span>
-																<span className="model-item-id">{m.id}</span>
-																{active && <CheckIcon size={14} />}
-															</button>
-														);
-													})}
-											</div>
-										))
-									)}
-								</div>
-							</MorphPopoverContent>
-						</MorphPopover>
+						{showContextUsage && stats && (
+							<ContextUsagePopover
+								stats={stats}
+								connected={connected}
+								streaming={streaming}
+								onCompact={onCompact}
+								t={t}
+							/>
+						)}
+						<ModelPicker
+							open={modelMenuOpen}
+							onOpenChange={setModelMenuOpen}
+							connected={connected}
+							models={models}
+							model={model}
+							modelsLoading={modelsLoading}
+							onModelChange={onModelChange}
+							t={t}
+						/>
 
 						{/* When a run is active AND the user typed a steer/followUp draft,
 						    keep a dedicated send button beside the orbiting stop button. */}

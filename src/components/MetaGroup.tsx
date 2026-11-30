@@ -167,7 +167,7 @@ export const MetaGroup = memo(
 					</span>
 				))}
 				{errorCount > 0 ? (
-					<span className="meta-seg text-rose-600 dark:text-rose-400">
+					<span className="meta-seg text-destructive">
 						{errorCount} {t.chat.toolFailed}
 					</span>
 				) : null}

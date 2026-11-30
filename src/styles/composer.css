@@ -132,82 +132,10 @@
 	display: none;
 }
 
-.model-dot {
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	background: linear-gradient(135deg, #d9c9a8, #b9a27c);
-	flex-shrink: 0;
-}
-
 .composer-model-name {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-/* The composer dropdown menus (model / thinking / tools / workspace /
-   branch) render inside beUI MorphPopoverContent, which portals to the
-   body and provides the surface: border, radius, shadow, clipping and the
-   corner-morph open animation. These classes only carry sizing and the
-   menu-background tone. */
-.model-menu {
-	width: min(300px, calc(100vw - 40px));
-	background: var(--menu-bg);
-}
-
-.model-menu-list {
-	max-height: 320px;
-	overflow-y: auto;
-	padding: var(--sp-1);
-}
-
-.model-group-label {
-	padding: 7px 9px 3px;
-	font-size: var(--fs-xs);
-	font-weight: 650;
-	text-transform: uppercase;
-	letter-spacing: 0.05em;
-	color: var(--text-3);
-}
-
-.model-item {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: 7px 9px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-}
-
-.model-item:hover,
-.model-item.active {
-	background: var(--hover);
-}
-
-.model-item-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.model-item-id {
-	font-size: var(--fs-xs);
-	color: var(--text-3);
-	max-width: 90px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.model-menu-empty {
-	padding: 14px;
-	text-align: center;
-	font-size: var(--fs-sm);
-	color: var(--text-3);
 }
 
 .attachment-strip {

@@ -142,6 +142,264 @@ pub async fn pi_project_files(project: String) -> Result<Vec<String>, String> {
 	.await
 }
 
+/// Preview payload for a single file inside the active workspace.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFilePreview {
+	pub path: String,
+	pub size: u64,
+	/// "text" | "image" | "binary"
+	pub kind: String,
+	pub mime: Option<String>,
+	/// UTF-8 text (for "text") or standard base64 payload (for "image").
+	pub content: Option<String>,
+	pub truncated: bool,
+	pub total_lines: Option<usize>,
+}
+
+pub const MAX_TEXT_PREVIEW_BYTES: usize = 512 * 1024;
+pub const MAX_IMAGE_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+
+/// Resolve a file path strictly inside `project`. Accepts either a workspace-
+/// relative path (no `..` traversal) or an absolute path whose canonical target
+/// still sits inside the canonicalized workspace root.
+pub fn resolve_workspace_file(
+	project: &str,
+	rel_or_abs: &str,
+) -> Result<(PathBuf, String), String> {
+	let canon_root =
+		std::fs::canonicalize(project).map_err(|e| format!("invalid workspace directory: {e}"))?;
+	if !canon_root.is_dir() {
+		return Err(format!("not a directory: {project}"));
+	}
+	let raw = Path::new(rel_or_abs);
+	let candidate = if raw.is_absolute() {
+		raw.to_path_buf()
+	} else {
+		for comp in raw.components() {
+			if matches!(
+				comp,
+				std::path::Component::ParentDir
+					| std::path::Component::RootDir
+					| std::path::Component::Prefix(_)
+			) {
+				return Err("path escapes workspace".into());
+			}
+		}
+		canon_root.join(raw)
+	};
+	let canon_file =
+		std::fs::canonicalize(&candidate).map_err(|e| format!("cannot access file: {e}"))?;
+	if !canon_file.starts_with(&canon_root) {
+		return Err("path escapes workspace".into());
+	}
+	if !canon_file.is_file() {
+		return Err(format!("not a file: {rel_or_abs}"));
+	}
+	let display_rel = canon_file
+		.strip_prefix(&canon_root)
+		.unwrap_or(&canon_file)
+		.to_string_lossy()
+		.replace('\\', "/");
+	Ok((canon_file, display_rel))
+}
+
+fn image_mime_for_ext(path: &Path) -> Option<&'static str> {
+	let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+	match ext.as_str() {
+		"png" => Some("image/png"),
+		"jpg" | "jpeg" => Some("image/jpeg"),
+		"gif" => Some("image/gif"),
+		"webp" => Some("image/webp"),
+		"svg" => Some("image/svg+xml"),
+		"bmp" => Some("image/bmp"),
+		"ico" => Some("image/x-icon"),
+		"avif" => Some("image/avif"),
+		_ => None,
+	}
+}
+
+/// Minimal standard base64 encoder (avoids adding a Cargo dependency for image preview).
+pub fn encode_base64(input: &[u8]) -> String {
+	const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+	for chunk in input.chunks(3) {
+		let b0 = chunk[0] as u32;
+		let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+		let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+		let n = (b0 << 16) | (b1 << 8) | b2;
+		out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+		out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+		if chunk.len() > 1 {
+			out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+		} else {
+			out.push('=');
+		}
+		if chunk.len() > 2 {
+			out.push(TABLE[(n & 0x3f) as usize] as char);
+		} else {
+			out.push('=');
+		}
+	}
+	out
+}
+
+/// Read a workspace file for in-app preview (text/code/markdown/image/binary).
+#[tauri::command]
+pub async fn pi_read_workspace_file(
+	project: String,
+	path: String,
+) -> Result<WorkspaceFilePreview, String> {
+	run_blocking(move || {
+		use std::io::Read;
+		let (canon_file, display_rel) = resolve_workspace_file(&project, &path)?;
+		let meta =
+			std::fs::metadata(&canon_file).map_err(|e| format!("failed to stat file: {e}"))?;
+		let size = meta.len();
+
+		if let Some(mime) = image_mime_for_ext(&canon_file) {
+			if size as usize > MAX_IMAGE_PREVIEW_BYTES {
+				return Ok(WorkspaceFilePreview {
+					path: display_rel,
+					size,
+					kind: "binary".into(),
+					mime: Some(mime.into()),
+					content: None,
+					truncated: true,
+					total_lines: None,
+				});
+			}
+			let bytes =
+				std::fs::read(&canon_file).map_err(|e| format!("failed to read image: {e}"))?;
+			return Ok(WorkspaceFilePreview {
+				path: display_rel,
+				size,
+				kind: "image".into(),
+				mime: Some(mime.into()),
+				content: Some(encode_base64(&bytes)),
+				truncated: false,
+				total_lines: None,
+			});
+		}
+
+		let mut file =
+			std::fs::File::open(&canon_file).map_err(|e| format!("failed to open file: {e}"))?;
+		let to_read = (size as usize).min(MAX_TEXT_PREVIEW_BYTES);
+		let mut buf = vec![0u8; to_read];
+		let n = file
+			.read(&mut buf)
+			.map_err(|e| format!("failed to read file: {e}"))?;
+		buf.truncate(n);
+		let truncated = (size as usize) > n;
+
+		// Fast binary sniff: NUL byte in the first 8 KiB.
+		let probe_len = buf.len().min(8192);
+		if buf[..probe_len].contains(&0) {
+			return Ok(WorkspaceFilePreview {
+				path: display_rel,
+				size,
+				kind: "binary".into(),
+				mime: None,
+				content: None,
+				truncated: false,
+				total_lines: None,
+			});
+		}
+
+		// Trim at most 3 trailing bytes if truncation landed mid UTF-8 sequence.
+		let text_slice = match std::str::from_utf8(&buf) {
+			Ok(s) => s,
+			Err(err) if truncated && buf.len().saturating_sub(err.valid_up_to()) <= 3 => {
+				std::str::from_utf8(&buf[..err.valid_up_to()]).unwrap_or("")
+			}
+			Err(_) => {
+				return Ok(WorkspaceFilePreview {
+					path: display_rel,
+					size,
+					kind: "binary".into(),
+					mime: None,
+					content: None,
+					truncated: false,
+					total_lines: None,
+				});
+			}
+		};
+
+		let total_lines = if text_slice.is_empty() {
+			0
+		} else {
+			text_slice.bytes().filter(|&b| b == b'\n').count() + 1
+		};
+		Ok(WorkspaceFilePreview {
+			path: display_rel,
+			size,
+			kind: "text".into(),
+			mime: Some("text/plain".into()),
+			content: Some(text_slice.to_string()),
+			truncated,
+			total_lines: Some(total_lines),
+		})
+	})
+	.await
+}
+
+/// Reveal a workspace file in the OS file manager (Explorer / Finder / xdg-open).
+#[tauri::command]
+pub fn pi_reveal_workspace_file(project: String, path: String) -> Result<(), String> {
+	let (canon_file, _) = resolve_workspace_file(&project, &path)?;
+	#[cfg(target_os = "windows")]
+	{
+		use std::os::windows::process::CommandExt;
+		const CREATE_NO_WINDOW: u32 = 0x08000000;
+		let raw = canon_file.to_string_lossy();
+		let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+		let _ = system_command("explorer")
+			.arg(format!("/select,{clean}"))
+			.creation_flags(CREATE_NO_WINDOW)
+			.spawn();
+		Ok(())
+	}
+	#[cfg(target_os = "macos")]
+	{
+		let _ = system_command("open").arg("-R").arg(&canon_file).spawn();
+		Ok(())
+	}
+	#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+	{
+		let dir = canon_file.parent().unwrap_or(&canon_file);
+		let _ = system_command("xdg-open").arg(dir).spawn();
+		Ok(())
+	}
+}
+
+/// Open a workspace file with the OS default application.
+#[tauri::command]
+pub fn pi_open_workspace_file(project: String, path: String) -> Result<(), String> {
+	let (canon_file, _) = resolve_workspace_file(&project, &path)?;
+	#[cfg(target_os = "windows")]
+	{
+		use std::os::windows::process::CommandExt;
+		const CREATE_NO_WINDOW: u32 = 0x08000000;
+		let raw = canon_file.to_string_lossy();
+		let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+		let _ = system_command("cmd")
+			.args(["/C", "start", "", clean])
+			.creation_flags(CREATE_NO_WINDOW)
+			.spawn();
+		Ok(())
+	}
+	#[cfg(target_os = "macos")]
+	{
+		let _ = system_command("open").arg(&canon_file).spawn();
+		Ok(())
+	}
+	#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+	{
+		let _ = system_command("xdg-open").arg(&canon_file).spawn();
+		Ok(())
+	}
+}
+
 /// One step of a subagent run, as shown in the chat's live panel.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -576,4 +834,42 @@ pub async fn pi_open_workspace(app: AppHandle) -> Result<Option<String>, String>
 			.await
 			.map_err(|e| e.to_string())?;
 	Ok(picked.map(|p| p.to_string()))
+}
+
+#[cfg(test)]
+mod workspace_file_tests {
+	use super::*;
+
+	#[test]
+	fn base64_encodes_rfc4648_vectors() {
+		assert_eq!(encode_base64(b""), "");
+		assert_eq!(encode_base64(b"f"), "Zg==");
+		assert_eq!(encode_base64(b"fo"), "Zm8=");
+		assert_eq!(encode_base64(b"foo"), "Zm9v");
+		assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+	}
+
+	#[test]
+	fn resolve_workspace_file_blocks_traversal_and_allows_in_root() {
+		let base = std::env::temp_dir().join(format!("tau-ws-test-{}", unique_suffix()));
+		let sub = base.join("src");
+		std::fs::create_dir_all(&sub).unwrap();
+		let inside = sub.join("hello.txt");
+		std::fs::write(&inside, "hello").unwrap();
+
+		let root_str = base.to_string_lossy().into_owned();
+		let (resolved, rel) = resolve_workspace_file(&root_str, "src/hello.txt").unwrap();
+		assert!(resolved.is_file());
+		assert_eq!(rel, "src/hello.txt");
+
+		// Absolute path inside workspace is allowed too (e.g. from tool call args).
+		let abs_str = inside.to_string_lossy().into_owned();
+		let (_, rel2) = resolve_workspace_file(&root_str, &abs_str).unwrap();
+		assert_eq!(rel2, "src/hello.txt");
+
+		// Parent directory traversal must be rejected.
+		assert!(resolve_workspace_file(&root_str, "../outside.txt").is_err());
+
+		let _ = std::fs::remove_dir_all(&base);
+	}
 }

@@ -58,7 +58,7 @@
 	--color-muted-foreground: var(--app-muted);
 	--color-accent: var(--hover);
 	--color-accent-foreground: var(--app-fg);
-	--color-destructive: var(--err);
+	--color-destructive: var(--status-err);
 	--color-destructive-foreground: #ffffff;
 	--color-border: var(--app-border);
 	--color-input: var(--input-bg);
@@ -76,8 +76,8 @@
 	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 	--color-border-strong: var(--border-strong);
 	--color-neon: var(--neon);
-	--color-success: var(--success);
-	--color-warning: var(--warning);
+	--color-success: var(--status-ok);
+	--color-warning: var(--status-warn);
 	--animate-marquee: marquee 30s linear infinite;
 	--animate-marquee-vertical: marquee-vertical 30s linear infinite;
 	--animate-shimmer: shimmer 2.5s linear infinite;
@@ -147,12 +147,12 @@
 	--input: var(--input-bg);
 	--ring: var(--accent);
 
-	--border-strong: oklch(15% 0 0 / 0.12);
-	--neon: oklch(80% 0.22 145);
-	--success: oklch(70% 0.18 155);
-	--warning: oklch(78% 0.18 75);
+	--border-strong: var(--dsh-border-l3);
+	--neon: var(--status-ok);
+	--success: var(--status-ok);
+	--warning: var(--status-warn);
 	--glass-bg: oklch(99% 0 0 / 0.55);
-	--glass-border: oklch(15% 0 0 / 0.08);
+	--glass-border: var(--app-border);
 	--glass-strong-bg: rgb(255 255 255 / 0.7);
 	--glass-thin-bg: rgb(255 255 255 / 0.45);
 }
@@ -174,12 +174,12 @@
 
 [data-theme="dark"],
 .dark {
-	--border-strong: rgb(255 255 255 / 0.12);
-	--neon: oklch(80% 0.22 145);
-	--success: oklch(70% 0.18 155);
-	--warning: oklch(78% 0.18 75);
+	--border-strong: var(--dsh-border-l3);
+	--neon: var(--status-ok);
+	--success: var(--status-ok);
+	--warning: var(--status-warn);
 	--glass-bg: rgb(28 28 28 / 0.65);
-	--glass-border: rgb(255 255 255 / 0.08);
+	--glass-border: var(--app-border);
 	--glass-strong-bg: rgb(28 28 28 / 0.78);
 	--glass-thin-bg: rgb(21 21 21 / 0.55);
 }

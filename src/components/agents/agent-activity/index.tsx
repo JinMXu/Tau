@@ -209,7 +209,7 @@ export function AgentActivity({
       data-state={working ? "working" : expanded ? "open" : "closed"}
       data-content={contentType}
       aria-busy={working}
-      className={cn("w-full text-sm", className)}
+      className={cn("w-full text-[13px]", className)}
     >
       {working ? (
         <div
