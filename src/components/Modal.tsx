@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode, RefObject } from "react";
 import { XIcon } from "../icons";
+import { Button } from "./motion/button";
 import { CenterMorphModal, CenterMorphModalContent } from "./motion/center-morph-modal";
 
 /**
@@ -116,7 +117,7 @@ export function Modal({
 				// ExtensionDialog, which must be answered, opts out entirely.
 				dismissible={closeOnBackdrop}
 				showCloseButton={false}
-				className="max-w-none w-auto rounded-[inherit] border-0 bg-transparent"
+				className="max-w-none w-auto border-border-strong/75 bg-card"
 			>
 				<div
 					ref={panelRef}
@@ -129,14 +130,16 @@ export function Modal({
 							<h3 id={titleId}>{title}</h3>
 							{headerActions}
 							{showClose && (
-								<button
-									className="icon-btn"
+								<Button
+									variant="ghost"
+									size="icon"
+									className="size-7 shrink-0 rounded-full"
 									title={closeLabel}
 									aria-label={closeLabel}
 									onClick={onClose}
 								>
 									<XIcon size={15} />
-								</button>
+								</Button>
 							)}
 						</div>
 					)}

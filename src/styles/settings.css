@@ -72,30 +72,26 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	align-items: center;
 	gap: var(--sp-2);
 	width: 100%;
-	padding: var(--sp-2) 10px;
-	border-radius: 10px;
-	border: 1px solid transparent;
-	font-size: var(--fs-sm);
+	height: 32px;
+	padding: 0 10px;
+	border-radius: 8px;
+	border: none;
+	font-size: 13px;
 	text-align: left;
 	color: var(--sidebar-muted);
-	transition:
-		background var(--dur) var(--ease),
-		border-color var(--dur) var(--ease),
-		box-shadow var(--dur) var(--ease),
-		color var(--dur) var(--ease);
+	transition: color var(--dur) var(--ease);
 }
 
 .settings-nav-item:hover {
-	background: var(--sidebar-hover);
 	color: var(--sidebar-fg);
 }
 
 .settings-nav-item.active {
-	background: var(--sidebar-active);
-	border-color: var(--sidebar-border);
-	box-shadow: var(--sidebar-active-shadow);
+	background: var(--active);
+	border-color: transparent;
+	box-shadow: none;
 	color: var(--sidebar-fg);
-	font-weight: 550;
+	font-weight: 500;
 }
 
 .settings-content {
@@ -164,8 +160,8 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--sp-4);
-	padding: var(--sp-2) 0;
-	border-bottom: 1px solid var(--app-border);
+	padding: 12px 0;
+	border-bottom: 1px solid var(--border-1);
 }
 
 /* Rows whose control column holds multiple/wide widgets (excluded tools,
@@ -190,7 +186,9 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 }
 
 .settings-label {
-	font-size: var(--fs-sm);
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--app-fg);
 	display: flex;
 	flex-direction: column;
 	gap: 3px;
@@ -277,41 +275,21 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 
 .link-btn {
 	font-size: var(--fs-sm);
-	color: var(--link);
-	text-decoration: none;
+	color: var(--app-fg);
+	font-weight: 500;
+	text-decoration: underline;
+	text-decoration-color: var(--border-strong);
+	text-underline-offset: 3px;
 	display: inline-block;
 	max-width: 320px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	transition: text-decoration-color var(--dur) var(--ease);
 }
 
 .link-btn:hover {
-	text-decoration: underline;
-}
-
-.segmented {
-	display: flex;
-	background: var(--hover);
-	border-radius: var(--r-md);
-	padding: 2px;
-	gap: 2px;
-}
-
-.segmented button {
-	padding: var(--sp-1) var(--sp-3);
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--app-muted);
-	transition:
-		background var(--dur) var(--ease),
-		color var(--dur) var(--ease);
-}
-
-.segmented button.active {
-	background: var(--card-bg);
-	color: var(--app-fg);
-	box-shadow: var(--shadow-1);
+	text-decoration-color: var(--app-fg);
 }
 
 .theme-preview-grid {
@@ -326,8 +304,8 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	flex-direction: column;
 	gap: 6px;
 	padding: 6px;
-	border: 1px solid var(--card-border);
-	border-radius: 11px;
+	border: 1px solid var(--border-1);
+	border-radius: 12px;
 	background: var(--card-bg);
 	text-align: left;
 	transition:
@@ -341,9 +319,9 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 }
 
 .theme-preview-card.active {
-	border-color: var(--accent);
-	background: var(--accent-soft);
-	box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+	border-color: var(--app-fg);
+	background: var(--card-bg);
+	box-shadow: 0 0 0 1px var(--app-fg);
 }
 
 .theme-thumb {
@@ -356,13 +334,13 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 
 .theme-thumb.light .theme-thumb-side {
 	width: 30%;
-	background: #efece6;
-	border-right: 1px solid rgba(38, 34, 28, 0.08);
+	background: #f2f2f2;
+	border-right: 1px solid oklch(15% 0 0 / 0.07);
 }
 
 .theme-thumb.light .theme-thumb-main {
 	flex: 1;
-	background: #faf8f5;
+	background: #fcfcfc;
 	padding: 6px;
 	display: flex;
 	flex-direction: column;
@@ -373,7 +351,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	height: 4px;
 	width: 68%;
 	border-radius: 99px;
-	background: rgba(38, 34, 28, 0.16);
+	background: oklch(15% 0 0 / 0.16);
 }
 
 .theme-thumb.light .theme-thumb-dot {
@@ -381,18 +359,18 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	height: 5px;
 	border-radius: 99px;
 	align-self: flex-end;
-	background: #c85a32;
+	background: #171717;
 }
 
 .theme-thumb.dark .theme-thumb-side {
 	width: 30%;
-	background: #161513;
-	border-right: 1px solid rgba(255, 248, 238, 0.08);
+	background: #121212;
+	border-right: 1px solid rgb(255 255 255 / 0.07);
 }
 
 .theme-thumb.dark .theme-thumb-main {
 	flex: 1;
-	background: #1c1b18;
+	background: #151515;
 	padding: 6px;
 	display: flex;
 	flex-direction: column;
@@ -403,7 +381,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	height: 4px;
 	width: 68%;
 	border-radius: 99px;
-	background: rgba(255, 248, 238, 0.22);
+	background: rgb(255 255 255 / 0.22);
 }
 
 .theme-thumb.dark .theme-thumb-dot {
@@ -411,7 +389,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	height: 5px;
 	border-radius: 99px;
 	align-self: flex-end;
-	background: #e58055;
+	background: #f5f5f5;
 }
 
 .theme-thumb-half {
@@ -419,11 +397,11 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 }
 
 .theme-thumb-half.light {
-	background: #faf8f5;
+	background: #fcfcfc;
 }
 
 .theme-thumb-half.dark {
-	background: #1c1b18;
+	background: #151515;
 }
 
 .theme-preview-label {
@@ -431,59 +409,6 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	font-weight: 500;
 	color: var(--app-fg);
 	padding: 0 2px;
-}
-
-.color-scale-grid {
-	display: grid;
-	grid-template-columns: repeat(3, 1fr);
-	gap: var(--sp-2);
-	width: 320px;
-}
-
-.color-scale {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	padding: 6px var(--sp-2);
-	border: 1px solid var(--card-border);
-	border-radius: 10px;
-	background: var(--card-bg);
-	font-size: var(--fs-sm);
-	transition:
-		border-color var(--dur) var(--ease),
-		background var(--dur) var(--ease);
-}
-
-.color-scale:hover {
-	background: var(--hover);
-	border-color: var(--dsh-border-l3);
-}
-
-.color-scale.active {
-	border-color: var(--accent);
-	background: var(--accent-soft);
-}
-
-.swatches {
-	display: flex;
-	align-items: center;
-}
-
-.swatches span {
-	width: 11px;
-	height: 11px;
-	border-radius: 999px;
-	margin-left: -3px;
-	border: 1px solid var(--border-2);
-}
-
-.swatches span:first-child {
-	margin-left: 0;
-}
-
-.scale-name {
-	font-size: var(--fs-xs);
-	font-weight: 500;
 }
 
 .settings-empty {

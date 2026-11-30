@@ -1,5 +1,4 @@
 export type Theme = "light" | "dark" | "system";
-export type ColorScale = "mist" | "paper" | "sand" | "gray" | "forest" | "ocean";
 export type Density = "compact" | "comfortable" | "relaxed";
 
 /** Pi built-in agent tool names (matches pi's `--tools` allowlist). */
@@ -22,7 +21,6 @@ export type ChatLineSpacing = "compact" | "standard" | "relaxed";
 
 export interface AppSettings {
 	theme: Theme;
-	colorScale: ColorScale;
 	fontSize: number;
 	density: Density;
 	language: "zh" | "en";
@@ -64,7 +62,6 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
 	theme: "system",
-	colorScale: "mist",
 	fontSize: 14,
 	density: "comfortable",
 	language: "zh",
@@ -96,7 +93,10 @@ export function loadSettings(): AppSettings {
 	try {
 		const raw = localStorage.getItem(SETTINGS_KEY);
 		if (!raw) return DEFAULT_SETTINGS;
-		const parsed = JSON.parse(raw) as Partial<AppSettings>;
+		const parsed = JSON.parse(raw) as Partial<AppSettings> & { colorScale?: unknown };
+		// Legacy `colorScale` (removed: only light/dark themes remain) must not leak through.
+		const { colorScale: legacyColorScale, ...rest } = parsed;
+		void legacyColorScale;
 		const customTools = Array.isArray(parsed.customTools)
 			? parsed.customTools.filter(
 					(t): t is AgentToolName => typeof t === "string" && ALL_TOOL_SET.has(t),
@@ -121,11 +121,6 @@ export function loadSettings(): AppSettings {
 			parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
 				? parsed.theme
 				: DEFAULT_SETTINGS.theme;
-		const colorScale: ColorScale = (
-			["mist", "paper", "sand", "gray", "forest", "ocean"] as const
-		).includes(parsed.colorScale as ColorScale)
-			? (parsed.colorScale as ColorScale)
-			: DEFAULT_SETTINGS.colorScale;
 		const density: Density =
 			parsed.density === "compact" || parsed.density === "comfortable" || parsed.density === "relaxed"
 				? parsed.density
@@ -136,9 +131,8 @@ export function loadSettings(): AppSettings {
 				: DEFAULT_SETTINGS.fontSize;
 		return {
 			...DEFAULT_SETTINGS,
-			...parsed,
+			...rest,
 			theme,
-			colorScale,
 			density,
 			fontSize,
 			thinkingLevel:

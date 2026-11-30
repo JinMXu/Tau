@@ -480,7 +480,7 @@ const MessageRow = memo(function MessageRow({
 							{m.images && m.images.length > 0 && <MessageImages images={m.images} t={t} />}
 							{hasVisibleBlocks && (
 								<MessageBubble variant="soft" align="end" animateIn={false}>
-									<MessageBubbleContent className="bg-[var(--user-bubble)] text-[length:var(--ousia-chat-font-size)] leading-[var(--ousia-chat-line-height)]">
+									<MessageBubbleContent className="border border-border/70 bg-[var(--user-bubble)] text-[length:var(--ousia-chat-font-size)] leading-[var(--ousia-chat-line-height)]">
 										{blocks}
 									</MessageBubbleContent>
 								</MessageBubble>

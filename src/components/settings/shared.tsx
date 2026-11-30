@@ -50,12 +50,12 @@ export function Btn({
 			size={small ? "sm" : "md"}
 			{...props}
 			className={cn(
-				"rounded-[var(--r-md)] text-[length:var(--fs-sm)] font-medium",
-				small ? "h-7 px-2.5" : "h-auto px-4 py-2",
+				"rounded-lg font-medium",
+				small ? "h-7 px-2.5 text-xs" : "h-8 px-3.5 text-[12.5px]",
 				kind === "secondary" &&
-					"bg-[color:var(--hover)] text-[color:var(--app-fg)] hover:bg-[color:var(--active)] hover:text-[color:var(--app-fg)]",
+					"border border-border bg-card text-foreground hover:border-border-strong hover:bg-foreground/[0.04] hover:text-foreground",
 				kind === "danger" &&
-					"bg-[color:var(--err)] text-white hover:bg-[color:var(--err)] hover:text-white",
+					"bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground",
 				className,
 			)}
 		/>
@@ -77,7 +77,7 @@ export function SettingSelect({
 	const safeValue = value ?? options[0]?.value ?? "";
 	return (
 		<Select value={safeValue} onValueChange={onChange}>
-			<SelectTrigger className="settings-select h-auto w-auto rounded-[var(--r-md)] px-2.5 py-1.5 text-[length:var(--fs-sm)]">
+			<SelectTrigger className="settings-select h-8 w-auto rounded-lg border-border bg-card px-2.5 text-[12.5px]">
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent className="left-auto right-0 w-auto min-w-full">
@@ -108,7 +108,7 @@ export function FilterSelect({
 	const label = options.find((o) => o.value === value)?.label ?? value;
 	return (
 		<Select value={value} onValueChange={onChange}>
-			<SelectTrigger className="mcp-scope-btn h-auto w-auto rounded-full border-0 bg-[color:var(--hover)] px-2.5 py-1.5 text-[length:var(--fs-sm)] text-[color:var(--app-fg)] hover:bg-[color:var(--active)]">
+			<SelectTrigger className="mcp-scope-btn h-8 w-auto rounded-full border border-border bg-card px-3 text-xs text-foreground hover:border-border-strong hover:bg-foreground/[0.04]">
 				{icon}
 				<span className="mcp-scope-btn-label">{label}</span>
 			</SelectTrigger>

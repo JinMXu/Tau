@@ -1,15 +1,7 @@
 import type { MessageCatalog } from "../../i18n";
-import type { AppSettings, ColorScale, Density, Theme } from "../../settings";
+import type { AppSettings, Density, Theme } from "../../settings";
+import { Tabs, TabsList, TabsTrigger } from "../motion/tabs";
 import { Row, SettingSelect } from "./shared";
-
-const COLOR_SCALES: { id: ColorScale; label: string; swatch: string[] }[] = [
-	{ id: "mist", label: "Mist", swatch: ["#efece6", "#faf8f5", "#c85a32"] },
-	{ id: "paper", label: "Paper", swatch: ["#eeeee5", "#fbfbf5", "#c85a32"] },
-	{ id: "sand", label: "Sand", swatch: ["#ebe5dc", "#faf6f0", "#c85a32"] },
-	{ id: "gray", label: "Gray", swatch: ["#ececec", "#fafafa", "#c85a32"] },
-	{ id: "forest", label: "Forest", swatch: ["#e8eee6", "#f8faf7", "#2f734b"] },
-	{ id: "ocean", label: "Ocean", swatch: ["#e7edf1", "#f7fafc", "#2f6b94"] },
-];
 
 export function AppearanceTab({
 	t,
@@ -65,25 +57,6 @@ export function AppearanceTab({
 					))}
 				</div>
 			</Row>
-			<Row label={t.settings.colorScale}>
-				<div className="color-scale-grid">
-					{COLOR_SCALES.map((c) => (
-						<button
-							key={c.id}
-							className={`color-scale ${settings.colorScale === c.id ? "active" : ""}`}
-							title={c.label}
-							onClick={() => onChange({ ...settings, colorScale: c.id })}
-						>
-							<span className="swatches">
-								{c.swatch.map((color, i) => (
-									<span key={i} style={{ background: color }} />
-								))}
-							</span>
-							<span className="scale-name">{c.label}</span>
-						</button>
-					))}
-				</div>
-			</Row>
 			<Row label={t.settings.fontSize}>
 				<SettingSelect
 					value={String(settings.fontSize)}
@@ -95,17 +68,19 @@ export function AppearanceTab({
 				/>
 			</Row>
 			<Row label={t.settings.density}>
-				<div className="segmented">
-					{densityOptions.map((o) => (
-						<button
-							key={o.id}
-							className={settings.density === o.id ? "active" : ""}
-							onClick={() => onChange({ ...settings, density: o.id })}
-						>
-							{o.label}
-						</button>
-					))}
-				</div>
+				<Tabs
+					value={settings.density}
+					onValueChange={(v) => onChange({ ...settings, density: v as Density })}
+					variant="segment"
+				>
+					<TabsList className="border border-border bg-secondary/60 p-0.5">
+						{densityOptions.map((o) => (
+							<TabsTrigger key={o.id} value={o.id} className="px-2.5 py-1 text-xs">
+								{o.label}
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
 			</Row>
 			<Row label={t.settings.chatFontFamily} hint={t.settings.chatFontFamilyHint}>
 				<SettingSelect
@@ -124,48 +99,52 @@ export function AppearanceTab({
 				/>
 			</Row>
 			<Row label={t.settings.chatContentWidth}>
-				<div className="segmented">
-					{[
-						{ id: "standard", label: t.settings.chatWidthStandard },
-						{ id: "wide", label: t.settings.chatWidthWide },
-						{ id: "extraWide", label: t.settings.chatWidthExtraWide },
-					].map((o) => (
-						<button
-							key={o.id}
-							className={settings.chatContentWidth === o.id ? "active" : ""}
-							onClick={() =>
-								onChange({
-									...settings,
-									chatContentWidth: o.id as typeof settings.chatContentWidth,
-								})
-							}
-						>
-							{o.label}
-						</button>
-					))}
-				</div>
+				<Tabs
+					value={settings.chatContentWidth}
+					onValueChange={(v) =>
+						onChange({
+							...settings,
+							chatContentWidth: v as typeof settings.chatContentWidth,
+						})
+					}
+					variant="segment"
+				>
+					<TabsList className="border border-border bg-secondary/60 p-0.5">
+						{[
+							{ id: "standard", label: t.settings.chatWidthStandard },
+							{ id: "wide", label: t.settings.chatWidthWide },
+							{ id: "extraWide", label: t.settings.chatWidthExtraWide },
+						].map((o) => (
+							<TabsTrigger key={o.id} value={o.id} className="px-2.5 py-1 text-xs">
+								{o.label}
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
 			</Row>
 			<Row label={t.settings.chatLineSpacing}>
-				<div className="segmented">
-					{[
-						{ id: "compact", label: t.settings.lineSpacingCompact },
-						{ id: "standard", label: t.settings.lineSpacingStandard },
-						{ id: "relaxed", label: t.settings.lineSpacingRelaxed },
-					].map((o) => (
-						<button
-							key={o.id}
-							className={settings.chatLineSpacing === o.id ? "active" : ""}
-							onClick={() =>
-								onChange({
-									...settings,
-									chatLineSpacing: o.id as typeof settings.chatLineSpacing,
-								})
-							}
-						>
-							{o.label}
-						</button>
-					))}
-				</div>
+				<Tabs
+					value={settings.chatLineSpacing}
+					onValueChange={(v) =>
+						onChange({
+							...settings,
+							chatLineSpacing: v as typeof settings.chatLineSpacing,
+						})
+					}
+					variant="segment"
+				>
+					<TabsList className="border border-border bg-secondary/60 p-0.5">
+						{[
+							{ id: "compact", label: t.settings.lineSpacingCompact },
+							{ id: "standard", label: t.settings.lineSpacingStandard },
+							{ id: "relaxed", label: t.settings.lineSpacingRelaxed },
+						].map((o) => (
+							<TabsTrigger key={o.id} value={o.id} className="px-2.5 py-1 text-xs">
+								{o.label}
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
 			</Row>
 		</section>
 	);

@@ -363,7 +363,7 @@ export const WorkspaceFilesPane = memo(function WorkspaceFilesPane({
 	}, []);
 
 	if (!workspace) {
-		return <div className="diff-empty">{t.files.noWorkspace}</div>;
+		return <div className="py-10 text-center text-xs text-muted-foreground">{t.files.noWorkspace}</div>;
 	}
 
 	// ---- File Preview View ----
@@ -653,7 +653,7 @@ export const WorkspaceFilesPane = memo(function WorkspaceFilesPane({
 					</div>
 				) : normalizedQuery ? (
 					searchMatches.length === 0 ? (
-						<div className="diff-empty">{t.files.empty}</div>
+						<div className="py-10 text-center text-xs text-muted-foreground">{t.files.empty}</div>
 					) : (
 						<div className="space-y-0.5">
 							{searchMatches.map((filePath) => {
@@ -693,7 +693,7 @@ export const WorkspaceFilesPane = memo(function WorkspaceFilesPane({
 						</div>
 					)
 				) : tree.length === 0 ? (
-					<div className="diff-empty">{t.files.empty}</div>
+					<div className="py-10 text-center text-xs text-muted-foreground">{t.files.empty}</div>
 				) : (
 					<FileTree
 						value={lastViewedPath}

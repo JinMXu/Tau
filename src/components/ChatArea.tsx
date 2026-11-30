@@ -43,6 +43,7 @@ import {
 	DropdownMenuTrigger,
 } from "./motion/dropdown-menu";
 import { Tooltip } from "./motion/tooltip";
+import { Button } from "./motion/button";
 
 function greeting(t: MessageCatalog): string {
 	const h = new Date().getHours();
@@ -80,41 +81,53 @@ function CollapsedActions({
 	return (
 		<div className="collapsed-actions">
 			<Tooltip content={t.sidebar.expand} side="bottom">
-				<button className="icon-btn" aria-label={t.sidebar.expand} onClick={onToggleSidebar}>
+				<Button
+					variant="ghost"
+					size="icon"
+					className="size-7 rounded-lg"
+					aria-label={t.sidebar.expand}
+					onClick={onToggleSidebar}
+				>
 					<PanelLeftOpenIcon size={16} />
-				</button>
+				</Button>
 			</Tooltip>
 			<div className="sidebar-nav-btns">
 				<Tooltip content={t.sidebar.back} side="bottom">
-					<button
-						className="icon-btn"
+					<Button
+						variant="ghost"
+						size="icon"
+						className="size-7 rounded-lg"
 						aria-label={t.sidebar.back}
 						disabled={!canGoBack}
 						onClick={onBack}
 					>
 						<ChevronLeftIcon size={16} />
-					</button>
+					</Button>
 				</Tooltip>
 				<Tooltip content={t.sidebar.forward} side="bottom">
-					<button
-						className="icon-btn"
+					<Button
+						variant="ghost"
+						size="icon"
+						className="size-7 rounded-lg"
 						aria-label={t.sidebar.forward}
 						disabled={!canGoForward}
 						onClick={onForward}
 					>
 						<ChevronRightIcon size={16} />
-					</button>
+					</Button>
 				</Tooltip>
 			</div>
 			<Tooltip content={t.sidebar.newTask} side="bottom">
-				<button
-					className="icon-btn"
+				<Button
+					variant="ghost"
+					size="icon"
+					className="size-7 rounded-lg"
 					aria-label={t.sidebar.newTask}
 					disabled={busy}
 					onClick={onNewTask}
 				>
 					<PlusIcon size={16} />
-				</button>
+				</Button>
 			</Tooltip>
 		</div>
 	);
@@ -493,23 +506,23 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 										cx="16"
 										cy="16"
 										r="12"
-										stroke="rgba(255,255,255,0.22)"
+										stroke="rgba(255,255,255,0.28)"
 										strokeWidth="1.2"
 									/>
 									<path
 										d="M16 4 A12 12 0 0 1 26.8 11"
-										stroke="#E58055"
+										stroke="#FFFFFF"
 										strokeWidth="1.8"
 										strokeLinecap="round"
 									/>
 									<path
 										d="M9.5 11.5 H22.5 M15.5 11.5 V20.5 C15.5 23.2 17.5 24.5 20.5 24.5 C23.2 24.5 25.4 22.6 26.2 18"
-										stroke="#F4F1EB"
+										stroke="#FFFFFF"
 										strokeWidth="2.5"
 										strokeLinecap="round"
 										strokeLinejoin="round"
 									/>
-									<circle cx="26.2" cy="13.5" r="2.4" fill="#E58055" />
+									<circle cx="26.2" cy="13.5" r="2.4" fill="#FFFFFF" />
 								</svg>
 							</div>
 							<h1 className="empty-chat-greeting">{greeting(t)}</h1>
@@ -530,7 +543,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 										onClick={() => setStarterDraft(s.prompt)}
 									>
 										<div className="flex items-center justify-between gap-2">
-											<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary/12 group-hover/starter:text-primary">
+											<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary group-hover/starter:text-primary-foreground">
 												<Icon className="size-3.5" />
 											</span>
 											<ArrowUpRight className="size-3.5 text-muted-foreground/40 transition-all group-hover/starter:translate-x-0.5 group-hover/starter:-translate-y-0.5 group-hover/starter:text-foreground/70" />
@@ -642,14 +655,16 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 					<ConnectionPill connected={connected} label={t.app.connected} />
 					<DropdownMenu>
 						<DropdownMenuTrigger disabled={!session}>
-							<button
-								className="icon-btn"
+							<Button
+								variant="ghost"
+								size="icon"
+								className="size-7 rounded-lg"
 								disabled={!session}
 								aria-label={t.chat.moreActions}
 								title={t.chat.moreActions}
 							>
 								<MoreIcon size={17} />
-							</button>
+							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-[196px]">
 							<DropdownMenuItem disabled={!connected || streaming} onSelect={onCompact}>

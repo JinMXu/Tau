@@ -71,7 +71,7 @@ function DiffFileCard({
 	const language = useMemo(() => languageFromPath(file.path), [file.path]);
 
 	return (
-		<div className="relative rounded-xl border border-border/70 bg-card/45 px-2.5 py-1">
+		<div className="relative rounded-xl border border-border bg-card/75 px-2.5 py-1 transition-colors hover:border-border-strong/70">
 			<FileDiff
 				file={
 					<span className="inline-flex min-w-0 items-center gap-1.5" title={file.path}>
@@ -105,7 +105,7 @@ function DiffFileCard({
 			{capped && !expandedAll ? (
 				<button
 					type="button"
-					className="diff-expand-more mt-1.5 rounded-lg"
+					className="mt-1.5 block w-full rounded-lg border border-dashed border-border py-1.5 text-center text-[11px] text-muted-foreground transition-colors hover:border-border-strong hover:bg-foreground/[0.04] hover:text-foreground"
 					onClick={() => setExpandedAll(true)}
 				>
 					{t.diff.expandMore.replace("{lines}", String(allLines.length - COLLAPSE_LINES))}
@@ -253,7 +253,7 @@ export function DiffSidebar({
 				/>
 			)}
 			<div className="diff-sidebar-in" key={openCount} style={{ width }}>
-				<div className="diff-side-head">
+				<div className="flex h-[var(--titlebar-h)] shrink-0 items-center justify-between gap-2 border-b border-border px-3">
 					<Tabs
 						value={tab}
 						onValueChange={(v) => onTabChange?.(v as RightPanelTab)}
@@ -275,7 +275,7 @@ export function DiffSidebar({
 							</TabsTrigger>
 						</TabsList>
 					</Tabs>
-					<div className="diff-side-actions">
+					<div className="flex items-center gap-1.5">
 						{tab === "diff" && hasContent ? (
 							<Tabs
 								value={scope}
@@ -306,7 +306,7 @@ export function DiffSidebar({
 					</div>
 				</div>
 				{tab === "diff" && (branch || hasContent) ? (
-					<div className="diff-side-branch justify-between">
+					<div className="mx-3 mt-2.5 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-card/65 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
 						<span className="inline-flex min-w-0 items-center gap-1.5">
 							{branch ? (
 								<>
@@ -316,8 +316,8 @@ export function DiffSidebar({
 							) : null}
 						</span>
 						{hasContent ? (
-							<span className="diff-side-sum shrink-0">
-								<span className="diff-side-files">
+							<span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+								<span>
 									{t.diff.filesSummary.replace("{count}", String(totalFiles))}
 								</span>{" "}
 								<span className="turn-diff-added">+{totalAdded}</span>{" "}
@@ -335,17 +335,17 @@ export function DiffSidebar({
 						t={t}
 					/>
 				) : (
-					<div className="diff-side-scroll">
+					<div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-3 py-3">
 						{!hasContent ? (
-							<div className="diff-empty">{t.diff.empty}</div>
+							<div className="py-10 text-center text-xs text-muted-foreground">{t.diff.empty}</div>
 						) : (
 							visible.map((tc, gi) => (
-								<div className="diff-turn-group" key={tc.turnIndex}>
-									<div className="diff-tg-head">
-										<span className="diff-tg-title">
+								<div className="flex flex-col gap-2" key={tc.turnIndex}>
+									<div className="flex items-center justify-between gap-2 px-0.5 text-[11px] text-muted-foreground">
+										<span className="font-medium text-foreground/80">
 											{t.diff.turnLabel.replace("{n}", String(tc.turnIndex + 1))}
 										</span>
-										<span className="diff-tg-sum">
+										<span className="font-mono tabular-nums">
 											<span className="turn-diff-added">+{tc.totalAdded}</span>{" "}
 											<span className="turn-diff-removed">−{tc.totalRemoved}</span>
 										</span>

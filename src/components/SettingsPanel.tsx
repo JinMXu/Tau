@@ -15,6 +15,8 @@ import {
 import type { PiArchivedSession, UpdateInfo } from "../pi";
 import type { AppSettings } from "../settings";
 import { UsageStats } from "./UsageStats";
+import { Button } from "./motion/button";
+import { SharedLayoutBg } from "./motion/shared-layout-bg";
 import { AboutTab } from "./settings/AboutTab";
 import { AppearanceTab } from "./settings/AppearanceTab";
 import { ArchivedTab } from "./settings/ArchivedTab";
@@ -156,24 +158,37 @@ export function SettingsPanel({
 	return (
 		<div className="settings-panel">
 			<nav className="settings-nav">
-				<button className="settings-back" onClick={onClose}>
+				<Button
+					variant="ghost"
+					size="sm"
+					className="settings-back justify-start rounded-lg"
+					onClick={onClose}
+				>
 					<ChevronLeftIcon size={15} />
 					<span>{t.settings.back}</span>
-				</button>
+				</Button>
 				<div className="settings-nav-scroll">
 					{navGroups.map((group) => (
 						<div className="settings-nav-group" key={group.label}>
 							<div className="settings-nav-group-label">{group.label}</div>
-							{group.items.map((item) => (
-								<button
-									key={item.id}
-									className={`settings-nav-item ${page === item.id ? "active" : ""}`}
-									onClick={() => setPage(item.id)}
-								>
-									{item.icon}
-									<span>{item.label}</span>
-								</button>
-							))}
+							<SharedLayoutBg
+								inset={0}
+								pillClassName="rounded-lg bg-foreground/[0.055]"
+								className="gap-0.5"
+							>
+								{group.items.map((item) => (
+									<div key={item.id}>
+										<button
+											type="button"
+											className={`settings-nav-item ${page === item.id ? "active" : ""}`}
+											onClick={() => setPage(item.id)}
+										>
+											{item.icon}
+											<span>{item.label}</span>
+										</button>
+									</div>
+								))}
+							</SharedLayoutBg>
 						</div>
 					))}
 				</div>

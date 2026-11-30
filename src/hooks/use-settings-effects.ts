@@ -23,7 +23,7 @@ const FONT_MAP: Record<string, string> = {
 };
 
 /**
- * Syncs AppSettings to the document root (theme, color scale, density,
+ * Syncs AppSettings to the document root (theme, density,
  * typography), debounces localStorage persistence, migrates legacy llama
  * router keys to backend storage, rebuilds the native menu on language
  * changes, and hot-applies runtime pi RPC flags without reconnecting.
@@ -41,14 +41,14 @@ export function useSettingsEffects({
 	chanRef: MutableRefObject<string | null>;
 	setSendDuringRun: (mode: "steer" | "followUp") => void;
 }) {
-	// DOM theme / scale / density / typography variables.
+	// DOM theme / density / typography variables.
 	useEffect(() => {
 		const mq = window.matchMedia("(prefers-color-scheme: dark)");
 		const apply = () => {
 			const theme = resolveTheme(settings.theme, mq.matches);
 			document.documentElement.dataset.theme = theme;
 			document.documentElement.dataset.platform = isMac ? "macos" : "other";
-			document.documentElement.dataset.colorScale = settings.colorScale;
+			delete document.documentElement.dataset.colorScale;
 			document.documentElement.dataset.density = settings.density;
 			document.documentElement.lang = settings.language === "zh" ? "zh-CN" : "en";
 			document.documentElement.style.setProperty(
@@ -73,7 +73,6 @@ export function useSettingsEffects({
 		return () => mq.removeEventListener("change", apply);
 	}, [
 		settings.theme,
-		settings.colorScale,
 		settings.density,
 		settings.language,
 		settings.fontSize,

@@ -40,7 +40,7 @@
  * shadcn/beUI token bridge — maps the registry components' Tailwind color
  * utilities onto the app's existing design tokens. `inline` makes utilities
  * reference the app variables directly, so they keep following data-theme /
- * data-color-scale / data-density at runtime without dark: variants.
+ * data-density at runtime without dark: variants.
  * ------------------------------------------------------------------------- */
 
 @theme inline {
@@ -147,13 +147,13 @@
 	--input: var(--input-bg);
 	--ring: var(--accent);
 
-	--border-strong: var(--dsh-border-l3);
-	--neon: var(--status-ok);
+	--border-strong: oklch(15% 0 0 / 0.12);
+	--neon: oklch(80% 0.22 145);
 	--success: var(--status-ok);
 	--warning: var(--status-warn);
 	--glass-bg: oklch(99% 0 0 / 0.55);
-	--glass-border: var(--app-border);
-	--glass-strong-bg: rgb(255 255 255 / 0.7);
+	--glass-border: oklch(15% 0 0 / 0.08);
+	--glass-strong-bg: rgb(255 255 255 / 0.72);
 	--glass-thin-bg: rgb(255 255 255 / 0.45);
 }
 
@@ -174,14 +174,14 @@
 
 [data-theme="dark"],
 .dark {
-	--border-strong: var(--dsh-border-l3);
-	--neon: var(--status-ok);
+	--border-strong: rgb(255 255 255 / 0.1);
+	--neon: oklch(80% 0.22 145);
 	--success: var(--status-ok);
 	--warning: var(--status-warn);
-	--glass-bg: rgb(28 28 28 / 0.65);
-	--glass-border: var(--app-border);
-	--glass-strong-bg: rgb(28 28 28 / 0.78);
-	--glass-thin-bg: rgb(21 21 21 / 0.55);
+	--glass-bg: rgb(28 28 28 / 0.55);
+	--glass-border: rgb(255 255 255 / 0.08);
+	--glass-strong-bg: rgb(28 28 28 / 0.65);
+	--glass-thin-bg: rgb(21 21 21 / 0.45);
 }
 
 @utility scrollbar-hide {

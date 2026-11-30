@@ -13,7 +13,7 @@ import { Loader } from "./motion/loader";
 import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 
 /** Series colors for the trend/donut charts (warm editorial palette, legible on both themes). */
-const MODEL_COLORS = ["#c85a32", "#3e8e63", "#d18b34", "#4d7ea8", "#8d6cab", "#3f979b"];
+const MODEL_COLORS = ["#525252", "#3e8e63", "#d18b34", "#4d7ea8", "#8d6cab", "#3f979b"];
 const MAX_SERIES = 5;
 const MAX_DONUT = 6;
 

@@ -2,8 +2,8 @@
 .overlay-backdrop {
 	position: fixed;
 	inset: 0;
-	background: rgba(15, 14, 13, 0.42);
-	backdrop-filter: blur(3px);
+	background: rgb(0 0 0 / 0.44);
+	backdrop-filter: blur(6px);
 	z-index: 100;
 	display: flex;
 	align-items: flex-start;
@@ -12,12 +12,12 @@
 }
 
 .extension-dialog {
-	width: min(400px, calc(100vw - 40px));
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: var(--r-lg);
-	box-shadow: var(--shadow-2);
-	padding: var(--sp-4);
+	width: min(420px, calc(100vw - 40px));
+	background: transparent;
+	border: none;
+	border-radius: 0;
+	box-shadow: none;
+	padding: 20px 22px;
 }
 
 .extension-dialog h3 {
@@ -67,13 +67,24 @@
 }
 
 .btn {
-	padding: var(--sp-2) var(--sp-4);
-	border-radius: var(--r-md);
-	font-size: var(--fs-sm);
-	font-weight: 550;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 14px;
+	border-radius: 9px;
+	font-size: 12.5px;
+	font-weight: 500;
 	transition:
-		filter var(--dur) var(--ease),
-		background var(--dur) var(--ease);
+		background var(--dur) var(--ease),
+		border-color var(--dur) var(--ease),
+		opacity var(--dur) var(--ease),
+		transform 120ms var(--ease-out);
+}
+
+.btn:active:not(:disabled) {
+	transform: scale(0.98);
 }
 
 .btn.primary {
@@ -82,21 +93,27 @@
 }
 
 .btn.primary:hover:not(:disabled) {
-	filter: brightness(1.1);
+	opacity: 0.88;
 }
 
 .btn.secondary {
-	background: var(--hover);
+	background: transparent;
+	border: 1px solid var(--border-2);
 	color: var(--app-fg);
 }
 
-.btn.secondary:hover {
-	background: var(--active);
+.btn.secondary:hover:not(:disabled) {
+	background: var(--hover);
+	border-color: var(--border-strong);
 }
 
 .btn.danger {
 	background: var(--err);
-	color: #fff;
+	color: #ffffff;
+}
+
+.btn.danger:hover:not(:disabled) {
+	opacity: 0.9;
 }
 
 .confirm-dialog {
@@ -187,14 +204,12 @@
 
 /* pop-up menus must stay left-aligned even inside the centered welcome hero
  * (.empty-chat) and despite the UA button default of text-align: center */
-.model-menu,
 .workspace-menu,
 .branch-menu,
 .thinking-menu {
 	text-align: left;
 }
 
-.model-item,
 .workspace-item,
 .branch-item,
 .workspace-open-btn,
@@ -227,9 +242,9 @@
 }
 
 .thinking-item.active {
-	background: var(--accent-soft);
+	background: var(--active);
 	color: var(--text-1);
-	font-weight: 550;
+	font-weight: 500;
 }
 
 .thinking-item.active svg {
@@ -333,9 +348,9 @@
 }
 
 .workspace-item.active {
-	background: var(--accent-soft);
+	background: var(--active);
 	color: var(--text-1);
-	font-weight: 550;
+	font-weight: 500;
 }
 
 .workspace-item > svg {
@@ -399,9 +414,9 @@
 }
 
 .branch-item.active {
-	background: var(--accent-soft);
+	background: var(--active);
 	color: var(--text-1);
-	font-weight: 550;
+	font-weight: 500;
 }
 
 .branch-item > svg {
@@ -455,7 +470,7 @@
 }
 
 .branch-create input:focus {
-	border-color: var(--app-muted);
+	border-color: var(--border-strong);
 }
 
 .branch-create-btn {
@@ -537,7 +552,7 @@
 	gap: var(--sp-3);
 	background: var(--card-bg);
 	border: 1px solid var(--border-1);
-	border-radius: 11px;
+	border-radius: 12px;
 	padding: 10px var(--sp-3);
 }
 
@@ -660,7 +675,7 @@
 	gap: var(--sp-3);
 	background: var(--card-bg);
 	border: 1px solid var(--border-1);
-	border-radius: 11px;
+	border-radius: 12px;
 	padding: 10px var(--sp-3);
 }
 
@@ -1434,7 +1449,7 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	display: flex;
 	background: var(--surface-1);
 	border: 1px solid var(--border-1);
-	border-radius: var(--r-md);
+	border-radius: 14px;
 	padding: var(--sp-3) 0;
 }
 
@@ -1468,8 +1483,8 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 .usage-section {
 	background: var(--surface-1);
 	border: 1px solid var(--border-1);
-	border-radius: var(--r-md);
-	padding: var(--sp-3);
+	border-radius: 14px;
+	padding: 16px;
 }
 
 .usage-section-head {
@@ -1694,9 +1709,9 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	max-height: 76vh;
 	display: flex;
 	flex-direction: column;
-	background: var(--chat-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: var(--r-lg);
+	background: var(--card-bg);
+	border: 1px solid var(--border-strong);
+	border-radius: 20px;
 	box-shadow: var(--shadow-2);
 	overflow: hidden;
 }

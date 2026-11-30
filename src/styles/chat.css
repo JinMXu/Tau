@@ -14,7 +14,7 @@
 	align-items: center;
 	gap: 10px;
 	padding: 0 14px;
-	border-bottom: 1px solid var(--dsh-border-l2);
+	border-bottom: 1px solid var(--border-1);
 	background: var(--dsh-bg-base);
 }
 
@@ -80,7 +80,9 @@
 	min-width: 200px;
 	background: var(--menu-bg);
 	border: 1px solid var(--menu-border);
-	border-radius: var(--r-lg);
+	border-radius: 12px;
+	backdrop-filter: blur(16px);
+	-webkit-backdrop-filter: blur(16px);
 	box-shadow: var(--shadow-2);
 	padding: 4px;
 	z-index: 1000;
@@ -92,7 +94,7 @@
 	align-items: center;
 	width: 100%;
 	padding: 6px 9px;
-	border-radius: var(--r-sm);
+	border-radius: 8px;
 	font-size: var(--fs-sm);
 	text-align: left;
 	color: var(--text-1);
@@ -274,7 +276,7 @@ html[data-platform="macos"] .shell.collapsed .welcome-topbar {
 	align-items: center;
 	padding: 0 14px;
 	background: var(--dsh-bg-base);
-	border-bottom: 1px solid var(--dsh-border-l2);
+	border-bottom: 1px solid var(--border-1);
 	/* Smooth transition for the fullscreen padding change. */
 	transition: padding-left 0.2s var(--ease);
 }
@@ -359,27 +361,32 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
-	height: 26px;
-	padding: 0 9px;
-	border-radius: var(--r-md);
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 999px;
 	border: 1px solid var(--border-1);
-	background: var(--tool-bg);
+	background: transparent;
 	font-family: var(--font-mono);
 	font-size: var(--fs-xs);
 	font-variant-numeric: tabular-nums;
+	color: var(--text-2);
 	transition:
 		border-color var(--dur) var(--ease),
-		background var(--dur) var(--ease);
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
 }
 
 .header-diff-btn:hover {
 	background: var(--hover);
-	border-color: var(--border-2);
+	border-color: var(--border-strong);
+	color: var(--text-1);
 }
 
 .header-diff-btn.active {
-	border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-	background: var(--accent-soft);
+	border-color: var(--border-strong);
+	background: var(--active);
+	color: var(--text-1);
+	font-weight: 500;
 }
 
 .header-diff-files {
@@ -447,13 +454,14 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	width: 44px;
 	height: 44px;
 	border-radius: 13px;
-	background: #161513;
+	background: #171717;
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	border: 1px solid rgb(255 255 255 / 0.1);
 	box-shadow:
-		0 2px 8px rgba(38, 34, 28, 0.16),
-		inset 0 1px 0 rgba(255, 255, 255, 0.08);
+		0 2px 8px rgb(0 0 0 / 0.16),
+		inset 0 1px 0 rgb(255 255 255 / 0.08);
 	margin-bottom: 6px;
 }
 
@@ -501,20 +509,22 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	display: flex;
 	flex-direction: column;
 	text-align: left;
-	padding: 12px 14px;
+	padding: 13px 15px;
 	border-radius: 16px;
-	border: 1px solid var(--dsh-border-l2);
-	background: color-mix(in srgb, var(--card-bg) 72%, transparent);
+	border: 1px solid var(--border-1);
+	background: color-mix(in srgb, var(--card-bg) 78%, transparent);
 	transition:
 		background var(--dur) var(--ease),
 		border-color var(--dur) var(--ease),
-		box-shadow var(--dur) var(--ease);
+		box-shadow var(--dur) var(--ease),
+		transform var(--dur) var(--ease);
 }
 
 .welcome-starter-card:hover:not(:disabled) {
 	background: var(--card-bg);
-	border-color: color-mix(in srgb, var(--accent) 36%, var(--border-2));
+	border-color: var(--border-strong);
 	box-shadow: var(--shadow-1);
+	transform: translateY(-1px);
 }
 
 .welcome-starter-card:disabled {
