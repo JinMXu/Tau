@@ -750,3 +750,177 @@
 	font-size: var(--fs-xs);
 }
 
+
+/* ---- git graph dialog ---- */
+.git-graph-dialog {
+	width: min(980px, calc(100vw - 96px));
+	height: min(680px, calc(100vh - 96px));
+	display: flex;
+	flex-direction: column;
+}
+
+.git-graph-table {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	border: 1px solid var(--border-1);
+	border-radius: 12px;
+	overflow: hidden;
+}
+
+.git-graph-head,
+.git-graph-row {
+	display: grid;
+	grid-template-columns: 68px minmax(0, 1fr) 96px 112px 76px;
+	align-items: center;
+}
+
+.git-graph-head {
+	flex-shrink: 0;
+	border-bottom: 1px solid var(--border-1);
+	background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+
+.git-graph-head > div {
+	padding: 8px 10px;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-3);
+}
+
+.git-graph-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.git-graph-row {
+	min-height: 44px;
+}
+
+.git-graph-row:hover {
+	background: var(--hover);
+}
+
+.git-graph-row + .git-graph-row {
+	border-top: 1px solid color-mix(in srgb, var(--border-1) 50%, transparent);
+}
+
+/* column separators on the same hairline as the rest of the app */
+.git-graph-head > div + div,
+.git-graph-row > div + div {
+	min-width: 0;
+	padding: 0 10px;
+	border-left: 1px solid color-mix(in srgb, var(--border-1) 60%, transparent);
+}
+
+.git-graph-row > .git-graph-cell-graph {
+	position: relative;
+	height: 44px;
+	padding: 0;
+}
+
+.git-graph-meta {
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+	white-space: nowrap;
+}
+
+.git-graph-hash {
+	font-family: var(--font-mono);
+}
+
+.git-graph-empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 48px 16px;
+	font-size: var(--fs-sm);
+	color: var(--text-3);
+}
+
+/* ---- create project dialog ---- */
+.create-project-dialog {
+	width: min(480px, calc(100vw - 48px));
+}
+
+.create-project-body {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.create-project-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.create-project-label {
+	padding: 0 4px;
+	font-size: var(--fs-sm);
+	font-weight: 550;
+	color: var(--text-2);
+}
+
+/* Dashed "source folder" zone: centered icon + label + hint, matching the
+ * reference dialog. A plain button, so Enter/Space still work. */
+.project-folder-picker {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 118px;
+	padding: 18px 16px;
+	border: 1px dashed color-mix(in srgb, var(--border-2) 85%, transparent);
+	border-radius: var(--r-lg);
+	background: color-mix(in srgb, var(--surface-1) 55%, transparent);
+	color: var(--text-2);
+	text-align: center;
+	transition:
+		border-color 150ms var(--ease),
+		background 150ms var(--ease),
+		color 150ms var(--ease);
+}
+
+.project-folder-picker:hover:not(:disabled) {
+	border-color: color-mix(in srgb, var(--text-3) 55%, transparent);
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.project-folder-picker:disabled {
+	opacity: 0.6;
+}
+
+.project-folder-picker.picked {
+	color: var(--text-1);
+}
+
+.project-folder-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: var(--fs-sm);
+	font-weight: 600;
+}
+
+.project-folder-path {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}
+
+.project-folder-hint {
+	font-size: var(--fs-xs);
+	color: var(--text-3);
+}

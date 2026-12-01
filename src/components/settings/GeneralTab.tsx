@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { projectNameFromPath } from "../../format";
 import type { MessageCatalog } from "../../i18n";
 import { TerminalIcon } from "../../icons";
 import { llamaHasKey, llamaSetKey } from "../../pi";
 import { ALL_AGENT_TOOLS, type AppSettings } from "../../settings";
+import { useProjectLabeler } from "../../stores/project-store";
 import { Checkbox } from "../motion/checkbox";
 import { Input } from "../motion/input";
 import { Switch } from "../motion/switch";
@@ -75,6 +75,7 @@ export function GeneralTab({
 	onOpenScopedModels,
 	onOpenLlama,
 	workspace,
+	noProject,
 	trustDecision,
 	trustDefault,
 	onSetProjectTrust,
@@ -86,11 +87,14 @@ export function GeneralTab({
 	onOpenScopedModels: () => void;
 	onOpenLlama: () => void;
 	workspace: string | null;
+	/** True when the workspace is the internal no-project directory. */
+	noProject?: boolean;
 	trustDecision: boolean | null;
 	trustDefault: string;
 	onSetProjectTrust: (decision: boolean | null) => void;
 	onSetDefaultTrust: (value: string) => void;
 }) {
+	const labelFor = useProjectLabeler(t);
 	return (
 		<section className="settings-section">
 			<h3>{t.settings.general}</h3>
@@ -218,9 +222,9 @@ export function GeneralTab({
 			</Row>
 			<Row label={t.settings.trust} hint={t.settings.trustHint} wrap>
 				<div className="trust-row">
-					<span className="trust-project mono" title={workspace ?? undefined}>
-						{workspace
-							? t.settings.trustFor.replace("{project}", projectNameFromPath(workspace))
+					<span className="trust-project mono" title={noProject ? undefined : (workspace ?? undefined)}>
+						{workspace && !noProject
+							? t.settings.trustFor.replace("{project}", labelFor(workspace))
 							: t.settings.trustNoProject}
 					</span>
 					<div className="trust-buttons">

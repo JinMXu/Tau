@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { formatDateTime, projectNameFromPath } from "../../format";
+import { formatDateTime } from "../../format";
 import type { Language, MessageCatalog } from "../../i18n";
 import { BoltIcon, EyeIcon, FolderIcon, MoreIcon, SearchIcon, TrashIcon } from "../../icons";
 import type { PiArchivedSession } from "../../pi";
+import { useProjectLabeler } from "../../stores/project-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -37,12 +38,15 @@ export function ArchivedTab({
 	const [archivedQuery, setArchivedQuery] = useState("");
 	const [archivedSort, setArchivedSort] = useState<"newest" | "oldest">("newest");
 	const [archivedProject, setArchivedProject] = useState("all");
+	const labelFor = useProjectLabeler(t);
+	// 无项目会话与旧的无 cwd 会话归入同一个 "" 分组（两者都未关联项目目录）。
+	const projectKeyOf = (a: PiArchivedSession) => (a.noProject ? "" : (a.project ?? ""));
 
-	const archivedProjects = [...new Set(archived.map((a) => a.project ?? ""))].sort();
+	const archivedProjects = [...new Set(archived.map(projectKeyOf))].sort();
 	const archivedFiltered = (() => {
 		const q = archivedQuery.trim().toLowerCase();
 		const list = archived
-			.filter((a) => archivedProject === "all" || (a.project ?? "") === archivedProject)
+			.filter((a) => archivedProject === "all" || projectKeyOf(a) === archivedProject)
 			.filter((a) => !q || a.title.toLowerCase().includes(q));
 		list.sort((a, b) =>
 			archivedSort === "newest" ? b.mtimeMs - a.mtimeMs : a.mtimeMs - b.mtimeMs,
@@ -51,7 +55,7 @@ export function ArchivedTab({
 	})();
 	const archivedGroups = new Map<string, PiArchivedSession[]>();
 	for (const a of archivedFiltered) {
-		const key = a.project ?? "";
+		const key = projectKeyOf(a);
 		const list = archivedGroups.get(key);
 		if (list) list.push(a);
 		else archivedGroups.set(key, [a]);
@@ -98,7 +102,7 @@ export function ArchivedTab({
 								{ value: "all", label: t.settings.allProjects },
 								...archivedProjects.map((p) => ({
 									value: p,
-									label: p === "" ? t.settings.noProject : projectNameFromPath(p),
+									label: p === "" ? t.settings.noProject : labelFor(p),
 								})),
 							]}
 							onChange={setArchivedProject}
@@ -112,7 +116,7 @@ export function ArchivedTab({
 								<div className="archived-group-header">
 									<FolderIcon size={14} />
 									<span className="archived-group-name">
-										{project === "" ? t.settings.noProject : projectNameFromPath(project)}
+										{project === "" ? t.settings.noProject : labelFor(project)}
 									</span>
 									<span className="archived-group-count">
 										{t.settings.chatsCount.replace("{count}", String(list.length))}

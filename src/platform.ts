@@ -28,21 +28,41 @@ export const MOD_KEY = isMac ? "⌘" : "Ctrl";
 export const MOD_KEY_SEP = isMac ? "" : "+";
 
 /**
- * Compare two session-path spellings. On Windows, pi's RPC `sessionFile` and
- * the backend scan can disagree about drive-letter case or path separators;
- * a strict `===` would silently never match and block the new-session
- * promotion, so compare case- and separator-insensitively there. Other
- * platforms compare strictly.
+ * Windows path identity normalization: verbatim (`\\?\`) prefix off, forward
+ * slashes, lower case, no redundant trailing separator (a bare drive root such
+ * as `C:\` keeps its slash). Exported so the rules are testable on any host.
+ */
+export function normalizeWindowsPath(path: string): string {
+	const normalized = path
+		.replace(/^\\\\\?\\UNC\\/, "\\\\")
+		.replace(/^\\\\\?\\/, "")
+		.replace(/\//g, "\\")
+		.toLowerCase();
+	return normalized.length > 3 ? normalized.replace(/\\+$/, "") : normalized;
+}
+
+/**
+ * Normalized identity key for a path.
+ *
+ * On Windows, pi's RPC `sessionFile` and the backend scan can disagree about
+ * drive-letter case or path separators, and `std::fs::canonicalize` produces
+ * verbatim (`\\?\`) prefixes. Keying any path-addressed map (project display
+ * names, recently-used lists) by this string makes those spellings one entry.
+ * Other platforms return the path unchanged.
+ */
+export function sessionPathKey(path: string): string {
+	if (!isWin) return path;
+	return normalizeWindowsPath(path);
+}
+
+/**
+ * Compare two session-path spellings. A strict `===` would silently never
+ * match on Windows (case / separators / verbatim prefix) and block the
+ * new-session promotion, so compare normalized keys there. Other platforms
+ * compare strictly.
  */
 export function sameSessionPath(a: string, b: string): boolean {
 	if (a === b) return true;
 	if (!isWin) return false;
-	// 归一 verbatim 前缀（canonicalize 产物）、斜杠与大小写
-	const norm = (p: string) =>
-		p
-			.replace(/^\\\\\?\\UNC\\/, "\\\\")
-			.replace(/^\\\\\?\\/, "")
-			.replace(/\//g, "\\")
-			.toLowerCase();
-	return norm(a) === norm(b);
+	return sessionPathKey(a) === sessionPathKey(b);
 }

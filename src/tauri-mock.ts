@@ -5,6 +5,13 @@
 localStorage.setItem("pi-gui.workspace.v1", "D:/agents/pi-gui");
 localStorage.setItem("pi-gui.model.v1", "mock-model");
 localStorage.setItem("pi-gui.sidebar.collapsed.v1", "1");
+// Preset pins so the three-section sidebar (已置顶 / 项目 / 任务) renders in
+// the browser preview: one pinned session + one pinned project + one task.
+localStorage.setItem(
+	"pi-gui.pinnedSessions.v1",
+	JSON.stringify(["D:/agents/pi-gui/.pi/sessions/alpha.jsonl"]),
+);
+localStorage.setItem("pi-gui.pinnedProjects.v1", JSON.stringify(["D:/agents/tau-docs"]));
 
 // ---- Tauri IPC mock ---------------------------------------------------------
 type Cb = (payload: unknown) => void;
@@ -85,6 +92,19 @@ const invoked: { cmd: string; args: unknown }[] = [];
 						mtimeMs: Date.now() - 5 * 3600_000,
 						pending: false,
 					},
+					{
+						// No-project session: exercises the dedicated sidebar group,
+						// the Ban icon and the "not a project" list filtering.
+						path: "D:/agents/no-project/.pi/sessions/delta.jsonl",
+						name: "delta",
+						project: "D:/agents/no-project",
+						noProject: true,
+						title: "快速问答（不在项目中）",
+						model: "mock-model",
+						messageCount: 2,
+						mtimeMs: Date.now() - 12 * 60_000,
+						pending: false,
+					},
 				]);
 			case "pi_list_archived_sessions":
 				// Sample archived rows so the archived-page toolbar (project and
@@ -123,6 +143,12 @@ const invoked: { cmd: string; args: unknown }[] = [];
 				// provider catalog and renders empty MCP/packages sections.
 				return Promise.resolve([]);
 			case "pi_installed_skills":
+				return Promise.resolve([]);
+			case "pi_open_workspace":
+				return Promise.resolve(null);
+			case "pi_no_project_dir":
+				return Promise.resolve("D:/agents/no-project");
+			case "pi_project_files":
 				return Promise.resolve([]);
 			case "pi_status":
 				return Promise.resolve({
@@ -177,6 +203,21 @@ const invoked: { cmd: string; args: unknown }[] = [];
 								thinkingLevels: ["off", "low", "high"],
 							},
 							thinkingLevel: "high",
+						};
+					} else if (a.command?.type === "get_session_stats") {
+						// Context-ring numbers so the composer meter renders in the
+						// browser preview (click-to-open panel).
+						data = {
+							tokens: {
+								input: 12_000,
+								output: 4_000,
+								cacheRead: 52_000,
+								cacheWrite: 2_000,
+								total: 70_000,
+							},
+							cost: 0.42,
+							contextUsage: { tokens: 66_000, contextWindow: 200_000, percent: 33 },
+							perf: { cacheHitRate: 78.5 },
 						};
 					}
 					emit("pi://event", {

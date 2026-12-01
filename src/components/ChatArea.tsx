@@ -32,8 +32,9 @@ import { TodoPanel } from "./TodoPanel";
 import { DiffSidebar, type DiffScope, type RightPanelTab } from "./DiffSidebar";
 import { deriveTurnChanges, extractTodos } from "./chat-rows";
 import { searchMessages } from "./message-utils";
-import { projectNameFromPath } from "../format";
 import { MOD_KEY, MOD_KEY_SEP, isMac } from "../platform";
+import { isNoProjectPath } from "../lib/no-project";
+import { useProjectLabeler } from "../stores/project-store";
 import { useChatActions, useChatStore } from "../stores/chat-store";
 import {
 	DropdownMenu,
@@ -171,6 +172,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		model,
 		thinkingLevel,
 		thinkingLevels,
+		permissionMode,
 		sendDuringRun,
 		aborting,
 		composerFocusRequest,
@@ -185,7 +187,6 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		sidebarCollapsed,
 		canGoBack,
 		canGoForward,
-		customTools,
 		showContextUsage,
 		modelsLoading,
 		commands,
@@ -196,6 +197,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 	const {
 		onModelChange,
 		onThinkingLevelChange,
+		onPermissionModeChange,
 		onSendDuringRunChange,
 		onSubmit,
 		onAbort,
@@ -217,6 +219,8 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		onCreateBranch,
 		onPickWorkspace,
 		onSelectWorkspace,
+		onCreateProject,
+		onStartNoProject,
 		onQueueSendNow,
 		onQueueEdit,
 		onQueueDelete,
@@ -226,7 +230,6 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 		onNewTask,
 		onBack,
 		onForward,
-		onCustomToolsChange,
 		onExternalDraftConsumed,
 		onCycleThinking,
 		onCopyMessage,
@@ -303,6 +306,8 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 	useEffect(() => {
 		setPreviewFilePath(null);
 	}, [effectiveWorkspace]);
+	const noProject = isNoProjectPath(effectiveWorkspace);
+	const labelForProject = useProjectLabeler(t);
 	const toggleRightPanel = useCallback(
 		(target: RightPanelTab) => {
 			if (diffOpen && rightTab === target) {
@@ -326,7 +331,13 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 	}, [externalDraft, onExternalDraftConsumed]);
 	const projectLabel = useMemo(() => {
 		const dir = session?.project ?? workspace;
-		return dir ? projectNameFromPath(dir) : null;
+		return dir ? labelForProject(dir) : null;
+	}, [session?.project, workspace, labelForProject]);
+	// Path shown in tooltips: the internal no-project directory is an
+	// implementation detail, not something to advertise.
+	const projectPathTitle = useMemo(() => {
+		const dir = session?.project ?? workspace;
+		return dir && !isNoProjectPath(dir) ? dir : undefined;
 	}, [session?.project, workspace]);
 	// Split once per render instead of twice inline (above/below the composer).
 	const aboveEditorWidgets = useMemo(
@@ -381,6 +392,8 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 			thinkingLevel={thinkingLevel}
 			thinkingLevels={thinkingLevels}
 			onThinkingLevelChange={onThinkingLevelChange}
+			permissionMode={permissionMode}
+			onPermissionModeChange={onPermissionModeChange}
 			sendDuringRun={sendDuringRun}
 			onSendDuringRunChange={onSendDuringRunChange}
 			onSubmit={onSubmit}
@@ -394,6 +407,8 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 			workspaces={workspaces}
 			onPickWorkspace={onPickWorkspace}
 			onSelectWorkspace={onSelectWorkspace}
+			onCreateProject={onCreateProject}
+			onStartNoProject={onStartNoProject}
 			queuedMessages={queuedMessages}
 			queuePaused={queuePaused}
 			editingQueueId={editingQueueId}
@@ -402,8 +417,6 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 			onQueueDelete={onQueueDelete}
 			onQueueReorder={onQueueReorder}
 			onQueueCancelEdit={onQueueCancelEdit}
-			customTools={customTools}
-			onCustomToolsChange={onCustomToolsChange}
 			modelsLoading={modelsLoading}
 			commands={commands}
 			showContextUsage={showContextUsage}
@@ -458,7 +471,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 						{projectLabel && (
 							<div
 								className="welcome-workspace-pill"
-								title={session?.project ?? workspace ?? undefined}
+								title={projectPathTitle}
 							>
 								<span className="truncate font-medium text-foreground/85">
 									{projectLabel}
@@ -596,7 +609,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 					)}
 					{projectLabel && (
 						<>
-							<span className="chat-breadcrumb-proj" title={session?.project ?? workspace ?? undefined}>
+							<span className="chat-breadcrumb-proj" title={projectPathTitle}>
 								{projectLabel}
 							</span>
 							<span className="chat-breadcrumb-sep" aria-hidden="true">
@@ -639,12 +652,13 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 						</Tooltip>
 					)}
 					{effectiveWorkspace && (
-						<Tooltip content={t.files.title} side="bottom">
+						<Tooltip content={noProject ? t.chat.noProjectFiles : t.files.title} side="bottom">
 							<button
 								type="button"
 								className={`header-diff-btn${diffOpen && rightTab === "files" ? " active" : ""}`}
 								aria-pressed={diffOpen && rightTab === "files"}
 								aria-label={t.files.title}
+								disabled={noProject}
 								onClick={() => toggleRightPanel("files")}
 							>
 								<FolderTree className="size-3.5 text-muted-foreground" aria-hidden="true" />

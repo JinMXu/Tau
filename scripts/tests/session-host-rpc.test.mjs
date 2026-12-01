@@ -187,6 +187,23 @@ protocolTest("thinking levels round-trip through get_state", async () => {
 	assert.equal((await host.call({ type: "get_state" })).data.thinkingLevel, original);
 });
 
+protocolTest("permission mode round-trips through get_state and rejects junk", async () => {
+	const original = (await host.call({ type: "get_state" })).data.permissionMode;
+	assert.equal(original, "fullAccess", "sessions must start at fullAccess");
+
+	for (const mode of ["confirmChanges", "readOnly", "fullAccess"]) {
+		const set = await host.call({ type: "set_permission_mode", mode });
+		assert.equal(set.success, true, JSON.stringify(set.error ?? ""));
+		assert.equal(set.data.mode, mode);
+		assert.equal((await host.call({ type: "get_state" })).data.permissionMode, mode);
+	}
+
+	const junk = await host.call({ type: "set_permission_mode", mode: "yolo" });
+	assert.equal(junk.success, false);
+	assert.match(junk.error, /Unknown permission mode/);
+	assert.equal((await host.call({ type: "get_state" })).data.permissionMode, "fullAccess");
+});
+
 protocolTest("get_available_models lists provider/model pairs", async (t) => {
 	const models = (await host.call({ type: "get_available_models" })).data?.models;
 	assert.ok(Array.isArray(models), "models must be an array");

@@ -216,6 +216,43 @@ const makeError = (id, command, message) => ({
 	error: message,
 });
 
+/** Permission modes the Tau GUI can switch a session into. */
+const PERMISSION_MODES = new Set(["fullAccess", "confirmChanges", "readOnly"]);
+
+const normalizePermissionMode = (value) =>
+	typeof value === "string" && PERMISSION_MODES.has(value) ? value : null;
+
+/**
+ * Tools that never mutate the workspace or run code. Everything else — bash,
+ * powershell, edit, write, and any tool from extensions/skills/MCP that we
+ * don't know to be safe — is gated in confirmChanges/readOnly modes.
+ */
+const READ_ONLY_TOOL_NAMES = new Set([
+	"read",
+	"ls",
+	"find",
+	"grep",
+	"todo_write",
+	"tau_open_in_editor",
+]);
+
+/** One-line, user-facing summary of what a pending tool call would do. */
+function summarizeToolCall(toolName, input) {
+	const record = input && typeof input === "object" ? input : {};
+	const detail =
+		typeof record.command === "string"
+			? record.command
+			: typeof record.path === "string"
+				? record.path
+				: typeof record.file_path === "string"
+					? record.file_path
+					: Object.keys(record).length
+						? JSON.stringify(record)
+						: "";
+	const text = detail.length > 200 ? `${detail.slice(0, 200)}…` : detail;
+	return text ? `${toolName}: ${text}` : toolName;
+}
+
 /**
  * Instantiate one isolated pi AgentSessionRuntime bound to an explicit workspace
  * `cwd`, forwarding all RPC events/responses through `callbacks.emitEvent`.
@@ -235,6 +272,10 @@ export async function createSessionController(sdk, options, callbacks) {
 	} = sdk;
 
 	const cwd = options.cwd || process.cwd();
+	// Permission gate state lives for the whole session controller (across
+	// rebinds and new_session re-invocations of createRuntime); the GUI pushes
+	// updates via the `set_permission_mode` command.
+	let permissionMode = normalizePermissionMode(options.permissionMode) ?? "fullAccess";
 	const offlineMode =
 		options.offlineMode ??
 		(process.env.PI_OFFLINE === "1" || process.env.PI_OFFLINE === "true");
@@ -293,6 +334,46 @@ export async function createSessionController(sdk, options, callbacks) {
 		},
 	});
 
+	/**
+	 * Inline extension enforcing the GUI's permission mode on every tool call.
+	 * - fullAccess: pass everything (default; the handler returns immediately).
+	 * - confirmChanges: read-only tools pass; anything else waits for the
+	 *   user's confirmation through the extension UI dialog (routed to the GUI
+	 *   as an `extension_ui_request` confirm and resolved by its response).
+	 *   There is deliberately no timeout: a pending dialog only unwinds when
+	 *   the user answers or the session controller is disposed.
+	 * - readOnly: read-only tools pass; everything else is blocked with a
+	 *   reason that steers the model to plan instead of mutate.
+	 */
+	const permissionGateExtension = (pi) => {
+		pi.on("tool_call", async (event, ctx) => {
+			if (permissionMode === "fullAccess") return undefined;
+			const rawToolName = String(event.toolName ?? "");
+			const toolName = rawToolName.toLowerCase();
+			if (READ_ONLY_TOOL_NAMES.has(toolName)) return undefined;
+			if (permissionMode === "readOnly") {
+				return {
+					block: true,
+					reason:
+						`Blocked: the session is in read-only (plan) mode and "${rawToolName}" would ` +
+						"modify files, run code, or otherwise change state. Present a plan instead and " +
+						"wait for the user to switch the session out of plan mode.",
+				};
+			}
+			const approved = await ctx.ui.confirm(
+				`Allow ${rawToolName}?`,
+				summarizeToolCall(rawToolName, event.input),
+			);
+			if (approved) return undefined;
+			return {
+				block: true,
+				reason:
+					`User declined the "${rawToolName}" tool call. Do not retry it unchanged; ` +
+					"ask the user how to proceed.",
+			};
+		});
+	};
+
 	const createRuntime = async ({
 		cwd: runtimeCwd,
 		agentDir: runtimeAgentDir,
@@ -335,7 +416,7 @@ export async function createSessionController(sdk, options, callbacks) {
 				additionalExtensionPaths,
 				systemPrompt,
 				appendSystemPrompt,
-				extensionFactories: [...builtInExtensions],
+				extensionFactories: [...builtInExtensions, permissionGateExtension],
 			},
 		});
 		diagnostics.push(
@@ -770,8 +851,17 @@ export async function createSessionController(sdk, options, callbacks) {
 					autoCompactionEnabled: session.autoCompactionEnabled,
 					messageCount: session.messages.length,
 					pendingMessageCount: session.pendingMessageCount,
+					permissionMode,
 				};
 				return makeSuccess(id, "get_state", state);
+			}
+			case "set_permission_mode": {
+				const mode = normalizePermissionMode(command.mode);
+				if (!mode) {
+					return makeError(id, "set_permission_mode", `Unknown permission mode: ${command.mode}`);
+				}
+				permissionMode = mode;
+				return makeSuccess(id, "set_permission_mode", { mode });
 			}
 			case "set_model": {
 				const models = session.modelRuntime.getAvailableSnapshot();

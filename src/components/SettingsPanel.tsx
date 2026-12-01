@@ -55,6 +55,7 @@ export function SettingsPanel({
 	onReload,
 	onOpenLlama,
 	workspace,
+	noProject,
 	trustDecision,
 	trustDefault,
 	onSetProjectTrust,
@@ -83,6 +84,8 @@ export function SettingsPanel({
 	onReload: () => void;
 	onOpenLlama: () => void;
 	workspace: string | null;
+	/** True when the workspace is the internal no-project directory. */
+	noProject?: boolean;
 	trustDecision: boolean | null;
 	trustDefault: string;
 	onSetProjectTrust: (decision: boolean | null) => void;
@@ -218,6 +221,7 @@ export function SettingsPanel({
 							onOpenScopedModels={onOpenScopedModels}
 							onOpenLlama={onOpenLlama}
 							workspace={workspace}
+							noProject={noProject}
 							trustDecision={trustDecision}
 							trustDefault={trustDefault}
 							onSetProjectTrust={onSetProjectTrust}

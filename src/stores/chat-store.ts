@@ -10,7 +10,11 @@ import type {
 import type { ModelEntry } from "../components/Composer";
 import { createStore, useStore } from "../lib/create-store";
 import type { GitBranchState, PiCommand, PiSessionInfo, SubagentRun } from "../pi";
-import type { AgentToolName } from "../settings";
+
+/** Session permission modes enforced by the sidecar's tool-call gate. */
+export type PermissionMode = "fullAccess" | "confirmChanges" | "readOnly";
+
+export const PERMISSION_MODES: PermissionMode[] = ["fullAccess", "confirmChanges", "readOnly"];
 
 export interface ChatWorkspaceState {
 	session: PiSessionInfo | null;
@@ -28,6 +32,7 @@ export interface ChatWorkspaceState {
 	model: string;
 	thinkingLevel: string;
 	thinkingLevels: string[];
+	permissionMode: PermissionMode;
 	sendDuringRun: "steer" | "followUp";
 	aborting: boolean;
 	composerFocusRequest: number;
@@ -42,7 +47,6 @@ export interface ChatWorkspaceState {
 	sidebarCollapsed: boolean;
 	canGoBack: boolean;
 	canGoForward: boolean;
-	customTools: AgentToolName[];
 	showContextUsage: boolean;
 	modelsLoading: boolean;
 	commands: PiCommand[];
@@ -67,6 +71,7 @@ export const chatStore = createStore<ChatWorkspaceState>({
 	model: "",
 	thinkingLevel: "",
 	thinkingLevels: [],
+	permissionMode: "fullAccess",
 	sendDuringRun: "steer",
 	aborting: false,
 	composerFocusRequest: 0,
@@ -81,7 +86,6 @@ export const chatStore = createStore<ChatWorkspaceState>({
 	sidebarCollapsed: false,
 	canGoBack: false,
 	canGoForward: false,
-	customTools: [],
 	showContextUsage: true,
 	modelsLoading: false,
 	commands: [],
@@ -97,6 +101,7 @@ export function useChatStore<S>(selector: (state: ChatWorkspaceState) => S): S {
 export interface ChatWorkspaceActions {
 	onModelChange: (model: string) => void;
 	onThinkingLevelChange: (level: string) => void;
+	onPermissionModeChange: (mode: PermissionMode) => void;
 	onSendDuringRunChange: (mode: "steer" | "followUp") => void;
 	onSubmit: (
 		text: string,
@@ -123,6 +128,10 @@ export interface ChatWorkspaceActions {
 	onCreateBranch: (name: string) => void;
 	onPickWorkspace: () => void;
 	onSelectWorkspace: (path: string) => void;
+	/** Opens the "create project" dialog (folder + optional display name). */
+	onCreateProject: () => void;
+	/** Starts a fresh task in the no-project scratch directory. */
+	onStartNoProject: () => void;
 	onQueueSendNow: (id: string) => void;
 	onQueueEdit: (item: QueuedChatMessage) => void;
 	onQueueDelete: (id: string) => void;
@@ -132,7 +141,6 @@ export interface ChatWorkspaceActions {
 	onNewTask: () => void;
 	onBack: () => void;
 	onForward: () => void;
-	onCustomToolsChange: (tools: AgentToolName[]) => void;
 	onExternalDraftConsumed: () => void;
 	onCycleThinking: () => void;
 	onCopyMessage: (text: string) => void;

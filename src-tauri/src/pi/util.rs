@@ -68,6 +68,66 @@ pub fn unix_ms(t: std::time::SystemTime) -> u64 {
 		.unwrap_or(0)
 }
 
+/// Tau's dedicated working directory for "no project" sessions.
+///
+/// The default permission mode is full access (tools run without asking), so
+/// this must NOT be the home directory: that would put every user file inside
+/// the agent's blast radius and collide with pi's user-level config roots
+/// (`~/.pi`, `~/.agents`). It also stays out of `app_config_dir()`, which holds
+/// credentials. Every "is this a no-project session?" check funnels through
+/// [`is_no_project`], so the location can move in one place.
+pub(crate) fn no_project_dir() -> Result<PathBuf, String> {
+	let dir = no_project_dir_path().ok_or_else(|| "home directory unavailable".to_string())?;
+	std::fs::create_dir_all(&dir)
+		.map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+	Ok(dir)
+}
+
+/// Path-only form: session scanning calls this for every file, so it must not
+/// touch the filesystem.
+fn no_project_dir_path() -> Option<PathBuf> {
+	super::session_store::home_dir().map(|home| home.join(".tau").join("no-project"))
+}
+
+/// Whether `path` is the no-project directory. Windows compares
+/// case-insensitively (drive letters, `std::fs::canonicalize` casing) and
+/// ignores both separator style and a trailing slash; elsewhere the comparison
+/// is byte-exact.
+pub(crate) fn is_no_project(path: &str) -> bool {
+	let Some(dir) = no_project_dir_path() else {
+		return false;
+	};
+	paths_equal_ci(Path::new(path), &dir, cfg!(windows))
+}
+
+/// Path identity key: verbatim (`\\?\`) prefix off, forward slashes, no
+/// trailing slash.
+fn path_key(path: &Path) -> String {
+	let raw = path.to_string_lossy();
+	let stripped = match raw.strip_prefix(r"\\?\UNC\") {
+		Some(rest) => format!(r"\\{rest}"),
+		None => raw
+			.strip_prefix(r"\\?\")
+			.map(str::to_string)
+			.unwrap_or_else(|| raw.to_string()),
+	};
+	stripped
+		.replace('\\', "/")
+		.trim_end_matches('/')
+		.to_string()
+}
+
+/// Compare two paths by identity key. `case_insensitive` is true only on
+/// Windows; pass it explicitly so the behaviour is testable on any host.
+pub(crate) fn paths_equal_ci(a: &Path, b: &Path, case_insensitive: bool) -> bool {
+	let (key_a, key_b) = (path_key(a), path_key(b));
+	if case_insensitive {
+		key_a.to_lowercase() == key_b.to_lowercase()
+	} else {
+		key_a == key_b
+	}
+}
+
 /// A time + counter based unique suffix for temporary files, so concurrent
 /// operations on the same target can't collide (compact vs. move) and a
 /// predictable name can't be symlinked by a same-user local attacker.
@@ -93,4 +153,62 @@ where
 	tauri::async_runtime::spawn_blocking(f)
 		.await
 		.map_err(|e| format!("background task failed: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn path_keys_normalize_separators_trailing_slash_and_verbatim_prefix() {
+		assert!(paths_equal_ci(
+			Path::new(r"C:\Users\me\proj\"),
+			Path::new("C:/Users/me/proj"),
+			true
+		));
+		assert!(paths_equal_ci(
+			Path::new(r"\\?\C:\Users\me"),
+			Path::new(r"C:\Users\me"),
+			true
+		));
+		// UNC verbatim form keeps its leading double backslash.
+		assert!(paths_equal_ci(
+			Path::new(r"\\?\UNC\server\share"),
+			Path::new(r"\\server\share"),
+			true
+		));
+	}
+
+	#[test]
+	fn path_comparison_honors_case_sensitivity() {
+		// Off Windows the same spelling with different case is a different dir.
+		assert!(!paths_equal_ci(
+			Path::new("/home/Me/Proj"),
+			Path::new("/home/me/proj"),
+			false
+		));
+		assert!(paths_equal_ci(
+			Path::new("/home/Me/Proj"),
+			Path::new("/home/me/proj"),
+			true
+		));
+	}
+
+	#[test]
+	fn no_project_dir_is_the_dedicated_tau_directory() {
+		let dir = no_project_dir().expect("no-project dir must be creatable");
+		assert!(dir.is_dir());
+		assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("no-project"));
+		assert_eq!(
+			dir.parent()
+				.and_then(|p| p.file_name())
+				.and_then(|n| n.to_str()),
+			Some(".tau")
+		);
+		assert!(is_no_project(&dir.to_string_lossy()));
+		assert!(!is_no_project(""));
+		// A sibling with a shared prefix must not match.
+		let sibling = dir.with_file_name("no-project-other");
+		assert!(!is_no_project(&sibling.to_string_lossy()));
+	}
 }

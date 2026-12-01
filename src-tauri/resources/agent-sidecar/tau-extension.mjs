@@ -10,6 +10,20 @@ const OPEN_PARAMS = Type.Object({
 	path: Type.String({ description: "Absolute path of the file or folder to open" }),
 });
 
+const TODO_STATUSES = ["pending", "in_progress", "completed"];
+
+const TODO_PARAMS = Type.Object({
+	todos: Type.Array(
+		Type.Object({
+			content: Type.String({ description: "Short imperative task description" }),
+			status: Type.Union(TODO_STATUSES.map((s) => Type.Literal(s)), {
+				description: "pending = not started, in_progress = currently working on, completed = done",
+			}),
+		}),
+		{ description: "The FULL task list — replaces the previous list entirely" },
+	),
+});
+
 /// Open `target` in a desktop editor and return a human-readable outcome.
 /// VS Code when installed (resolved to its real exe — `code` is a .cmd shim
 /// that either flashes a console or needs windowsHide, which would hide the
@@ -65,6 +79,33 @@ export default function tauExtension(pi) {
 			return {
 				content: [{ type: "text", text }],
 				details: { tool: "tau_open_in_editor", path: params.path },
+			};
+		},
+	});
+
+	// Task-list surface for the GUI: the Tau frontend parses `todo_write` tool
+	// call args out of the live stream (full-replace protocol, TodoWrite-style)
+	// and renders them in a floating task panel, so execute itself is a no-op.
+	pi.registerTool({
+		name: "todo_write",
+		label: "Update Task List",
+		description:
+			"Write the session task list shown to the user. Each call REPLACES the whole list, " +
+			"so always send every task with its current status, not just the changed one. " +
+			"Mark tasks in_progress just before starting them and completed immediately when done.",
+		promptSnippet: "Maintain the visible task list",
+		promptGuidelines: [
+			"Use todo_write to track multi-step work: one call when planning (all pending), " +
+				"then a call each time a task starts or finishes. Never remove finished tasks; " +
+				"mark them completed. Skip the tool for single-step requests.",
+		],
+		parameters: TODO_PARAMS,
+		async execute(_toolCallId, params) {
+			const todos = Array.isArray(params.todos) ? params.todos : [];
+			const done = todos.filter((t) => t?.status === "completed").length;
+			return {
+				content: [{ type: "text", text: `Task list updated: ${done}/${todos.length} completed.` }],
+				details: { tool: "todo_write", total: todos.length, completed: done },
 			};
 		},
 	});

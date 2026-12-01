@@ -13,12 +13,19 @@ export const STORAGE_KEYS = {
 	collapsed: "pi-gui.sidebar.collapsed.v1",
 	model: "pi-gui.model.v1",
 	thinking: "pi-gui.thinking.v1",
+	permissionMode: "pi-gui.permissionMode.v1",
 	sendMode: "pi-gui.sendMode.v1",
 	workspace: "pi-gui.workspace.v1",
 	recentWorkspaces: "pi-gui.recentWorkspaces.v1",
+	/** Explicit project display names, keyed by `sessionPathKey(path)`. */
+	projectNames: "pi-gui.projectNames.v1",
+	/** Backend-owned directory "no project" sessions run in (read-back cache). */
+	noProjectDir: "pi-gui.noProjectDir.v1",
 	sessionOrder: "pi-gui.sessionOrder.v1",
 	lastSession: "pi-gui.lastSession.v1",
 	pinned: "pi-gui.pinnedSessions.v1",
+	/** Pinned projects (sidebar 已置顶 section); entries are folder paths. */
+	pinnedProjects: "pi-gui.pinnedProjects.v1",
 } as const;
 
 /**
@@ -43,6 +50,7 @@ export const RESPONSE_TIMEOUTS: Record<string, number> = {
 	get_session_stats: 15000,
 	set_model: 15000,
 	set_thinking_level: 15000,
+	set_permission_mode: 15000,
 	set_session_name: 15000,
 	set_auto_retry: 15000,
 };

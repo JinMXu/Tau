@@ -10,15 +10,29 @@ import {
 	type ClipboardEvent,
 	type DragEvent,
 } from "react";
-import { ArrowUp, ExternalLink, FileCode2, Paperclip, Plus, Square } from "lucide-react";
+import {
+	ArrowUp,
+	Ban,
+	ExternalLink,
+	FileCode2,
+	FolderPlus,
+	Network,
+	Paperclip,
+	Plus,
+	Square,
+} from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Attachment, SendBehavior } from "../chat-types";
-import { formatBytes, projectNameFromPath } from "../format";
+import { formatBytes } from "../format";
 import type { MessageCatalog } from "../i18n";
 import type { GitBranchState, PiCommand } from "../pi";
 import { externalEdit, projectFiles } from "../pi";
 import { ClipResizeFrame } from "./agents/clip-resize-frame";
 import { Button } from "./motion/button";
+import { PermissionModePicker } from "./PermissionModePicker";
+import type { PermissionMode } from "../stores/chat-store";
+import { isNoProjectPath } from "../lib/no-project";
+import { useProjectLabeler } from "../stores/project-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -31,7 +45,6 @@ import {
 	MorphPopoverContent,
 	MorphPopoverTrigger,
 } from "./motion/popover-morph";
-import { Switch } from "./motion/switch";
 import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 import { Tooltip } from "./motion/tooltip";
 import { EASE_OUT, SPRING_SWAP } from "@/lib/ease";
@@ -49,16 +62,13 @@ import {
 	SearchIcon,
 	SendIcon,
 	TrashIcon,
-	WrenchIcon,
 	XIcon,
 	BoltIcon,
-	BrainIcon,
 	BranchIcon,
 } from "../icons";
-import type { AgentToolName } from "../settings";
-import { ALL_AGENT_TOOLS } from "../settings";
 import type { QueuedChatMessage, SessionStats } from "../chat-types";
 import { ContextUsagePopover } from "./ContextUsagePopover";
+import { GitGraphDialog } from "./GitGraphDialog";
 import { ModelPicker, type ModelEntry } from "./ModelPicker";
 export type { ModelEntry };
 
@@ -132,6 +142,8 @@ export const Composer = memo(function Composer({
 	thinkingLevel,
 	thinkingLevels,
 	onThinkingLevelChange,
+	permissionMode,
+	onPermissionModeChange,
 	sendDuringRun,
 	onSendDuringRunChange,
 	onSubmit,
@@ -145,6 +157,8 @@ export const Composer = memo(function Composer({
 	workspaces,
 	onPickWorkspace,
 	onSelectWorkspace,
+	onCreateProject,
+	onStartNoProject,
 	queuedMessages,
 	queuePaused,
 	editingQueueId,
@@ -153,8 +167,6 @@ export const Composer = memo(function Composer({
 	onQueueDelete,
 	onQueueReorder,
 	onQueueCancelEdit,
-	customTools,
-	onCustomToolsChange,
 	modelsLoading,
 	commands,
 	showContextUsage,
@@ -176,6 +188,8 @@ export const Composer = memo(function Composer({
 	thinkingLevel: string;
 	thinkingLevels: string[];
 	onThinkingLevelChange: (value: string) => void;
+	permissionMode: PermissionMode;
+	onPermissionModeChange: (mode: PermissionMode) => void;
 	sendDuringRun: "steer" | "followUp";
 	onSendDuringRunChange: (value: "steer" | "followUp") => void;
 	onSubmit: (
@@ -194,6 +208,10 @@ export const Composer = memo(function Composer({
 	workspaces: string[];
 	onPickWorkspace: () => void;
 	onSelectWorkspace: (path: string) => void;
+	/** Opens the "create project" dialog (folder + optional name). */
+	onCreateProject: () => void;
+	/** Starts a fresh task in the no-project scratch directory. */
+	onStartNoProject: () => void;
 	queuedMessages: QueuedChatMessage[];
 	queuePaused: boolean;
 	editingQueueId: string | null;
@@ -202,8 +220,6 @@ export const Composer = memo(function Composer({
 	onQueueDelete: (id: string) => void;
 	onQueueReorder: (activeId: string, overId: string) => void;
 	onQueueCancelEdit: () => void;
-	customTools: AgentToolName[];
-	onCustomToolsChange: (tools: AgentToolName[]) => void;
 	modelsLoading: boolean;
 	commands: PiCommand[];
 	showContextUsage: boolean;
@@ -217,6 +233,7 @@ export const Composer = memo(function Composer({
 }) {
 	const reduce = useReducedMotion() ?? false;
 	const baseId = useId();
+	const workspaceLabel = useProjectLabeler(t);
 	const [text, setText] = useState("");
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -226,10 +243,9 @@ export const Composer = memo(function Composer({
 	const [branchCreating, setBranchCreating] = useState(false);
 	const [newBranchName, setNewBranchName] = useState("");
 	const [branchQuery, setBranchQuery] = useState("");
+	const [gitGraphOpen, setGitGraphOpen] = useState(false);
 	const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
 	const [workspaceQuery, setWorkspaceQuery] = useState("");
-	const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
-	const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
 	const [dragQueueId, setDragQueueId] = useState<string | null>(null);
 	const [slashIndex, setSlashIndex] = useState(0);
 	const [slashDismissed, setSlashDismissed] = useState(false);
@@ -286,7 +302,7 @@ export const Composer = memo(function Composer({
 	// Cache the project file list for `@` completion (once per workspace).
 	useEffect(() => {
 		let cancelled = false;
-		if (!workspacePath) {
+		if (!workspacePath || isNoProjectPath(workspacePath)) {
 			setProjectFileCache([]);
 			return;
 		}
@@ -385,22 +401,6 @@ export const Composer = memo(function Composer({
 		textareaRef.current?.focus();
 	}, [onQueueCancelEdit]);
 
-	const toggleCustomTool = useCallback(
-		(tool: AgentToolName) => {
-			const current = new Set(customTools.length ? customTools : ALL_AGENT_TOOLS);
-			// Never allow disabling the last remaining tool (empty list means
-			// "all tools enabled" in the settings model).
-			if (current.has(tool) && current.size === 1) return;
-			if (current.has(tool)) {
-				current.delete(tool);
-			} else {
-				current.add(tool);
-			}
-			onCustomToolsChange(ALL_AGENT_TOOLS.filter((t) => current.has(t)));
-		},
-		[customTools, onCustomToolsChange],
-	);
-
 	const addFiles = useCallback(
 		async (files: File[]) => {
 			for (const file of files) {
@@ -478,21 +478,26 @@ export const Composer = memo(function Composer({
 		() => models.find((m) => `${m.provider}/${m.id}` === model),
 		[models, model],
 	);
-	const availableThinkingLevels = useMemo(
-		() =>
-			(selectedModel?.thinkingLevels?.length ? selectedModel.thinkingLevels : thinkingLevels) ?? [],
-		[selectedModel, thinkingLevels],
-	);
+	const availableThinkingLevels = useMemo(() => {
+		// Non-reasoning models expose nothing adjustable — hide the control
+		// immediately instead of waiting for pi to confirm the new level set.
+		if (selectedModel && selectedModel.reasoning === false) return [];
+		const raw =
+			(selectedModel?.thinkingLevels?.length ? selectedModel.thinkingLevels : thinkingLevels) ??
+			[];
+		if (raw.length === 0 || (raw.length === 1 && raw[0] === "off")) return [];
+		return raw;
+	}, [selectedModel, thinkingLevels]);
 
 	const normalizedWorkspaceQuery = workspaceQuery.trim().toLowerCase();
 	const visibleWorkspaces = useMemo(
 		() =>
 			normalizedWorkspaceQuery
 				? workspaces.filter((w) =>
-						`${projectNameFromPath(w)} ${w}`.toLowerCase().includes(normalizedWorkspaceQuery),
+						`${workspaceLabel(w)} ${w}`.toLowerCase().includes(normalizedWorkspaceQuery),
 					)
 				: workspaces,
-		[workspaces, normalizedWorkspaceQuery],
+		[workspaces, normalizedWorkspaceQuery, workspaceLabel],
 	);
 
 	const normalizedBranchQuery = branchQuery.trim().toLowerCase();
@@ -560,24 +565,6 @@ export const Composer = memo(function Composer({
 		window.addEventListener("resize", update);
 		return () => window.removeEventListener("resize", update);
 	}, [workspaceMenuOpen, branchMenuOpen, computeMenuSide]);
-
-	const handleThinkingOpen = useCallback((open: boolean) => {
-		setThinkingMenuOpen(open);
-		if (open) setModelMenuOpen(false);
-	}, []);
-
-	const handleToolsOpen = useCallback((open: boolean) => {
-		setToolsMenuOpen(open);
-		if (open) {
-			setModelMenuOpen(false);
-			setThinkingMenuOpen(false);
-		}
-	}, []);
-
-	// Level ids come from Pi ("off" | "minimal" | "low" | ...); show a
-	// localized name when we know the id, otherwise fall back to the raw id.
-	const thinkingLabel = (level: string): string =>
-		(t.chat.thinkingLevels as Record<string, string>)[level] ?? level;
 
 	const hasDraft = Boolean(text.trim()) || attachments.length > 0;
 
@@ -911,7 +898,7 @@ export const Composer = memo(function Composer({
 						>
 							<FolderIcon size={13} />
 							<span className="composer-chip-name">
-								{workspace ? projectNameFromPath(workspace) : t.app.pickWorkspace}
+								{workspace ? workspaceLabel(workspace) : t.app.pickWorkspace}
 							</span>
 							<ChevronDownIcon size={12} />
 						</button>
@@ -957,23 +944,45 @@ export const Composer = memo(function Composer({
 										}}
 									>
 										<FolderIcon size={13} />
-										<span className="workspace-item-name">{projectNameFromPath(w)}</span>
+										<span className="workspace-item-name">{workspaceLabel(w)}</span>
 										{active && <CheckIcon size={13} />}
 									</button>
 								);
 							})}
 						</div>
 						<div className="menu-sep" />
-						<button
-							className="workspace-open-btn"
-							onClick={() => {
-								setWorkspaceMenuOpen(false);
-								onPickWorkspace();
-							}}
-						>
-							<FolderOpenIcon size={13} />
-							<span>{t.chat.openFolder}</span>
-						</button>
+						<div className="workspace-menu-actions">
+							<button
+								className="workspace-open-btn"
+								onClick={() => {
+									setWorkspaceMenuOpen(false);
+									onPickWorkspace();
+								}}
+							>
+								<FolderOpenIcon size={13} />
+								<span>{t.chat.openFolder}</span>
+							</button>
+							<button
+								className="workspace-open-btn"
+								onClick={() => {
+									setWorkspaceMenuOpen(false);
+									onCreateProject();
+								}}
+							>
+								<FolderPlus size={13} />
+								<span>{t.projects.createMenuAction}</span>
+							</button>
+							<button
+								className={`workspace-open-btn${isNoProjectPath(workspace) ? " active" : ""}`}
+								onClick={() => {
+									setWorkspaceMenuOpen(false);
+									onStartNoProject();
+								}}
+							>
+								<Ban size={13} />
+								<span>{t.projects.noProjectAction}</span>
+							</button>
+						</div>
 					</MorphPopoverContent>
 				</MorphPopover>
 				{gitState?.isRepository && (
@@ -989,14 +998,6 @@ export const Composer = memo(function Composer({
 								<span className="composer-chip-name mono">
 									{gitState.currentBranch ?? t.chat.gitNotRepo}
 								</span>
-								{gitState.dirtyFileCount > 0 && (
-									<span
-										className="branch-dirty"
-										title={t.chat.gitDirty.replace("{count}", String(gitState.dirtyFileCount))}
-									>
-										{gitState.dirtyFileCount}
-									</span>
-								)}
 								<ChevronDownIcon size={12} />
 							</button>
 						</MorphPopoverTrigger>
@@ -1083,6 +1084,17 @@ export const Composer = memo(function Composer({
 									<span>{t.chat.createCheckoutBranch}</span>
 								</button>
 							)}
+							<div className="menu-sep" />
+							<button
+								className="workspace-open-btn"
+								onClick={() => {
+									setBranchMenuOpen(false);
+									setGitGraphOpen(true);
+								}}
+							>
+								<Network size={13} />
+								<span>{t.chat.gitGraph}</span>
+							</button>
 						</MorphPopoverContent>
 					</MorphPopover>
 				)}
@@ -1483,49 +1495,11 @@ export const Composer = memo(function Composer({
 							}}
 						/>
 
-						{availableThinkingLevels.length > 0 && (
-							<MorphPopover open={thinkingMenuOpen} onOpenChange={handleThinkingOpen}>
-								<MorphPopoverTrigger>
-									<Button
-										variant="ghost"
-										size="sm"
-										className="h-8 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-										disabled={!connected}
-										title={t.app.thinking}
-									>
-										<BrainIcon size={14} />
-										<span className="composer-model-name">{thinkingLabel(thinkingLevel)}</span>
-										<motion.span
-											aria-hidden="true"
-											animate={{ rotate: thinkingMenuOpen ? 180 : 0 }}
-											transition={reduce ? { duration: 0 } : SPRING_SWAP}
-											className="flex shrink-0"
-										>
-											<ChevronDownIcon size={12} />
-										</motion.span>
-									</Button>
-								</MorphPopoverTrigger>
-								<MorphPopoverContent side="top" align="start" radius={14} className="thinking-menu">
-									{availableThinkingLevels.map((level) => {
-										const active = level === thinkingLevel;
-										return (
-											<button
-												key={level}
-												className={`thinking-item ${active ? "active" : ""}`}
-												onClick={() => {
-													if (!active) onThinkingLevelChange(level);
-													setThinkingMenuOpen(false);
-												}}
-											>
-												<span className="thinking-item-name">{thinkingLabel(level)}</span>
-												{active && <CheckIcon size={13} />}
-											</button>
-										);
-									})}
-								</MorphPopoverContent>
-							</MorphPopover>
-						)}
-
+						<PermissionModePicker
+							mode={permissionMode}
+							onModeChange={onPermissionModeChange}
+							t={t}
+						/>
 						{running && hasDraft && (
 							<Tabs
 								value={sendDuringRun}
@@ -1551,43 +1525,6 @@ export const Composer = memo(function Composer({
 								</TabsList>
 							</Tabs>
 						)}
-
-						<MorphPopover open={toolsMenuOpen} onOpenChange={handleToolsOpen}>
-							<MorphPopoverTrigger>
-								<Button
-									variant="ghost"
-									size="icon"
-									className="size-8 rounded-full text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-									title={t.chat.customTools}
-								>
-									<WrenchIcon size={14} />
-								</Button>
-							</MorphPopoverTrigger>
-							<MorphPopoverContent side="top" align="start" radius={14} className="tools-menu">
-								<div className="tools-menu-header">
-									<span>{t.chat.customTools}</span>
-									<button className="link-btn" onClick={() => onCustomToolsChange(ALL_AGENT_TOOLS)}>
-										{t.chat.customToolsAll}
-									</button>
-								</div>
-								<p className="tools-menu-hint">{t.chat.customToolsHint}</p>
-								{ALL_AGENT_TOOLS.map((tool) => {
-									const enabled = customTools.length === 0 || customTools.includes(tool);
-									const toolLabel =
-										(t.chat.agentToolNames as Record<string, string>)[tool] ?? tool;
-									return (
-										<div key={tool} className="tools-item">
-											<span className="tools-item-name">{toolLabel}</span>
-											<Switch
-												checked={enabled}
-												onCheckedChange={() => toggleCustomTool(tool)}
-												aria-label={toolLabel}
-											/>
-										</div>
-									);
-								})}
-							</MorphPopoverContent>
-						</MorphPopover>
 					</div>
 
 					<div className="composer-right">
@@ -1608,6 +1545,9 @@ export const Composer = memo(function Composer({
 							model={model}
 							modelsLoading={modelsLoading}
 							onModelChange={onModelChange}
+							thinkingLevel={thinkingLevel}
+							thinkingLevels={availableThinkingLevels}
+							onThinkingLevelChange={onThinkingLevelChange}
 							t={t}
 						/>
 
@@ -1719,6 +1659,12 @@ export const Composer = memo(function Composer({
 					</div>
 				</div>
 			</div>
+			<GitGraphDialog
+				open={gitGraphOpen}
+				onClose={() => setGitGraphOpen(false)}
+				project={workspacePath}
+				t={t}
+			/>
 		</div>
 	);
 });

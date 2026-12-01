@@ -7,6 +7,8 @@ import { Input } from "./motion/input";
 export interface RenameState {
 	title: string;
 	initial: string;
+	/** Set when renaming a project (binds a display name) instead of a session. */
+	project?: string;
 }
 
 const INPUT_CLS = {

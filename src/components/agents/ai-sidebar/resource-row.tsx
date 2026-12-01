@@ -332,14 +332,22 @@ export function ResourceRow({
       ) : null}
 
       {!renaming && !row.item.disabled && hasMenu ? (
-        <MorphPopover open={menuOpen} onOpenChange={onMenuOpenChange}>
+        <MorphPopover
+          open={menuOpen}
+          onOpenChange={onMenuOpenChange}
+          className={
+            canTouch
+              ? "shrink-0"
+              : "pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2"
+          }
+        >
           <Tooltip content={menuOpen ? null : t("actions", { item: row.item.label })} side="top">
             <ActionsTrigger
               aria-label={t("actions", { item: row.item.label })}
               className={cn(
                 canTouch
                   ? "opacity-100"
-                  : "pointer-events-none absolute right-1.5 bg-sidebar-hover opacity-0 group-hover/resource:pointer-events-auto group-hover/resource:opacity-100 group-focus-within/resource:pointer-events-auto group-focus-within/resource:opacity-100 group-data-[menu-open=true]/resource:pointer-events-auto group-data-[menu-open=true]/resource:opacity-100",
+                  : "pointer-events-none bg-sidebar-hover opacity-0 group-hover/resource:pointer-events-auto group-hover/resource:opacity-100 group-focus-within/resource:pointer-events-auto group-focus-within/resource:opacity-100 group-data-[menu-open=true]/resource:pointer-events-auto group-data-[menu-open=true]/resource:opacity-100",
                 !canTouch &&
                   !acceptsChildren &&
                   active &&

@@ -1270,6 +1270,7 @@ pub const ALLOWED_RPC_TYPES: &[&str] = &[
 	"set_auto_compaction",
 	"set_steering_mode",
 	"set_follow_up_mode",
+	"set_permission_mode",
 	"bash",
 	"get_tree",
 	"get_entries",

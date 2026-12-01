@@ -16,8 +16,9 @@ import {
 	type PiSessionInfo,
 } from "../pi";
 import type { MessageCatalog } from "../i18n";
-import { formatBytes, projectNameFromPath } from "../format";
+import { formatBytes } from "../format";
 import { sameSessionPath } from "../platform";
+import { projectLabel } from "../stores/project-store";
 import { parsedMessagesToMarkdown } from "../components/message-utils";
 import type { ArchivedPreviewState } from "./use-dialogs";
 
@@ -32,7 +33,7 @@ export interface SessionActionsDeps {
 	connect: (opts?: { sessionFile?: string | null; workspace?: string | null }) => Promise<boolean>;
 	refreshSessions: () => Promise<PiSessionInfo[]>;
 	toast: (msg: string) => void;
-	setError: (msg: string) => void;
+	setError: (msg: string | null) => void;
 	clearTranscript: () => void;
 	/** Ask for confirmation before a destructive action. */
 	confirm: (state: {
@@ -43,6 +44,7 @@ export interface SessionActionsDeps {
 	}) => void;
 	archivedPreview: ArchivedPreviewState | null;
 	setArchivedPreview: (preview: ArchivedPreviewState | null) => void;
+	onForgetWorkspace?: (path: string) => string | null;
 }
 
 /**
@@ -72,6 +74,7 @@ export function useSessionActions(deps: SessionActionsDeps) {
 		confirm,
 		archivedPreview,
 		setArchivedPreview,
+		onForgetWorkspace,
 	} = deps;
 
 	/** Reconnect to a fresh task in the current workspace, if one is selected. */
@@ -226,9 +229,11 @@ export function useSessionActions(deps: SessionActionsDeps) {
 
 	const handlePurgeProject = useCallback(
 		(project: string | null) => {
-			const targets = archived.filter((a) => a.project === project);
+			const targets = archived.filter((a) =>
+			project === null ? a.project === null || a.noProject : a.project === project,
+		);
 			if (targets.length === 0) return;
-			const name = project ? projectNameFromPath(project) : t.settings.noProject;
+			const name = project ? projectLabel(t, project) : t.settings.noProject;
 			confirm({
 				title: t.confirm.purgeProjectTitle,
 				body: t.confirm.purgeProjectBody
@@ -349,7 +354,8 @@ export function useSessionActions(deps: SessionActionsDeps) {
 	const handleDeleteProject = useCallback(
 		(path: string) => {
 			const projectSessions = sessions.filter((s) => s.project === path);
-			if (projectSessions.length === 0) return;
+			const isActiveWorkspace = workspace != null && sameSessionPath(workspace, path);
+			if (projectSessions.length === 0 && !isActiveWorkspace) return;
 			confirm({
 				title: t.confirm.deleteProjectTitle,
 				body: t.confirm.deleteProjectBody.replace("{count}", String(projectSessions.length)),
@@ -358,7 +364,7 @@ export function useSessionActions(deps: SessionActionsDeps) {
 					const current = sessionPathRef.current;
 					const includesCurrent =
 						current != null && projectSessions.some((s) => sameSessionPath(s.path, current));
-					if (includesCurrent) {
+					if (includesCurrent || isActiveWorkspace) {
 						await disconnect();
 					}
 					for (const s of projectSessions) {
@@ -368,24 +374,31 @@ export function useSessionActions(deps: SessionActionsDeps) {
 							/* continue */
 						}
 					}
-					if (includesCurrent) {
+					if (includesCurrent || isActiveWorkspace) {
 						clearTranscript();
+						setError(null);
 					}
+					const fallbackWs = onForgetWorkspace?.(path) ?? null;
 					await refreshSessions();
-					reconnectFresh();
+					if ((includesCurrent || isActiveWorkspace) && fallbackWs) {
+						void connect({ sessionFile: null, workspace: fallbackWs });
+					}
 					toast(t.sidebar.deleteProject);
 				},
 			});
 		},
 		[
 			sessions,
+			workspace,
 			t,
 			sessionPathRef,
 			confirm,
 			disconnect,
 			clearTranscript,
+			setError,
+			onForgetWorkspace,
 			refreshSessions,
-			reconnectFresh,
+			connect,
 			toast,
 		],
 	);

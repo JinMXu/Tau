@@ -35,7 +35,7 @@ import {
 import { getMessages } from "./i18n";
 import { stripAnsi } from "./lib/ansi";
 import { attachmentsToImages, attachmentsToText } from "./lib/attachments";
-import { loadSettings, type AgentToolName, type AppSettings } from "./settings";
+import { loadSettings, type AppSettings } from "./settings";
 import type {
 	Attachment,
 	AutoRetryState,
@@ -70,12 +70,17 @@ import { ScopedModelsDialog } from "./components/ScopedModelsDialog";
 import { CompactDialog } from "./components/CompactDialog";
 import { ShareDialog } from "./components/ShareDialog";
 import { LlamaDialog } from "./components/LlamaDialog";
+import { CreateProjectDialog } from "./components/CreateProjectDialog";
 import type { ModelEntry } from "./components/Composer";
 // Tailwind entry: layered tailwind + preflight + App.css + shadcn token
 // bridge for the beUI components. See beui.css for the layer ordering.
 import "./beui.css";
 import { isWin, sameSessionPath } from "./platform";
 import { RESPONSE_TIMEOUTS, STORAGE_KEYS } from "./app-constants";
+import { isNoProjectPath, loadNoProjectDir, noProjectDirCached } from "./lib/no-project";
+import { collectProjectWorkspaces } from "./lib/projects";
+import { PROJECTS_SECTION_KEY, TASKS_KEY } from "./lib/sidebar-groups";
+import { projectDisplayName, setProjectName } from "./stores/project-store";
 import { keepStreamedText } from "./session-merge";
 import { flagCodec, stringSetCodec, usePersistedState } from "./hooks/use-persisted-state";
 import { useToasts } from "./hooks/use-toasts";
@@ -88,7 +93,12 @@ import { useApiKeyGate } from "./hooks/use-api-key-gate";
 import { useStreamTranscript } from "./hooks/use-stream-transcript";
 import { useTrustAndUpdates } from "./hooks/use-trust-and-updates";
 import { useAppShortcuts } from "./hooks/use-app-shortcuts";
-import { ChatActionsContext, chatStore, type ChatWorkspaceActions } from "./stores/chat-store";
+import {
+	ChatActionsContext,
+	chatStore,
+	type ChatWorkspaceActions,
+	type PermissionMode,
+} from "./stores/chat-store";
 
 let nextId = 1;
 
@@ -167,6 +177,12 @@ export default function App() {
 		STORAGE_KEYS.thinking,
 		() => settings.thinkingLevel,
 	);
+	// Session permission mode (tool-call gate): persisted app-wide, pushed to
+	// every channel on connect and on change; the sidecar enforces it.
+	const [permissionMode, setPermissionMode] = usePersistedState<PermissionMode>(
+		STORAGE_KEYS.permissionMode,
+		"fullAccess",
+	);
 	const [sendDuringRun, setSendDuringRun] = usePersistedState<"steer" | "followUp">(
 		STORAGE_KEYS.sendMode,
 		() => (settings.sendDuringRunMode === "queue" ? "followUp" : "steer"),
@@ -192,14 +208,33 @@ export default function App() {
 	const { canGoBack, canGoForward, pushNav, stepNav } = useSessionNav();
 	const [expandedProjects, setExpandedProjects] = usePersistedState<Set<string>>(
 		STORAGE_KEYS.expanded,
-		() => new Set(["__default__"]),
-		stringSetCodec,
+		// The 项目 section starts expanded (its key present); the 任务 section
+		// starts collapsed (absent). Project folders start expanded too — their
+		// keys land in the set when created/expanded.
+		() => new Set([PROJECTS_SECTION_KEY]),
+		{
+			...stringSetCodec,
+			deserialize: (raw) => {
+				const set = stringSetCodec.deserialize(raw);
+				// Sidebar data from before the section split carries the legacy
+				// "__default__" group key: migrate it once so the 项目 section
+				// doesn't start collapsed for existing users.
+				if (set.delete("__default__")) {
+					set.add(PROJECTS_SECTION_KEY);
+				}
+				return set;
+			},
+		},
 	);
 	const [sessionOrder, setSessionOrder] = usePersistedState<string[]>(
 		STORAGE_KEYS.sessionOrder,
 		[],
 	);
 	const [pinnedSessions, setPinnedSessions] = usePersistedState<string[]>(STORAGE_KEYS.pinned, []);
+	const [pinnedProjects, setPinnedProjects] = usePersistedState<string[]>(
+		STORAGE_KEYS.pinnedProjects,
+		[],
+	);
 	const [composerFocusRequest, setComposerFocusRequest] = useState(0);
 	const [gitState, setGitState] = useState<GitBranchState | null>(null);
 	const [stats, setStats] = useState<SessionStats | null>(null);
@@ -228,6 +263,7 @@ export default function App() {
 		renameState,
 		archivedPreview,
 		apiKeyDialog,
+		createProjectOpen,
 		anyOverlayOpen,
 		// Setters keep their historical names so the call sites below read the
 		// same as before the extraction.
@@ -249,6 +285,8 @@ export default function App() {
 		setRenameState,
 		setArchivedPreview,
 		setApiKeyDialog,
+		openCreateProject,
+		closeCreateProject,
 	} = dialogs;
 	const { toasts, toast, dismiss } = useToasts();
 	// Mirror for mount-once listeners (the pi://* subscriptions) that must not
@@ -288,6 +326,10 @@ export default function App() {
 	const workingRef = useRef(false);
 	const streamingRef = useRef(false);
 	const settingsRef = useRef(settings);
+	// Permission-mode mirror: the connect effect pushes it to a (re)connected
+	// channel without listing the mode as an effect dependency.
+	const permissionModeRef = useRef(permissionMode);
+	permissionModeRef.current = permissionMode;
 	// Monotonic counter bumped every time a new run starts (submit / queued
 	// delivery). The abort watchdog captures the epoch when it arms and only
 	// force-kills when the epoch is unchanged — so a run started after the
@@ -391,19 +433,73 @@ export default function App() {
 	// the exponential backoff engages instead of hammering out new processes.
 	const piLastSpawnAtRef = useRef(0);
 
+	const workspaceRef = useRef<string | null>(workspace);
+	workspaceRef.current = workspace;
+	const recentWorkspacesRef = useRef<string[]>(recentWorkspaces);
+	recentWorkspacesRef.current = recentWorkspaces;
+	const sessionsRef = useRef<PiSessionInfo[]>(sessions);
+	sessionsRef.current = sessions;
+
 	// ---- persistence of misc UI state ----
 	// The fields above persist themselves through usePersistedState; only
 	// `workspace` still needs an effect, because writing it also maintains the
 	// recent-workspaces list.
 	useEffect(() => {
-		if (!workspace) return;
+		if (!workspace) {
+			localStorage.removeItem(STORAGE_KEYS.workspace);
+			return;
+		}
 		localStorage.setItem(STORAGE_KEYS.workspace, workspace);
+		// The no-project directory is an implementation detail, not a recently
+		// used project — remembering it would put it in every project menu.
+		if (isNoProjectPath(workspace)) return;
 		setRecentWorkspaces((prev) => {
-			const next = [workspace, ...prev.filter((w) => w !== workspace)].slice(0, 12);
+			const next = [workspace, ...prev.filter((w) => !sameSessionPath(w, workspace))].slice(0, 12);
 			localStorage.setItem(STORAGE_KEYS.recentWorkspaces, JSON.stringify(next));
 			return next;
 		});
 	}, [workspace]);
+
+	// Resolve (and create) the no-project directory once at startup so the
+	// composer/sidebar can recognize it from the first render onwards.
+	useEffect(() => {
+		void loadNoProjectDir();
+	}, []);
+
+	/**
+	 * Remove a deleted/missing workspace from recents and, if active, fall back
+	 * to another known project (or clear the workspace to null so auto-connect
+	 * stops trying to spawn against the vanished directory).
+	 */
+	const forgetWorkspace = useCallback((targetPath: string): string | null => {
+		const remainingRecent = recentWorkspacesRef.current.filter(
+			(w) => !sameSessionPath(w, targetPath),
+		);
+		recentWorkspacesRef.current = remainingRecent;
+		setRecentWorkspaces(remainingRecent);
+		localStorage.setItem(STORAGE_KEYS.recentWorkspaces, JSON.stringify(remainingRecent));
+
+		const fallback =
+			remainingRecent[0] ??
+			sessionsRef.current.find((s) => s.project && !sameSessionPath(s.project, targetPath))
+				?.project ??
+			null;
+
+		const storedWs = localStorage.getItem(STORAGE_KEYS.workspace);
+		const isCurrent =
+			(workspaceRef.current != null && sameSessionPath(workspaceRef.current, targetPath)) ||
+			(storedWs != null && sameSessionPath(storedWs, targetPath));
+		if (isCurrent) {
+			workspaceRef.current = fallback;
+			setWorkspace(fallback);
+			if (fallback) {
+				localStorage.setItem(STORAGE_KEYS.workspace, fallback);
+			} else {
+				localStorage.removeItem(STORAGE_KEYS.workspace);
+			}
+		}
+		return fallback;
+	}, []);
 
 	const refreshSessions = useCallback(async (): Promise<PiSessionInfo[]> => {
 		let list: PiSessionInfo[] = [];
@@ -1661,6 +1757,8 @@ useEffect(() => {
 				// Channel id for this attempt; on failure the (dead) entry is
 				// removed so it can never be re-attached later.
 				let spawnedChan: string | null = null;
+				let attemptedWs: string | null = null;
+				let attemptedSession: string | null = opts?.sessionFile ?? null;
 				try {
 					let ws = opts?.workspace ?? workspace;
 					const explicitWs = opts?.workspace ?? null;
@@ -1696,6 +1794,8 @@ useEffect(() => {
 							setWorkspace(ws);
 						}
 					}
+					attemptedWs = ws;
+					attemptedSession = sessionFile;
 					// Re-attach: the target session is already running on another
 					// channel of this window. Just switch the UI over to it — no
 					// spawn, no kill. This is what keeps background runs alive.
@@ -1835,14 +1935,38 @@ useEffect(() => {
 					}
 					return true;
 				} catch (e) {
-					setError(String(e));
-					autoConnectStateRef.current.failures += 1;
+					const msg = String(e);
 					// Drop the dead channel entry so it can't be re-attached or
 					// counted against the concurrency cap later.
 					if (spawnedChan) {
 						channelsRef.current.delete(spawnedChan);
 						syncWorkingPaths();
 					}
+					if (msg.includes("workspace is not a directory:") && attemptedWs) {
+						// Persisted workspace (or a stale session's project dir) was
+						// deleted on disk — forget it and fall back cleanly instead of
+						// showing an error banner and retrying the missing path forever.
+						forgetWorkspace(attemptedWs);
+						if (
+							attemptedSession &&
+							sessionPathRef.current &&
+							sameSessionPath(sessionPathRef.current, attemptedSession)
+						) {
+							sessionPathRef.current = null;
+							setSelectedSessionPath(null);
+						}
+						if (attemptedSession) {
+							const last = localStorage.getItem(STORAGE_KEYS.lastSession);
+							if (last && sameSessionPath(last, attemptedSession)) {
+								localStorage.removeItem(STORAGE_KEYS.lastSession);
+							}
+						}
+						autoConnectStateRef.current.failures = 0;
+						setError(null);
+						return false;
+					}
+					setError(msg);
+					autoConnectStateRef.current.failures += 1;
 					return false;
 				} finally {
 					setBusy(false);
@@ -1878,6 +2002,7 @@ useEffect(() => {
 			attachChannel,
 			enforceChannelCapacity,
 			syncWorkingPaths,
+			forgetWorkspace,
 			setQueueFor,
 			setQueuePausedFor,
 		],
@@ -1965,24 +2090,12 @@ useEffect(() => {
 	);
 
 	// Workspaces shown in the composer picker: recent picks first, then any
-	// project dirs discovered from existing sessions.
-	const workspaces = useMemo(() => {
-		const seen = new Set<string>();
-		const out: string[] = [];
-		for (const w of recentWorkspaces) {
-			if (!seen.has(w)) {
-				seen.add(w);
-				out.push(w);
-			}
-		}
-		for (const s of sessions) {
-			if (s.project && !seen.has(s.project)) {
-				seen.add(s.project);
-				out.push(s.project);
-			}
-		}
-		return out;
-	}, [recentWorkspaces, sessions]);
+	// project dirs discovered from existing sessions. The no-project directory
+	// is excluded — it is a mode, not a project.
+	const workspaces = useMemo(
+		() => collectProjectWorkspaces(recentWorkspaces, sessions, noProjectDirCached()),
+		[recentWorkspaces, sessions],
+	);
 
 	const newTask = useCallback(async () => {
 		// Already on a fresh task (no session file yet): nothing to reset —
@@ -2025,6 +2138,63 @@ useEffect(() => {
 			clearTranscript,
 			setExpandedProjects,
 		],
+	);
+
+	// "不在项目中工作": a fresh task in the backend-owned scratch directory.
+	// The directory is a real cwd (so the whole connect/pi pipeline works
+	// unchanged) but it is never treated as a project: it stays out of the
+	// recent list, the picker and every project-scoped setting.
+	const startNoProject = useCallback(() => {
+		void (async () => {
+			const dir = noProjectDirCached() ?? (await loadNoProjectDir());
+			if (!dir) return;
+			if (!sessionPathRef.current && !pendingSession && isNoProjectPath(workspace)) {
+				toast(t.app.alreadyNewTask);
+				return;
+			}
+			// The 任务 section starts collapsed; opening a task there expands it.
+			setExpandedProjects((prev) => new Set(prev).add(TASKS_KEY));
+			// connect() takes the target as an argument but does not publish it as
+			// the window's workspace — selectWorkspace/pickWorkspace do that. Set it
+			// here too, otherwise the composer chip keeps naming the old project.
+			setWorkspace(dir);
+			await disconnect();
+			clearTranscript();
+			await connect({ sessionFile: null, workspace: dir });
+		})();
+	}, [
+		connect,
+		disconnect,
+		pendingSession,
+		workspace,
+		toast,
+		t,
+		clearTranscript,
+		setExpandedProjects,
+		setWorkspace,
+	]);
+
+	// "创建项目": a folder plus an optional display name. The name is a rename
+	// overlay on the path (see project-store); creating switches to it, which
+	// is what makes it show up as a project in the sidebar.
+	const handleCreateProject = useCallback(
+		({ path, name }: { path: string; name: string }) => {
+			setProjectName(path, name.trim() || null);
+			closeCreateProject();
+			selectWorkspace(path);
+		},
+		[closeCreateProject, selectWorkspace],
+	);
+
+	const handleRenameProject = useCallback(
+		(path: string) => {
+			setRenameState({
+				title: t.sidebar.renameProject,
+				initial: projectDisplayName(path),
+				project: path,
+			});
+		},
+		[setRenameState, t],
 	);
 
 	const openSession = useCallback(
@@ -2101,6 +2271,13 @@ useEffect(() => {
 					});
 				}
 				if (stateData?.thinkingLevel) setThinkingLevel(stateData.thinkingLevel);
+				// Push the app's permission gate to every (re)connected channel —
+				// a fresh sidecar session always starts at fullAccess.
+				void send(
+					{ type: "set_permission_mode", mode: permissionModeRef.current },
+					undefined,
+					chanRef.current,
+				).catch(() => {});
 			} catch (e) {
 				setError(String(e));
 			}
@@ -2110,9 +2287,11 @@ useEffect(() => {
 				});
 				if (cancelled) return;
 				const levels = (thinkingResp.data as { levels?: string[] } | undefined)?.levels ?? [];
+				// Always overwrite (even with an empty / off-only list) so levels
+				// from a previously displayed channel or model never linger.
+				setThinkingLevels(levels);
 				if (levels.length) {
-					setThinkingLevels(levels);
-					setThinkingLevel((prev) => prev || levels[0]);
+					setThinkingLevel((prev) => (levels.includes(prev) ? prev : levels[0]));
 				}
 			} catch {
 				/* older pi */
@@ -2188,6 +2367,29 @@ useEffect(() => {
 	}, [connected, activeChan, handleResponse, setModel, setThinkingLevel]);
 
 	// ---- actions ----
+	// Re-read the active model's real thinking levels + clamped level from pi.
+	// Each model supports a different set (non-reasoning models: off only), and
+	// pi clamps the session level on set_model, so this must follow every switch.
+	const refreshThinkingState = useCallback(async () => {
+		try {
+			const [thinkingResp, stateResp] = await Promise.all([
+				handleResponse({ type: "get_available_thinking_levels" }),
+				handleResponse({ type: "get_state" }),
+			]);
+			const levels = (thinkingResp.data as { levels?: string[] } | undefined)?.levels ?? [];
+			const activeLevel = (stateResp.data as { thinkingLevel?: string } | undefined)
+				?.thinkingLevel;
+			setThinkingLevels(levels);
+			if (activeLevel) {
+				setThinkingLevel(activeLevel);
+			} else if (levels.length > 0) {
+				setThinkingLevel((prev) => (levels.includes(prev) ? prev : levels[0]));
+			}
+		} catch {
+			/* older pi */
+		}
+	}, [handleResponse, setThinkingLevel]);
+
 	const changeModel = useCallback(
 		async (value: string) => {
 			const slash = value.indexOf("/");
@@ -2201,11 +2403,12 @@ useEffect(() => {
 				// the old model's window.
 				await handleResponse({ type: "set_model", provider, modelId });
 				void refreshStats(false);
+				void refreshThinkingState();
 			} catch (e) {
 				setError(String(e));
 			}
 		},
-		[handleResponse, refreshStats, setModel],
+		[handleResponse, refreshStats, refreshThinkingState, setModel],
 	);
 
 	const changeThinkingLevel = useCallback(async (level: string) => {
@@ -2216,6 +2419,21 @@ useEffect(() => {
 			setError(String(e));
 		}
 	}, [setThinkingLevel]);
+
+	// Switch the tool-call permission gate. Persisted app-wide and pushed to
+	// the live channel immediately; a (re)connecting channel picks the mode up
+	// from the connect effect, so freshly opened sessions start gated too.
+	const changePermissionMode = useCallback(
+		async (mode: PermissionMode) => {
+			setPermissionMode(mode);
+			try {
+				await send({ type: "set_permission_mode", mode }, undefined, chanRef.current);
+			} catch (e) {
+				setError(String(e));
+			}
+		},
+		[setPermissionMode],
+	);
 
 	// Cycle to the next available model (TUI Ctrl+P). The RPC command only
 	// cycles forward; the response carries the new model (or null when there
@@ -2230,11 +2448,12 @@ useEffect(() => {
 				// cycle_model already resolved, so the new model is applied —
 				// safe to refetch the context window right away.
 				void refreshStats(false);
+				void refreshThinkingState();
 			}
 		} catch (e) {
 			setError(String(e));
 		}
-	}, [connected, handleResponse, refreshStats, setModel]);
+	}, [connected, handleResponse, refreshStats, refreshThinkingState, setModel]);
 
 	// Cycle to the next thinking level (TUI Shift+Tab).
 	const cycleThinkingLevel = useCallback(async () => {
@@ -2491,6 +2710,7 @@ useEffect(() => {
 					path: `pending://${nextId++}`,
 					name: title,
 					project: workspace,
+					noProject: isNoProjectPath(workspace),
 					title,
 					model: null,
 					createdAt: Date.now(),
@@ -2772,6 +2992,7 @@ useEffect(() => {
 		confirm: (state) => setConfirmState(state),
 		archivedPreview,
 		setArchivedPreview,
+		onForgetWorkspace: forgetWorkspace,
 	});
 
 	const togglePinSession = useCallback((path: string) => {
@@ -2779,6 +3000,25 @@ useEffect(() => {
 			prev.includes(path) ? prev.filter((p) => p !== path) : [path, ...prev],
 		);
 	}, [setPinnedSessions]);
+
+	const toggleProjectPin = useCallback(
+		(path: string) => {
+			setPinnedProjects((prev) =>
+				prev.includes(path) ? prev.filter((p) => p !== path) : [path, ...prev],
+			);
+		},
+		[setPinnedProjects],
+	);
+
+	// Deleting a project archives its sessions; drop the pin so the pinned
+	// section doesn't keep a stale entry pointing at the removed folder.
+	const deleteProjectAndUnpin = useCallback(
+		(path: string) => {
+			setPinnedProjects((prev) => prev.filter((p) => !sameSessionPath(p, path)));
+			handleDeleteProject(path);
+		},
+		[handleDeleteProject, setPinnedProjects],
+	);
 
 
 	const revealCurrent = useCallback(async () => {
@@ -3159,9 +3399,6 @@ useEffect(() => {
 		(activeId: string, overId: string) => queueReorder(activeId, overId),
 		[queueReorder],
 	);
-	const handleCustomToolsChange = useCallback((tools: AgentToolName[]) => {
-		setSettings((prev) => ({ ...prev, customTools: tools }));
-	}, []);
 	const handleNewTask = useCallback(() => void newTask(), [newTask]);
 	const handleNavBack = useCallback(() => void navGo(-1), [navGo]);
 	const handleNavForward = useCallback(() => void navGo(1), [navGo]);
@@ -3185,23 +3422,28 @@ useEffect(() => {
 				sessionOrder={sessionOrder}
 				onReorderSession={setSessionOrder}
 				onToggleProject={toggleProject}
+				onSetExpandedProjects={setExpandedProjects}
 				onSelectSession={openSession}
 				onBack={handleNavBack}
 				onForward={handleNavForward}
 				canGoBack={canGoBack}
 				canGoForward={canGoForward}
 				pinnedSessions={pinnedSessions}
+				pinnedProjects={pinnedProjects}
 				onTogglePin={togglePinSession}
+				onToggleProjectPin={toggleProjectPin}
 				onArchiveSession={archiveSessionByPath}
 				onNewTask={handleNewTask}
 				onNewTaskInProject={newTaskInProject}
-				onOpenWorkspace={pickWorkspace}
+				onNewTaskNoProject={startNoProject}
+				onCreateProject={openCreateProject}
 				onOpenSettings={openSettings}
 				onOpenSearch={openSearchOverlay}
 				onMoveSession={handleMoveSession}
 				onRenameSession={connected ? renameSessionByPath : undefined}
+				onRenameProject={handleRenameProject}
 				onRevealProject={handleRevealProject}
-				onDeleteProject={handleDeleteProject}
+				onDeleteProject={deleteProjectAndUnpin}
 				busy={busy}
 				binError={binError}
 			/>
@@ -3225,6 +3467,7 @@ useEffect(() => {
 			model,
 			thinkingLevel,
 			thinkingLevels,
+			permissionMode,
 			sendDuringRun,
 			aborting,
 			composerFocusRequest,
@@ -3239,7 +3482,6 @@ useEffect(() => {
 			sidebarCollapsed,
 			canGoBack,
 			canGoForward,
-			customTools: settings.customTools,
 			showContextUsage: settings.showContextUsage,
 			modelsLoading,
 			commands,
@@ -3263,6 +3505,7 @@ useEffect(() => {
 		model,
 		thinkingLevel,
 		thinkingLevels,
+		permissionMode,
 		sendDuringRun,
 		aborting,
 		composerFocusRequest,
@@ -3277,7 +3520,6 @@ useEffect(() => {
 		sidebarCollapsed,
 		canGoBack,
 		canGoForward,
-		settings.customTools,
 		settings.showContextUsage,
 		modelsLoading,
 		commands,
@@ -3290,6 +3532,7 @@ useEffect(() => {
 		() => ({
 			onModelChange: changeModel,
 			onThinkingLevelChange: changeThinkingLevel,
+			onPermissionModeChange: changePermissionMode,
 			onSendDuringRunChange: setSendDuringRun,
 			onSubmit: submit,
 			onAbort: abort,
@@ -3311,6 +3554,8 @@ useEffect(() => {
 			onCreateBranch: handleCreateBranch,
 			onPickWorkspace: pickWorkspace,
 			onSelectWorkspace: selectWorkspace,
+			onCreateProject: openCreateProject,
+			onStartNoProject: startNoProject,
 			onQueueSendNow: handleQueueSendNow,
 			onQueueEdit: handleQueueEdit,
 			onQueueDelete: handleQueueDelete,
@@ -3320,7 +3565,6 @@ useEffect(() => {
 			onNewTask: handleNewTask,
 			onBack: handleNavBack,
 			onForward: handleNavForward,
-			onCustomToolsChange: handleCustomToolsChange,
 			onExternalDraftConsumed: consumeExternalDraft,
 			onCycleThinking: cycleThinkingLevel,
 			onCopyMessage: copyMessage,
@@ -3333,6 +3577,7 @@ useEffect(() => {
 		[
 			changeModel,
 			changeThinkingLevel,
+			changePermissionMode,
 			setSendDuringRun,
 			submit,
 			abort,
@@ -3354,6 +3599,8 @@ useEffect(() => {
 			handleCreateBranch,
 			pickWorkspace,
 			selectWorkspace,
+			openCreateProject,
+			startNoProject,
 			handleQueueSendNow,
 			handleQueueEdit,
 			handleQueueDelete,
@@ -3363,7 +3610,6 @@ useEffect(() => {
 			handleNewTask,
 			handleNavBack,
 			handleNavForward,
-			handleCustomToolsChange,
 			consumeExternalDraft,
 			cycleThinkingLevel,
 			copyMessage,
@@ -3440,6 +3686,7 @@ useEffect(() => {
 						onReload={reload}
 						onOpenLlama={() => setLlamaOpen(true)}
 						workspace={workspace}
+						noProject={isNoProjectPath(workspace)}
 						trustDecision={trustDecision}
 						trustDefault={trustDefault}
 						onSetProjectTrust={(d) => void setProjectTrust(d)}
@@ -3469,9 +3716,19 @@ useEffect(() => {
 					t={t}
 					onClose={() => setRenameState(null)}
 					onConfirm={(name) => {
+						const project = renameState.project;
 						setRenameState(null);
-						void renameSession(name);
+						if (project) setProjectName(project, name);
+						else void renameSession(name);
 					}}
+				/>
+			)}
+
+			{createProjectOpen && (
+				<CreateProjectDialog
+					t={t}
+					onClose={closeCreateProject}
+					onCreate={handleCreateProject}
 				/>
 			)}
 

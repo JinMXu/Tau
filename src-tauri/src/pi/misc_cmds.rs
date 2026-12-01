@@ -1,6 +1,7 @@
 use super::session_store::{canonical_or, home_dir};
 use super::util::{
-	no_console_window, run_blocking, system_command, unique_suffix, unix_ms, write_private,
+	no_console_window, no_project_dir, run_blocking, system_command, unique_suffix, unix_ms,
+	write_private,
 };
 
 use std::{
@@ -834,6 +835,16 @@ pub async fn pi_open_workspace(app: AppHandle) -> Result<Option<String>, String>
 			.await
 			.map_err(|e| e.to_string())?;
 	Ok(picked.map(|p| p.to_string()))
+}
+
+/// Create (if needed) and return Tau's no-project working directory.
+///
+/// The frontend caches the value so its very first render can already tell
+/// whether the active workspace is this scratch directory; the actual path is
+/// owned here so it can never drift between the two sides.
+#[tauri::command]
+pub async fn pi_no_project_dir() -> Result<String, String> {
+	run_blocking(|| no_project_dir().map(|p| p.to_string_lossy().into_owned())).await
 }
 
 #[cfg(test)]

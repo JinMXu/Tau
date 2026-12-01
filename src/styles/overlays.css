@@ -159,15 +159,17 @@
 }
 
 /* context chips float above the composer card 鈥?keep them borderless so they
- * read as lightweight meta controls rather than boxed inputs */
+ * read as lightweight meta controls rather than boxed inputs. Height matches
+ * the toolbar's size-8 buttons so the rows align. */
 .composer-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+	height: 32px;
 	background: transparent;
 	border: none;
 	border-radius: var(--r-md);
-	padding: 4px 8px;
+	padding: 0 8px;
 	font-size: var(--fs-sm);
 	color: var(--text-2);
 	max-width: 240px;
@@ -205,70 +207,15 @@
 /* pop-up menus must stay left-aligned even inside the centered welcome hero
  * (.empty-chat) and despite the UA button default of text-align: center */
 .workspace-menu,
-.branch-menu,
-.thinking-menu {
+.branch-menu {
 	text-align: left;
 }
 
 .workspace-item,
 .branch-item,
 .workspace-open-btn,
-.branch-create-btn,
-.thinking-item {
+.branch-create-btn {
 	text-align: left;
-}
-
-/* thinking-level picker: same visual language as the model menu */
-.thinking-menu {
-	width: min(180px, calc(100vw - 40px));
-	padding: var(--sp-1);
-	background: var(--menu-bg);
-}
-
-.thinking-item {
-	display: flex;
-	align-items: center;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: 7px 9px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--text-2);
-}
-
-.thinking-item:hover {
-	background: var(--hover);
-	color: var(--text-1);
-}
-
-.thinking-item.active {
-	background: var(--active);
-	color: var(--text-1);
-	font-weight: 500;
-}
-
-.thinking-item.active svg {
-	color: var(--accent);
-}
-
-.thinking-item-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	text-align: left;
-}
-
-.branch-dirty {
-	background: var(--status-warn);
-	color: #fff;
-	border-radius: 999px;
-	font-size: 9.5px;
-	line-height: 1;
-	padding: 2px 5px;
-	min-width: 16px;
-	text-align: center;
 }
 
 .branch-menu {
@@ -331,6 +278,14 @@
 	padding: var(--sp-1);
 }
 
+/* Action rows under the project list (open folder / create project / no
+ * project). One column so the entries read as a menu, not a toolbar. */
+.workspace-menu-actions {
+	display: flex;
+	flex-direction: column;
+	padding-bottom: var(--sp-1);
+}
+
 .workspace-item {
 	display: flex;
 	align-items: center;
@@ -388,6 +343,11 @@
 .workspace-open-btn:hover {
 	background: var(--hover);
 	color: var(--text-1);
+}
+
+.workspace-open-btn.active {
+	color: var(--text-1);
+	font-weight: 550;
 }
 
 .branch-menu-list {
@@ -1363,64 +1323,6 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	padding: 10px 14px;
 	font-size: var(--fs-sm);
 	color: var(--text-3);
-}
-
-/* ---------------------------------------------------------------------------
- * Custom agent tools menu (composer wrench button)
- * ------------------------------------------------------------------------- */
-
-.tools-menu {
-	width: min(240px, calc(100vw - 40px));
-	padding: var(--sp-2);
-	background: var(--menu-bg);
-}
-
-.tools-menu-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--sp-2);
-	padding: 4px 4px 0;
-	font-size: var(--fs-sm);
-	font-weight: 600;
-	color: var(--text-1);
-}
-
-.tools-menu-header .link-btn {
-	font-size: var(--fs-xs);
-}
-
-.tools-menu-hint {
-	margin: 4px 4px 8px;
-	font-size: var(--fs-xs);
-	color: var(--app-muted);
-	line-height: 1.45;
-}
-
-.tools-item {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--sp-2);
-	width: 100%;
-	padding: 7px 9px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--text-2);
-	text-align: left;
-}
-
-.tools-item:hover {
-	background: var(--hover);
-	color: var(--text-1);
-}
-
-.tools-item-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------------------

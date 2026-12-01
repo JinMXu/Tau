@@ -1,5 +1,5 @@
-import { projectNameFromPath } from "../format";
 import type { MessageCatalog } from "../i18n";
+import { useProjectLabeler } from "../stores/project-store";
 import {
 	Select,
 	SelectContent,
@@ -39,6 +39,7 @@ export function ScopeSelect({
 	onChange: (value: string) => void;
 }) {
 	const userLabel = emptyLabel ?? t.settings.mcpScopeUser;
+	const labelFor = useProjectLabeler(t);
 	const selectValue = value === "" ? (allowEmpty ? USER_SCOPE_SENTINEL : undefined) : value;
 
 	return (
@@ -59,7 +60,7 @@ export function ScopeSelect({
 				)}
 				{options.map((path) => (
 					<SelectItem key={path} value={path} className="text-[12.5px]">
-						{projectNameFromPath(path)}
+						{labelFor(path)}
 					</SelectItem>
 				))}
 			</SelectContent>

@@ -19,6 +19,12 @@ export interface PiSessionInfo {
 	size: number;
 	/** True for optimistic sidebar entries whose session file isn't on disk yet. */
 	pending?: boolean;
+	/**
+	 * True when the session ran in Tau's dedicated "no project" directory.
+	 * `project` still carries that path so resume/connect logic is unchanged;
+	 * the flag keeps it out of project lists and groups it apart.
+	 */
+	noProject?: boolean;
 }
 
 export interface PiParsedBlock {
@@ -45,6 +51,8 @@ export interface PiArchivedSession {
 	originalPath: string;
 	title: string;
 	project: string | null;
+	/** True when the session ran in the no-project directory (see PiSessionInfo). */
+	noProject?: boolean;
 	mtimeMs: number;
 	size: number;
 }
@@ -81,6 +89,17 @@ export interface GitBranchState {
 	branches: string[];
 	currentBranch: string | null;
 	dirtyFileCount: number;
+}
+
+export interface GitCommitInfo {
+	hash: string;
+	parents: string[];
+	/** Decorations: `HEAD`, branch names, `tag: v0.1.6`, `origin/main`. */
+	refs: string[];
+	author: string;
+	/** Author time, unix seconds. */
+	time: number;
+	subject: string;
 }
 
 export interface PiPackageEntry {
@@ -367,6 +386,14 @@ export async function openWorkspace(): Promise<string | null> {
 	return invoke("pi_open_workspace");
 }
 
+/**
+ * Tau's dedicated working directory for "no project" sessions. The backend
+ * owns the location (and creates it), so the frontend never hardcodes a path.
+ */
+export async function noProjectDir(): Promise<string> {
+	return invoke("pi_no_project_dir");
+}
+
 export async function authStatus(): Promise<AuthProviderStatus[]> {
 	return invoke("pi_auth_status");
 }
@@ -576,6 +603,10 @@ export async function gitCheckoutBranch(project: string, branch: string): Promis
 
 export async function gitCreateBranch(project: string, branch: string): Promise<GitBranchState> {
 	return invoke("git_create_branch", { project, branch });
+}
+
+export async function gitGraphLog(project: string, limit = 200): Promise<GitCommitInfo[]> {
+	return invoke("git_graph_log", { project, limit });
 }
 
 export async function piPackages(): Promise<PiPackageEntry[]> {

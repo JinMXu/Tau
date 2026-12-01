@@ -1,5 +1,5 @@
 use super::pi_process::{is_running_session, PiState};
-use super::util::{run_blocking, system_command, unix_ms};
+use super::util::{is_no_project, run_blocking, system_command, unix_ms};
 
 use std::collections::HashMap;
 use std::{
@@ -21,6 +21,11 @@ pub struct PiSessionInfo {
 	pub name: String,
 	/// Project directory the session ran in (from the session header `cwd`).
 	pub project: Option<String>,
+	/// True when `project` is Tau's dedicated no-project directory. The path is
+	/// kept (resume/connect compare it like any workspace) — the flag is what
+	/// keeps the session out of project lists and groups it apart.
+	#[serde(default)]
+	pub no_project: bool,
 	/// Human title derived from the first user message.
 	pub title: String,
 	/// Last known provider/model (from `model_change` events).
@@ -38,6 +43,8 @@ pub struct PiArchivedSession {
 	pub original_path: String,
 	pub title: String,
 	pub project: Option<String>,
+	#[serde(default)]
+	pub no_project: bool,
 	pub mtime_ms: u64,
 	pub size: u64,
 }
@@ -48,6 +55,8 @@ pub struct PiSearchHit {
 	pub path: String,
 	pub title: String,
 	pub project: Option<String>,
+	#[serde(default)]
+	pub no_project: bool,
 	pub snippet: String,
 	pub updated_at: u64,
 }
@@ -242,6 +251,7 @@ pub fn collect_sessions(dir: &Path, out: &mut Vec<PiSessionInfo>) {
 		let info = PiSessionInfo {
 			path: path.to_string_lossy().into_owned(),
 			name: file_stem(path),
+			no_project: scan.project.as_deref().is_some_and(is_no_project),
 			project: scan.project,
 			title: if scan.title.is_empty() {
 				file_stem(path)
@@ -420,6 +430,7 @@ pub async fn pi_list_archived_sessions() -> Result<Vec<PiArchivedSession>, Strin
 						} else {
 							scan.title
 						},
+						no_project: scan.project.as_deref().is_some_and(is_no_project),
 						project: scan.project,
 						mtime_ms: meta
 							.as_ref()

@@ -256,6 +256,7 @@ pub async fn pi_search_sessions(
 					path: session.path,
 					title: session.title,
 					project: session.project,
+					no_project: session.no_project,
 					snippet: if title_hit {
 						String::new()
 					} else {
