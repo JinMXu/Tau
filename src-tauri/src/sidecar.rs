@@ -50,10 +50,31 @@ const PACKAGE_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, String>>>;
 type DaemonExitHook = Box<dyn Fn(Vec<String>) + Send + Sync>;
 
+/// Where pushes for one daemon channel go: the window that started the
+/// session (existing behaviour), or a headless sink (automation runs) that
+/// receives the same frames as typed values instead of webview events.
 #[derive(Clone)]
-struct DaemonChannelRoute {
-	window: tauri::WebviewWindow,
-	chan_id: String,
+pub(crate) enum DaemonRoute {
+	Window {
+		window: Box<tauri::WebviewWindow>,
+		chan_id: String,
+	},
+	Headless {
+		sink: Arc<dyn Fn(DaemonPush) + Send + Sync>,
+	},
+}
+
+/// Typed push frames for headless routes.
+pub(crate) enum DaemonPush {
+	Event {
+		payload: Value,
+	},
+	Stderr,
+	Exit,
+	/// The whole daemon process died; every channel on it is gone.
+	DaemonDied {
+		reason: String,
+	},
 }
 
 struct Conn {
@@ -66,7 +87,7 @@ struct Conn {
 }
 
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
-static ROUTES: Mutex<Option<HashMap<String, DaemonChannelRoute>>> = Mutex::new(None);
+static ROUTES: Mutex<Option<HashMap<String, DaemonRoute>>> = Mutex::new(None);
 static EXIT_HOOK: Mutex<Option<DaemonExitHook>> = Mutex::new(None);
 
 /// Lock that survives a poisoned mutex (a panicking reader thread must not
@@ -75,21 +96,21 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 	m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn route_for(key: &str) -> Option<DaemonChannelRoute> {
+fn route_for(key: &str) -> Option<DaemonRoute> {
 	lock(&ROUTES).as_ref()?.get(key).cloned()
 }
 
-fn insert_route(key: String, route: DaemonChannelRoute) {
+fn insert_route(key: String, route: DaemonRoute) {
 	lock(&ROUTES)
 		.get_or_insert_with(HashMap::new)
 		.insert(key, route);
 }
 
-fn remove_route(key: &str) -> Option<DaemonChannelRoute> {
+fn remove_route(key: &str) -> Option<DaemonRoute> {
 	lock(&ROUTES).as_mut()?.remove(key)
 }
 
-fn drain_routes() -> Vec<(String, DaemonChannelRoute)> {
+fn drain_routes() -> Vec<(String, DaemonRoute)> {
 	match lock(&ROUTES).as_mut() {
 		Some(map) => map.drain().collect(),
 		None => Vec::new(),
@@ -186,38 +207,48 @@ fn handle_push_frame(msg: &Value, line_len: usize) {
 	let Some(key) = msg.get("key").and_then(|v| v.as_str()) else {
 		return;
 	};
+	let Some(route) = route_for(key) else {
+		return;
+	};
 	match kind {
 		"pi_event" => {
-			let Some(route) = route_for(key) else {
-				return;
-			};
 			let raw_ev = msg.get("ev").cloned().unwrap_or(Value::Null);
 			let payload = slim_event_payload(raw_ev, line_len);
-			let envelope = serde_json::json!({ "chan": route.chan_id, "ev": payload });
-			let _ = route
-				.window
-				.emit_to(route.window.label(), "pi://event", &envelope);
+			match route {
+				DaemonRoute::Window { window, chan_id } => {
+					let envelope = serde_json::json!({ "chan": chan_id, "ev": payload });
+					let _ = window.emit_to(window.label(), "pi://event", &envelope);
+				}
+				DaemonRoute::Headless { sink } => sink(DaemonPush::Event { payload }),
+			}
 		}
 		"pi_stderr" => {
-			let Some(route) = route_for(key) else {
-				return;
-			};
 			let line = msg.get("line").and_then(|v| v.as_str()).unwrap_or("");
-			let _ = route.window.emit_to(
-				route.window.label(),
-				"pi://stderr",
-				serde_json::json!({ "chan": route.chan_id, "line": line }),
-			);
+			match route {
+				DaemonRoute::Window { window, chan_id } => {
+					let _ = window.emit_to(
+						window.label(),
+						"pi://stderr",
+						serde_json::json!({ "chan": chan_id, "line": line }),
+					);
+				}
+				DaemonRoute::Headless { sink } => sink(DaemonPush::Stderr),
+			}
 		}
 		"pi_exit" => {
 			let route = remove_route(key);
 			notify_exit_hook(vec![key.to_string()]);
 			if let Some(route) = route {
-				let _ = route.window.emit_to(
-					route.window.label(),
-					"pi://exit",
-					serde_json::json!({ "chan": route.chan_id }),
-				);
+				match route {
+					DaemonRoute::Window { window, chan_id } => {
+						let _ = window.emit_to(
+							window.label(),
+							"pi://exit",
+							serde_json::json!({ "chan": chan_id }),
+						);
+					}
+					DaemonRoute::Headless { sink } => sink(DaemonPush::Exit),
+				}
 			}
 		}
 		_ => {}
@@ -327,18 +358,27 @@ fn spawn_conn() -> Result<Conn, String> {
 			let keys: Vec<String> = orphaned.iter().map(|(k, _)| k.clone()).collect();
 			notify_exit_hook(keys);
 			for (_, route) in orphaned {
-				crate::runtime_log::log_error(
-					route.window.app_handle(),
-					&format!(
-						"agent daemon exited unexpectedly (chan={}) stderr-tail: {tail_summary}",
-						route.chan_id
-					),
-				);
-				let _ = route.window.emit_to(
-					route.window.label(),
-					"pi://exit",
-					serde_json::json!({ "chan": route.chan_id }),
-				);
+				match route {
+					DaemonRoute::Window { window, chan_id } => {
+						crate::runtime_log::log_error(
+							window.app_handle(),
+							&format!(
+								"agent daemon exited unexpectedly (chan={}) stderr-tail: {tail_summary}",
+								chan_id
+							),
+						);
+						let _ = window.emit_to(
+							window.label(),
+							"pi://exit",
+							serde_json::json!({ "chan": chan_id }),
+						);
+					}
+					DaemonRoute::Headless { sink } => {
+						sink(DaemonPush::DaemonDied {
+							reason: tail_summary.clone(),
+						});
+					}
+				}
 			}
 		}
 	});
@@ -429,19 +469,14 @@ fn call_with_timeout(method: &str, params: Value, timeout: Duration) -> Result<V
 }
 
 /// Start a multiplexed pi AgentSession channel inside the warm Agent Daemon.
+/// `route` decides where the channel's pushes go (a window, or a headless
+/// sink for automation runs).
 pub(crate) fn daemon_session_start(
 	key: &str,
-	chan_id: &str,
-	window: &tauri::WebviewWindow,
+	route: DaemonRoute,
 	params: Value,
 ) -> Result<Value, String> {
-	insert_route(
-		key.to_string(),
-		DaemonChannelRoute {
-			window: window.clone(),
-			chan_id: chan_id.to_string(),
-		},
-	);
+	insert_route(key.to_string(), route);
 	match call_with_timeout("session.start", params, SESSION_START_TIMEOUT) {
 		Ok(result) => Ok(result),
 		Err(err) => {

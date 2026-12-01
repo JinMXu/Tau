@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { formatBytes } from "../../format";
 import type { MessageCatalog } from "../../i18n";
 import { RefreshIcon } from "../../icons";
 import { openExternal } from "../../lib/open-external";
-import { exportDiagnostics, sidecarPing, type UpdateInfo } from "../../pi";
-import { IconActionButton } from "../motion/button";
+import {
+	exportDiagnostics,
+	sidecarPing,
+	type UpdateInfo,
+	type UpdateInstallResult,
+	type UpdateProgress,
+} from "../../pi";
+import { Button, IconActionButton } from "../motion/button";
 import { Btn, Row } from "./shared";
 
 function SidecarStatus({ t }: { t: MessageCatalog }) {
@@ -50,7 +57,12 @@ export function AboutTab({
 	onOpenSessionDir,
 	updateInfo,
 	checkingUpdates,
+	updateProgress,
+	updateInstallResult,
+	updateError,
 	onCheckUpdates,
+	onInstallUpdate,
+	onCancelUpdate,
 	onNotify,
 	onNotifyError,
 }: {
@@ -59,7 +71,12 @@ export function AboutTab({
 	onOpenSessionDir: () => void;
 	updateInfo?: UpdateInfo | null;
 	checkingUpdates?: boolean;
+	updateProgress?: UpdateProgress | null;
+	updateInstallResult?: UpdateInstallResult | null;
+	updateError?: string | null;
 	onCheckUpdates?: () => void;
+	onInstallUpdate?: () => void;
+	onCancelUpdate?: () => void;
 	onNotify: (msg: string) => void;
 	onNotifyError: (msg: string) => void;
 }) {
@@ -88,6 +105,13 @@ export function AboutTab({
 		}
 	}, [onNotify, onNotifyError, t]);
 
+	const isDownloading = updateProgress?.stage === "downloading";
+	const isInstalling =
+		updateProgress?.stage === "installing" || updateInstallResult != null;
+	const total = updateProgress?.total || updateInfo?.assetSize || 0;
+	const downloaded = updateProgress?.downloaded ?? 0;
+	const percent = updateProgress?.percent ?? 0;
+
 	return (
 		<section className="settings-section">
 			<h3>{t.settings.about}</h3>
@@ -96,33 +120,88 @@ export function AboutTab({
 			</Row>
 			<Row label={t.settings.updates} hint={t.settings.updatesHint}>
 				<div className="update-control">
-					<IconActionButton
-						icon={<RefreshIcon size={12} />}
-						busy={checkingUpdates}
-						busyLabel={t.settings.checkingUpdates}
-						disabled={!onCheckUpdates}
-						onClick={() => onCheckUpdates?.()}
-					>
-						{t.settings.checkUpdates}
-					</IconActionButton>
+					{!isDownloading && !isInstalling && (
+						<IconActionButton
+							icon={<RefreshIcon size={12} />}
+							busy={checkingUpdates}
+							busyLabel={t.settings.checkingUpdates}
+							disabled={!onCheckUpdates}
+							onClick={() => onCheckUpdates?.()}
+						>
+							{t.settings.checkUpdates}
+						</IconActionButton>
+					)}
 					{updateInfo &&
 						(updateInfo.available ? (
-							<span className="update-status available">
-								{t.settings.updateAvailable}: {updateInfo.latest}
-								{updateInfo.url && (
-									<button
-										className="link-btn"
-										onClick={() => void openExternal(updateInfo.url).catch(() => {})}
-									>
-										{t.settings.downloadUpdate}
-									</button>
+							<div className="flex flex-wrap items-center justify-end gap-2">
+								{isDownloading ? (
+									<>
+										<div className="h-1.5 w-28 overflow-hidden rounded-full bg-foreground/10">
+											<div
+												className="h-full rounded-full bg-primary transition-[width] duration-150"
+												style={{ width: `${Math.max(4, percent)}%` }}
+											/>
+										</div>
+										<span className="text-xs text-muted-foreground tabular-nums">
+											{t.settings.downloadingUpdate} {percent}%
+											{total > 0 ? ` (${formatBytes(downloaded)} / ${formatBytes(total)})` : ""}
+										</span>
+										<Button
+											variant="secondary"
+											size="sm"
+											className="h-7 rounded-lg px-2.5"
+											onClick={() => onCancelUpdate?.()}
+										>
+											{t.settings.cancelDownload}
+										</Button>
+									</>
+								) : isInstalling ? (
+									<span className="text-xs font-medium text-foreground">
+										{updateInstallResult
+											? updateInstallResult.willExit
+												? t.settings.updateWillExit
+												: t.settings.updateOpenedDmg
+											: t.settings.installingUpdate}
+									</span>
+								) : (
+									<>
+										<span className="update-status available">
+											{t.settings.updateAvailable}: {updateInfo.latest}
+										</span>
+										<Button
+											variant="primary"
+											size="sm"
+											className="h-7 rounded-lg px-3"
+											onClick={() => onInstallUpdate?.()}
+										>
+											{updateError
+												? t.settings.retryUpdate
+												: updateInfo.canDirectUpdate === false
+													? t.settings.downloadUpdate
+													: t.settings.installUpdate}
+										</Button>
+										{updateInfo.url && updateInfo.canDirectUpdate !== false && (
+											<button
+												type="button"
+												className="link-btn text-xs"
+												onClick={() => void openExternal(updateInfo.url).catch(() => {})}
+											>
+												{t.settings.manualDownload}
+											</button>
+										)}
+									</>
 								)}
-							</span>
+							</div>
 						) : (
 							<span className="update-status">{t.settings.upToDate}</span>
 						))}
 				</div>
 			</Row>
+			{updateError && (
+				<p className="mt-1.5 text-right text-xs text-destructive">
+					{t.settings.updateDownloadFailed}: {updateError}
+				</p>
+			)}
 			{updateInfo?.available && updateInfo.notes && (
 				<details className="update-notes">
 					<summary>{t.settings.releaseNotes}</summary>

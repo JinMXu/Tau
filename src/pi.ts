@@ -307,6 +307,31 @@ export interface UpdateInfo {
 	publishedAt: string | null;
 	/** True when served from the on-disk cache instead of a live request. */
 	fromCache: boolean;
+	/** Matched platform installer asset name (e.g. Tau_0.2.0_x64-setup.exe). */
+	assetName?: string | null;
+	/** Matched platform installer size in bytes. */
+	assetSize?: number | null;
+	/** True when direct in-app download & install is supported for this release. */
+	canDirectUpdate?: boolean;
+}
+
+export interface UpdateProgress {
+	stage: "downloading" | "installing" | "cancelled" | "error";
+	downloaded: number;
+	total: number;
+	percent: number;
+	assetName?: string | null;
+	error?: string | null;
+}
+
+export interface UpdateInstallResult {
+	path: string;
+	willExit: boolean;
+}
+
+/** Return cached update metadata without hitting the network. */
+export async function getCachedUpdate(): Promise<UpdateInfo | null> {
+	return invoke("update_get_cached");
 }
 
 /**
@@ -315,6 +340,16 @@ export interface UpdateInfo {
  */
 export async function checkForUpdates(force = false): Promise<UpdateInfo> {
 	return invoke("update_check", { force });
+}
+
+/** Download the platform installer into the app cache and launch it. */
+export async function downloadAndInstallUpdate(): Promise<UpdateInstallResult> {
+	return invoke("update_download_and_install");
+}
+
+/** Abort an active in-app update download. */
+export async function cancelUpdateDownload(): Promise<void> {
+	await invoke("update_cancel_download");
 }
 
 /** Stop one session channel; omit `chan` to stop every channel of the window. */
@@ -734,6 +769,94 @@ export async function llamaUnload(url: string, name: string): Promise<void> {
 /** Store (or clear with null) the llama.cpp router key backend-side. */
 export async function llamaSetKey(key: string | null): Promise<void> {
 	return invoke("pi_llama_set_key", { key });
+}
+
+// ---------------------------------------------------------------------------
+// Automations (scheduled unattended sessions)
+// ---------------------------------------------------------------------------
+
+export type AutomationSchedule =
+	| { kind: "interval"; everyMinutes: number }
+	| { kind: "daily"; at: string }
+	| { kind: "weekly"; weekday: number; at: string }
+	| { kind: "once"; atMs: number };
+
+export type AutomationMissed = "skip" | "runOnce";
+export type AutomationPermission = "readOnly" | "fullAccess";
+export type AutomationRunStatus = "running" | "ok" | "failed" | "interrupted";
+
+export interface Automation {
+	id: string;
+	title: string;
+	prompt: string;
+	project: string | null;
+	schedule: AutomationSchedule;
+	enabled: boolean;
+	permissionMode: AutomationPermission;
+	model: string | null;
+	timeoutMin: number;
+	maxRuns: number | null;
+	missed: AutomationMissed;
+	createdAt: number;
+	runCount: number;
+	lastRunAt: number | null;
+	nextRunAt: number | null;
+	lastStatus: AutomationRunStatus | null;
+}
+
+export interface AutomationRun {
+	id: string;
+	automationId: string;
+	automationTitle: string;
+	startedAt: number;
+	endedAt: number | null;
+	status: AutomationRunStatus;
+	sessionFile: string | null;
+	error: string | null;
+	summary: string | null;
+	deniedPrompts: number;
+}
+
+export interface AutomationsSnapshot {
+	automations: Automation[];
+	runs: AutomationRun[];
+}
+
+export interface AutomationInput {
+	id: string | null;
+	title: string;
+	prompt: string;
+	project: string | null;
+	schedule: AutomationSchedule;
+	permissionMode: AutomationPermission;
+	model: string | null;
+	timeoutMin: number;
+	maxRuns: number | null;
+	missed: AutomationMissed;
+}
+
+export async function automationsList(): Promise<AutomationsSnapshot> {
+	return invoke("automations_list");
+}
+
+export async function automationUpsert(input: AutomationInput): Promise<Automation> {
+	return invoke("automation_upsert", { input });
+}
+
+export async function automationDelete(id: string): Promise<void> {
+	return invoke("automation_delete", { id });
+}
+
+export async function automationSetEnabled(id: string, enabled: boolean): Promise<Automation> {
+	return invoke("automation_set_enabled", { id, enabled });
+}
+
+export async function automationRunNow(id: string): Promise<string> {
+	return invoke("automation_run_now", { id });
+}
+
+export async function automationStop(runId: string): Promise<void> {
+	return invoke("automation_stop", { runId });
 }
 
 /** Whether a router key is stored backend-side (the value is never exposed). */

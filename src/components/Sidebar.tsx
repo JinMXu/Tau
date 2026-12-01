@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo } from "react";
 import {
 	ArrowDown,
 	ArrowUp,
+	CalendarClock,
 	ChevronsDownUp,
 	ChevronsUpDown,
 	MessageSquare,
@@ -53,6 +54,7 @@ import {
 } from "../icons";
 import { MOD_KEY, MOD_KEY_SEP, isMac, sameSessionPath } from "../platform";
 import { useProjectLabeler } from "../stores/project-store";
+import { getAutomationBadge, type AutomationBadge } from "../lib/automations";
 import { cn } from "@/lib/utils";
 
 const PROJECT_PREFIX = "project:";
@@ -159,6 +161,9 @@ export const Sidebar = memo(function Sidebar({
 	busy,
 	binError,
 	workingPaths,
+	automationBadges,
+	onOpenAutomations,
+	hasUpdateAvailable,
 }: {
 	t: MessageCatalog;
 	lang: "zh" | "en";
@@ -198,6 +203,13 @@ export const Sidebar = memo(function Sidebar({
 	busy: boolean;
 	binError: string | null;
 	workingPaths: string[];
+	/** Session path → automation badge (title + running flag) for sessions
+	 *  produced by scheduled automations. */
+	automationBadges: Record<string, AutomationBadge>;
+	/** Opens the automations panel (sidebar top nav). */
+	onOpenAutomations: () => void;
+	/** Highlights the Settings footer button when an update is available. */
+	hasUpdateAvailable?: boolean;
 }) {
 	const pinnedSet = useMemo(() => new Set(pinnedSessions), [pinnedSessions]);
 	const pinnedProjectSet = useMemo(() => new Set(pinnedProjects), [pinnedProjects]);
@@ -269,18 +281,36 @@ export const Sidebar = memo(function Sidebar({
 		(s: PiSessionInfo): SidebarResource => {
 			const pinned = pinnedSet.has(s.path);
 			const isActive = selectedPath != null && sameSessionPath(selectedPath, s.path);
+			const badge = getAutomationBadge(automationBadges, s.path);
+			// Automation sessions display as "{自动化名} · {日期}": the session's
+			// own title is just the prompt prefix, which reads badly in lists.
+			const label = badge
+				? `${badge.title} · ${new Date(s.mtimeMs).toLocaleDateString(
+						lang === "zh" ? "zh-CN" : "en-US",
+						{ month: "numeric", day: "numeric" },
+					)}`
+				: s.title;
 			return {
 				id: sessionResourceId(s.path),
-				label: s.title,
+				label,
 				kind: pinned ? "bookmark" : "file",
-				disabled: Boolean(s.pending),
+				disabled: Boolean(s.pending) || Boolean(badge?.running),
 				draggable: !s.pending,
-				renamable: Boolean(!s.pending && onRenameSession && isActive),
-				title: s.pending ? s.title : `${s.title}\n${s.path}`,
-				className: cn(pinned && "font-medium", s.pending && "italic opacity-65"),
+				renamable: Boolean(!s.pending && !badge && onRenameSession && isActive),
+				title: badge
+					? badge.running
+						? `${badge.title} · ${t.automations.statusRunning}`
+						: badge.title
+					: s.pending
+						? s.title
+						: `${s.title}\n${s.path}`,
+				className: cn(
+					pinned && "font-medium",
+					s.pending && "italic opacity-65",
+				),
 			};
 		},
-		[pinnedSet, selectedPath, onRenameSession],
+		[pinnedSet, selectedPath, onRenameSession, automationBadges, lang, t.automations.statusRunning],
 	);
 
 	const projectTreeItem = useCallback(
@@ -475,12 +505,16 @@ export const Sidebar = memo(function Sidebar({
 					/>
 				);
 			}
+			// Automation-produced session: calendar icon marks its origin.
+			if (getAutomationBadge(automationBadges, session.path)) {
+				return <CalendarClock size={12} className="text-primary" />;
+			}
 			if (pinnedSet.has(session.path)) {
 				return <PinIcon size={12} className="text-primary" />;
 			}
 			return <MessageSquare className="size-3 opacity-55" />;
 		},
-		[sessionById, workingPaths, pinnedSet, t.sidebar.working],
+		[sessionById, workingPaths, pinnedSet, automationBadges, t.sidebar.working],
 	);
 
 	const renderResourceMeta = useCallback(
@@ -717,6 +751,14 @@ export const Sidebar = memo(function Sidebar({
 						</AnimatedSidebarMenuItem>
 						<AnimatedSidebarMenuItem>
 							<AnimatedSidebarMenuButton
+								icon={<CalendarClock size={15} />}
+								onSelect={onOpenAutomations}
+							>
+								{t.sidebar.automations}
+							</AnimatedSidebarMenuButton>
+						</AnimatedSidebarMenuItem>
+						<AnimatedSidebarMenuItem>
+							<AnimatedSidebarMenuButton
 								icon={<SearchIcon size={15} />}
 								badge={
 									<kbd className="sidebar-kbd">
@@ -855,10 +897,16 @@ export const Sidebar = memo(function Sidebar({
 						<AnimatedSidebarMenuButton
 							icon={<SettingsIcon size={15} />}
 							badge={
-								<kbd className="sidebar-kbd">
-									{MOD_KEY}
-									{MOD_KEY_SEP},
-								</kbd>
+								hasUpdateAvailable ? (
+									<span className="inline-flex items-center gap-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary-foreground">
+										{t.settings.newVersionBadge}
+									</span>
+								) : (
+									<kbd className="sidebar-kbd">
+										{MOD_KEY}
+										{MOD_KEY_SEP},
+									</kbd>
+								)
 							}
 							onSelect={onOpenSettings}
 						>

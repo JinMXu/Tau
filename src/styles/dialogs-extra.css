@@ -924,3 +924,80 @@
 	font-size: var(--fs-xs);
 	color: var(--text-3);
 }
+
+/* ---- automations panel ---- */
+.automations-dialog {
+	width: min(720px, calc(100vw - 64px));
+	max-height: min(86vh, 760px);
+	display: flex;
+	flex-direction: column;
+}
+
+.automations-notice {
+	margin: 0 0 8px;
+	padding: 8px 11px;
+	border-radius: var(--r-md);
+	background: color-mix(in srgb, var(--status-err, #c0392b) 10%, transparent);
+	font-size: var(--fs-xs);
+	color: var(--status-err, #c0392b);
+}
+
+.automations-list {
+	min-height: 0;
+	flex: 1;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-right: 2px;
+}
+
+.automations-card {
+	border: 1px solid var(--border-1);
+	border-radius: var(--r-lg, 12px);
+	background: color-mix(in srgb, var(--card-bg, var(--app-bg)) 70%, transparent);
+	padding: 10px 12px;
+	transition: border-color var(--dur) var(--ease);
+}
+
+.automations-card:hover {
+	border-color: var(--border-2);
+}
+
+.automations-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 36px 16px 40px;
+	text-align: center;
+}
+
+.automations-history {
+	margin-top: 10px;
+	padding-top: 8px;
+	border-top: 1px solid color-mix(in srgb, var(--border-1) 65%, transparent);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.automations-footer-note {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 10px;
+	border-radius: var(--r-md);
+	background: color-mix(in srgb, var(--text-1) 3.5%, transparent);
+	font-size: var(--fs-xs);
+	line-height: 1.45;
+	color: var(--text-3);
+}
+
+.automations-advanced-box {
+	border: 1px solid var(--border-1);
+	border-radius: var(--r-lg, 12px);
+	background: color-mix(in srgb, var(--text-1) 2.5%, transparent);
+	padding: 10px 12px;
+}

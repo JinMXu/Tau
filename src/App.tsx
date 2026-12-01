@@ -71,6 +71,8 @@ import { CompactDialog } from "./components/CompactDialog";
 import { ShareDialog } from "./components/ShareDialog";
 import { LlamaDialog } from "./components/LlamaDialog";
 import { CreateProjectDialog } from "./components/CreateProjectDialog";
+import { AutomationsPanel } from "./components/AutomationsPanel";
+import { UpdateBanner } from "./components/UpdateBanner";
 import type { ModelEntry } from "./components/Composer";
 // Tailwind entry: layered tailwind + preflight + App.css + shadcn token
 // bridge for the beUI components. See beui.css for the layer ordering.
@@ -80,6 +82,8 @@ import { RESPONSE_TIMEOUTS, STORAGE_KEYS } from "./app-constants";
 import { isNoProjectPath, loadNoProjectDir, noProjectDirCached } from "./lib/no-project";
 import { collectProjectWorkspaces } from "./lib/projects";
 import { PROJECTS_SECTION_KEY, TASKS_KEY } from "./lib/sidebar-groups";
+import { buildBadgeMap, getAutomationBadge, type AutomationBadge } from "./lib/automations";
+import { automationsList } from "./pi";
 import { projectDisplayName, setProjectName } from "./stores/project-store";
 import { keepStreamedText } from "./session-merge";
 import { flagCodec, stringSetCodec, usePersistedState } from "./hooks/use-persisted-state";
@@ -235,6 +239,9 @@ export default function App() {
 		STORAGE_KEYS.pinnedProjects,
 		[],
 	);
+	// Session path → automation badge: sessions produced by scheduled runs
+	// show the automation's title and are not openable while still running.
+	const [automationBadges, setAutomationBadges] = useState<Record<string, AutomationBadge>>({});
 	const [composerFocusRequest, setComposerFocusRequest] = useState(0);
 	const [gitState, setGitState] = useState<GitBranchState | null>(null);
 	const [stats, setStats] = useState<SessionStats | null>(null);
@@ -264,6 +271,7 @@ export default function App() {
 		archivedPreview,
 		apiKeyDialog,
 		createProjectOpen,
+		automationsOpen,
 		anyOverlayOpen,
 		// Setters keep their historical names so the call sites below read the
 		// same as before the extraction.
@@ -287,6 +295,8 @@ export default function App() {
 		setApiKeyDialog,
 		openCreateProject,
 		closeCreateProject,
+		openAutomations,
+		closeAutomations,
 	} = dialogs;
 	const { toasts, toast, dismiss } = useToasts();
 	// Mirror for mount-once listeners (the pi://* subscriptions) that must not
@@ -313,7 +323,14 @@ export default function App() {
 		setDefaultTrust,
 		updateInfo,
 		checkingUpdates,
+		updateProgress,
+		updateInstallResult,
+		updateError,
+		showHomeUpdateBanner,
 		handleCheckUpdates,
+		handleInstallUpdate,
+		handleCancelUpdate,
+		handleDismissUpdate,
 	} = useTrustAndUpdates({ workspace, t, tRef, toast, setError });
 
 	// ---- follow-up / steering queue (managed locally, delivered one at a time) ----
@@ -466,6 +483,15 @@ export default function App() {
 		void loadNoProjectDir();
 	}, []);
 
+	// Automation badges: rebuilt from the backend list on change/run events.
+	const refreshAutomations = useCallback(async () => {
+		try {
+			setAutomationBadges(buildBadgeMap(await automationsList()));
+		} catch {
+			/* backend unavailable — keep the previous badges */
+		}
+	}, []);
+
 	/**
 	 * Remove a deleted/missing workspace from recents and, if active, fall back
 	 * to another known project (or clear the workspace to null so auto-connect
@@ -516,6 +542,20 @@ export default function App() {
 		}
 		return list;
 	}, []);
+
+	useEffect(() => {
+		void refreshAutomations();
+		const un1 = listen("automation://changed", () => {
+			void refreshAutomations();
+		});
+		const un2 = listen("automation://run", () => {
+			void refreshAutomations();
+			void refreshSessions();
+		});
+		return () => {
+			void Promise.all([un1, un2]).then((fns) => fns.forEach((f) => f()));
+		};
+	}, [refreshAutomations, refreshSessions]);
 
 	const refreshGit = useCallback(async (dir: string | null) => {
 		if (!dir) {
@@ -2199,10 +2239,34 @@ useEffect(() => {
 
 	const openSession = useCallback(
 		async (session: PiSessionInfo) => {
+			// An automation session that is still running cannot be attached.
+			if (getAutomationBadge(automationBadges, session.path)?.running) {
+				toast(t.automations.runningToast);
+				return;
+			}
 			pushNav(session.path);
 			await connect({ sessionFile: session.path });
 		},
-		[connect, pushNav],
+		[connect, pushNav, automationBadges, toast, t],
+	);
+
+	// The automations panel only knows the session file path (it may come from
+	// a run record of a session this window has never displayed).
+	const openSessionByPath = useCallback(
+		(path: string) => {
+			const badge = getAutomationBadge(automationBadges, path);
+			if (badge?.running) {
+				toast(t.automations.runningToast);
+				return;
+			}
+			const session = sessions.find((s) => sameSessionPath(s.path, path));
+			if (session) {
+				void openSession(session);
+			} else {
+				void connect({ sessionFile: path });
+			}
+		},
+		[automationBadges, sessions, openSession, connect, toast, t],
 	);
 
 	// init effect when connected
@@ -3432,6 +3496,9 @@ useEffect(() => {
 				pinnedProjects={pinnedProjects}
 				onTogglePin={togglePinSession}
 				onToggleProjectPin={toggleProjectPin}
+				onOpenAutomations={openAutomations}
+				automationBadges={automationBadges}
+				hasUpdateAvailable={Boolean(updateInfo?.available)}
 				onArchiveSession={archiveSessionByPath}
 				onNewTask={handleNewTask}
 				onNewTaskInProject={newTaskInProject}
@@ -3660,7 +3727,23 @@ useEffect(() => {
 
 				<div className={`chat-area-shell${settingsOpen ? " hidden" : ""}`}>
 					<ChatActionsContext.Provider value={chatActions}>
-						<ChatArea t={t} />
+						<ChatArea
+							t={t}
+							updateBanner={
+								showHomeUpdateBanner && updateInfo ? (
+									<UpdateBanner
+										t={t}
+										updateInfo={updateInfo}
+										updateProgress={updateProgress}
+										updateInstallResult={updateInstallResult}
+										updateError={updateError}
+										onInstall={() => void handleInstallUpdate()}
+										onCancel={() => void handleCancelUpdate()}
+										onDismiss={handleDismissUpdate}
+									/>
+								) : null
+							}
+						/>
 					</ChatActionsContext.Provider>
 				</div>
 				{settingsOpen && (
@@ -3672,7 +3755,12 @@ useEffect(() => {
 						initialPage={settingsPage}
 						updateInfo={updateInfo}
 						checkingUpdates={checkingUpdates}
+						updateProgress={updateProgress}
+						updateInstallResult={updateInstallResult}
+						updateError={updateError}
 						onCheckUpdates={() => void handleCheckUpdates()}
+						onInstallUpdate={() => void handleInstallUpdate()}
+						onCancelUpdate={() => void handleCancelUpdate()}
 						archived={archived}
 						onRestore={handleRestore}
 						onPurge={handlePurge}
@@ -3729,6 +3817,18 @@ useEffect(() => {
 					t={t}
 					onClose={closeCreateProject}
 					onCreate={handleCreateProject}
+				/>
+			)}
+
+			{automationsOpen && (
+				<AutomationsPanel
+					t={t}
+					lang={settings.language}
+					projects={workspaces}
+					models={models}
+					onClose={closeAutomations}
+					onOpenSession={openSessionByPath}
+					confirm={(state) => setConfirmState(state)}
 				/>
 			)}
 

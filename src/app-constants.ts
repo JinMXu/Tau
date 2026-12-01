@@ -26,6 +26,8 @@ export const STORAGE_KEYS = {
 	pinned: "pi-gui.pinnedSessions.v1",
 	/** Pinned projects (sidebar 已置顶 section); entries are folder paths. */
 	pinnedProjects: "pi-gui.pinnedProjects.v1",
+	/** Version tag the user dismissed from the home update banner. */
+	dismissedUpdateVersion: "pi-gui.dismissedUpdateVersion.v1",
 } as const;
 
 /**

@@ -57,7 +57,16 @@ const invoked: { cmd: string; args: unknown }[] = [];
 					notes: "",
 					publishedAt: null,
 					fromCache: false,
+					assetName: null,
+					assetSize: null,
+					canDirectUpdate: false,
 				});
+			case "update_get_cached":
+				return Promise.resolve(null);
+			case "update_download_and_install":
+				return Promise.resolve({ path: "C:/Temp/Tau-setup.exe", willExit: false });
+			case "update_cancel_download":
+				return Promise.resolve(null);
 			case "pi_list_sessions":
 				// Sample data so the sidebar/projects UI can be eyeballed in the
 				// browser preview (app-mock.html) without a real pi install.
@@ -150,6 +159,81 @@ const invoked: { cmd: string; args: unknown }[] = [];
 				return Promise.resolve("D:/agents/no-project");
 			case "pi_project_files":
 				return Promise.resolve([]);
+			case "automations_list":
+				return Promise.resolve({
+					automations: [
+						{
+							id: "auto_mock_1",
+							title: "每日晨报",
+							prompt: "整理今天的待办与昨日进展，输出一份晨报。",
+							project: "D:/agents/pi-gui",
+							schedule: { kind: "daily", at: "09:00" },
+							enabled: true,
+							permissionMode: "readOnly",
+							model: null,
+							timeoutMin: 30,
+							maxRuns: null,
+							missed: "skip",
+							createdAt: Date.now() - 86_400_000,
+							runCount: 2,
+							lastRunAt: Date.now() - 3_600_000,
+							nextRunAt: Date.now() + 3_600_000,
+							lastStatus: "ok",
+						},
+						{
+							id: "auto_mock_2",
+							title: "每周依赖体检",
+							prompt: "检查依赖更新并给出升级建议（只读）。",
+							project: null,
+							schedule: { kind: "weekly", weekday: 1, at: "10:00" },
+							enabled: false,
+							permissionMode: "readOnly",
+							model: null,
+							timeoutMin: 15,
+							maxRuns: 10,
+							missed: "runOnce",
+							createdAt: Date.now() - 7 * 86_400_000,
+							runCount: 3,
+							lastRunAt: Date.now() - 2 * 86_400_000,
+							nextRunAt: null,
+							lastStatus: "failed",
+						},
+					],
+					runs: [
+						{
+							id: "run_mock_1",
+							automationId: "auto_mock_1",
+							automationTitle: "每日晨报",
+							startedAt: Date.now() - 3_600_000,
+							endedAt: Date.now() - 3_540_000,
+							status: "ok",
+							sessionFile: "D:/agents/pi-gui/.pi/sessions/auto-mock.jsonl",
+							error: null,
+							summary: "晨报已生成：2 条待办、1 条昨日进展。",
+							deniedPrompts: 1,
+						},
+						{
+							id: "run_mock_2",
+							automationId: "auto_mock_2",
+							automationTitle: "每周依赖体检",
+							startedAt: Date.now() - 2 * 86_400_000,
+							endedAt: Date.now() - 2 * 86_400_000 + 60_000,
+							status: "failed",
+							sessionFile: "D:/agents/no-project/.pi/sessions/auto-mock-2.jsonl",
+							error: "运行超时",
+							summary: null,
+							deniedPrompts: 4,
+						},
+					],
+				});
+			case "automation_upsert":
+				return Promise.resolve((args as { input: Record<string, unknown> }).input);
+			case "automation_delete":
+			case "automation_set_enabled":
+			case "automation_stop":
+				return Promise.resolve(null);
+			case "automation_run_now":
+				return Promise.resolve(`run_mock_${Date.now()}`);
 			case "pi_status":
 				return Promise.resolve({
 					running: false,

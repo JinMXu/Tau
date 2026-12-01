@@ -3514,6 +3514,7 @@ name = "tau"
 version = "0.1.6"
 dependencies = [
  "block2",
+ "chrono",
  "libc",
  "objc2",
  "objc2-app-kit",

@@ -50,6 +50,7 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 	const [archivedPreview, setArchivedPreview] = useState<ArchivedPreviewState | null>(null);
 	const [apiKeyDialog, setApiKeyDialog] = useState<{ provider: string } | null>(null);
 	const [createProjectOpen, setCreateProjectOpen] = useState(false);
+	const [automationsOpen, setAutomationsOpen] = useState(false);
 
 	const openSearch = useCallback(() => setSearchOpen(true), []);
 	const closeSearch = useCallback(() => setSearchOpen(false), []);
@@ -74,6 +75,8 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 	const closeLlama = useCallback(() => setLlamaOpen(false), []);
 	const openCreateProject = useCallback(() => setCreateProjectOpen(true), []);
 	const closeCreateProject = useCallback(() => setCreateProjectOpen(false), []);
+	const openAutomations = useCallback(() => setAutomationsOpen(true), []);
+	const closeAutomations = useCallback(() => setAutomationsOpen(false), []);
 
 	// Escape must close an open surface rather than abort the running turn.
 	// One derived flag replaces the 12-way disjunction this used to be.
@@ -92,6 +95,7 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 		archivedPreview !== null ||
 		apiKeyDialog !== null ||
 		createProjectOpen ||
+		automationsOpen ||
 		extensionRequest !== null;
 
 	return {
@@ -112,6 +116,7 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 		archivedPreview,
 		apiKeyDialog,
 		createProjectOpen,
+		automationsOpen,
 		anyOverlayOpen,
 
 		setSearchOpen,
@@ -131,6 +136,7 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 		setArchivedPreview,
 		setApiKeyDialog,
 		setCreateProjectOpen,
+		setAutomationsOpen,
 
 		openSearch,
 		closeSearch,
@@ -152,5 +158,7 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 		closeLlama,
 		openCreateProject,
 		closeCreateProject,
+		openAutomations,
+		closeAutomations,
 	};
 }

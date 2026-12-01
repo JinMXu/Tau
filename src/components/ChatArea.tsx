@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Bug, FolderTree, Layers, ScanSearch } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { MessageCatalog } from "../i18n";
@@ -154,7 +154,13 @@ const SCROLLER_LABELS_ZH = {
 	goToMessage: "跳转到第 {index}/{total} 条消息",
 } as const;
 
-export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
+export const ChatArea = memo(function ChatArea({
+	t,
+	updateBanner,
+}: {
+	t: MessageCatalog;
+	updateBanner?: ReactNode;
+}) {
 	const reduce = useReducedMotion() ?? false;
 	const {
 		session,
@@ -500,6 +506,7 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 						<ConnectionPill connected={connected} label={t.app.connected} />
 					</div>
 				</header>
+				{updateBanner}
 				{error && (
 					<div className="error-banner" role="alert">
 						{error}
@@ -746,6 +753,8 @@ export const ChatArea = memo(function ChatArea({ t }: { t: MessageCatalog }) {
 					</DropdownMenu>
 				</div>
 			</header>
+
+			{updateBanner}
 
 			{error && (
 					<div className="error-banner" role="alert">

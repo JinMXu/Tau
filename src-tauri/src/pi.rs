@@ -40,12 +40,12 @@ pub(crate) use pi_process::CREATE_NO_WINDOW_KILL;
 #[cfg(test)]
 pub(crate) use pi_process::ENV_GUARD;
 pub(crate) use pi_process::{
-	clear_daemon_channels, is_running_session, kill_all_processes, kill_window_process_inner,
-	pi_new_window, slim_event_payload, vendored_layout, vendored_runtime_dirs, PiState,
-	MAX_EVENT_LINE,
+	channel_key, clear_daemon_channels, is_running_session, kill_all_processes,
+	kill_window_process_inner, lock_state, pi_new_window, slim_event_payload, vendored_layout,
+	vendored_runtime_dirs, PiProcess, PiState, MAX_EVENT_LINE,
 };
-pub(crate) use session_store::{home_dir, require_session_path};
-pub(crate) use util::{no_console_window, unique_suffix};
+pub(crate) use session_store::{default_session_dir, home_dir, require_session_path};
+pub(crate) use util::{no_console_window, no_project_dir, unique_suffix};
 
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
 	let pi_state = PiState::default();
@@ -128,11 +128,20 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
 			crate::extras::pi_package_remove,
 			crate::extras::pi_installed_skills,
 			crate::extras::pi_move_session,
+			crate::automations::automations_list,
+			crate::automations::automation_upsert,
+			crate::automations::automation_delete,
+			crate::automations::automation_set_enabled,
+			crate::automations::automation_run_now,
+			crate::automations::automation_stop,
 			crate::rebuild_menu,
 			crate::log_frontend,
 			crate::log_frontend_info,
 			crate::export_diagnostics,
 			crate::update::update_check,
+			crate::update::update_get_cached,
+			crate::update::update_download_and_install,
+			crate::update::update_cancel_download,
 		])
 }
 

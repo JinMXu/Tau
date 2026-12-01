@@ -1155,7 +1155,7 @@ pub fn pi_start_inner(
 		let params = serde_json::json!({
 			"key": key,
 			"workspace": workspace,
-			"sessionDir": default_session_dir().to_string_lossy().into_owned(),
+			"sessionDir": default_session_dir().to_string_lossy(),
 			"sessionFile": session_file,
 			"forkOf": fork_of,
 			"sessionName": session_name,
@@ -1166,7 +1166,11 @@ pub fn pi_start_inner(
 			"models": models,
 			"extensionPaths": extension_paths,
 		});
-		crate::sidecar::daemon_session_start(&key, chan, window, params).map(|_| {
+		let route = crate::sidecar::DaemonRoute::Window {
+			window: Box::new(window.clone()),
+			chan_id: chan.to_string(),
+		};
+		crate::sidecar::daemon_session_start(&key, route, params).map(|_| {
 			fresh.daemon_key = Some(key.clone());
 			fresh.workspace = Some(PathBuf::from(workspace));
 			fresh.session_file = session_file.map(PathBuf::from);

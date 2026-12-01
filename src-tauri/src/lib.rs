@@ -1,3 +1,4 @@
+mod automations;
 mod extras;
 mod pi;
 mod pi_session;
@@ -397,6 +398,9 @@ pub fn run() {
 			// node_modules tree (minutes), which must not surface as a
 			// timed-out ping when the user opens Settings.
 			sidecar::start_warmup(app.handle().clone());
+			// Scheduled automations: fix interrupted records from the last
+			// session, apply missed policies, then keep the wakeup loop going.
+			automations::start_scheduler(app.handle().clone());
 			// Delayed background update check (GitHub Releases, cache-throttled):
 			// emits `update://available` when a newer release exists.
 			update::spawn_startup_check(app.handle().clone());

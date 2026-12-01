@@ -12,7 +12,12 @@ import {
 	SparkleIcon,
 	WrenchIcon,
 } from "../icons";
-import type { PiArchivedSession, UpdateInfo } from "../pi";
+import type {
+	PiArchivedSession,
+	UpdateInfo,
+	UpdateInstallResult,
+	UpdateProgress,
+} from "../pi";
 import type { AppSettings } from "../settings";
 import { UsageStats } from "./UsageStats";
 import { Button } from "./motion/button";
@@ -65,7 +70,12 @@ export function SettingsPanel({
 	initialPage,
 	updateInfo,
 	checkingUpdates,
+	updateProgress,
+	updateInstallResult,
+	updateError,
 	onCheckUpdates,
+	onInstallUpdate,
+	onCancelUpdate,
 }: {
 	t: MessageCatalog;
 	settings: AppSettings;
@@ -99,7 +109,12 @@ export function SettingsPanel({
 	/** Latest known update state, owned by the host. */
 	updateInfo?: UpdateInfo | null;
 	checkingUpdates?: boolean;
+	updateProgress?: UpdateProgress | null;
+	updateInstallResult?: UpdateInstallResult | null;
+	updateError?: string | null;
 	onCheckUpdates?: () => void;
+	onInstallUpdate?: () => void;
+	onCancelUpdate?: () => void;
 }) {
 	const [page, setPage] = useState<SettingsPage>(initialPage ?? "general");
 	const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -268,7 +283,12 @@ export function SettingsPanel({
 							onOpenSessionDir={onOpenSessionDir}
 							updateInfo={updateInfo}
 							checkingUpdates={checkingUpdates}
+							updateProgress={updateProgress}
+							updateInstallResult={updateInstallResult}
+							updateError={updateError}
 							onCheckUpdates={onCheckUpdates}
+							onInstallUpdate={onInstallUpdate}
+							onCancelUpdate={onCancelUpdate}
 							onNotify={notify}
 							onNotifyError={notifyError}
 						/>
