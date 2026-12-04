@@ -598,6 +598,13 @@ export async function createSessionController(sdk, options, callbacks) {
 				{ method: "input", title, placeholder, timeout: opts?.timeout },
 				(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
 			),
+		// Structured confirm for the tau_create_automation tool. The GUI
+		// validates the draft and answers with `{ confirmed: true, … }`,
+		// `{ confirmed: false, error }` (rejected before any dialog), or
+		// `{ cancelled }`. Like confirm there is no timeout: it only unwinds
+		// when the user answers or the controller is disposed.
+		createAutomation: (draft) =>
+			createDialogPromise(undefined, { cancelled: true }, { method: "create_automation", draft }, (r) => r),
 		notify(message, type) {
 			safeEmit({
 				type: "extension_ui_request",

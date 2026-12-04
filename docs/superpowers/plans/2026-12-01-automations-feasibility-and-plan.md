@@ -31,7 +31,7 @@
 | 入口 | 侧边栏「新建任务」下方（与参考图一致），打开自动化面板：列表、新建/编辑、运行历史 |
 | 结果呈现 | 自动化会话出现在所属项目的会话列表里，带自动化角标；运行中的不可打开 |
 
-不在本次范围：插件市场、用自然语言/让 agent 创建自动化、云端同步、闲时任务。
+不在本次范围：插件市场、用自然语言/让 agent 创建自动化（后者已于 2026-12-04 追加实现，见 5.8）、云端同步、闲时任务。
 
 ---
 
@@ -88,7 +88,7 @@
 | --- | --- |
 | **结构化（推荐首版）** | 每隔 N 分钟 / 每天 HH:mm / 每周几 HH:mm / 指定时刻一次。界面是选择器，不需要用户懂 cron；计算简单可单测 |
 | cron 表达式 | 表达力强，但要引入 `cron` crate、用户要会写、错误信息难友好；留作后续「高级」选项 |
-| 自然语言 | 需要一次模型调用来解析；不在本次范围 |
+| 自然语言 | 面板侧不在本次范围；会话侧由当前模型把「每天早上 9 点」解析成结构化 schedule（见 5.8） |
 
 ### 4.4 无人值守的权限
 
@@ -224,6 +224,16 @@ pub(crate) enum DaemonRoute {
 | `automation_stop(run_id)` | 停止运行中的任务 |
 
 事件：`automation://changed`（列表变化）、`automation://run`（单次运行状态），广播到所有窗口。
+
+### 5.8 由会话中的 agent 创建（2026-12-04 追加）
+
+用户在任务会话里说「把刚才这套流程加到自动化」时，由 agent 调工具完成，不用再去面板手填：
+
+- **工具** `tau_create_automation`（`tau-extension.mjs`）：参数为 `title` / `prompt` / `schedule`（扁平：`kind` + 对应字段，`once` 可用 `atLocal: "YYYY-MM-DD HH:mm"`）加可选的 `project`、`permissionMode`、`timeoutMin`。工具描述强制 `prompt` 自包含——自动化跑在看不到当前对话的新会话里。
+- **确认桥** `ctx.ui.createAutomation(draft)`（`session-controller.mjs`）：作为 `extension_ui_request { method: "create_automation", draft }` 送到前端，没有超时，由用户的应答结束；应答原样返回给工具。
+- **校验** `agentDraftToInput`（`src/lib/automations.ts`）：模型给的东西按不可信输入对待。名称 / 提示词 / 频率沿用后端同一套规则；权限只认显式的 `fullAccess`，其余一律只读；项目只接受 Tau 已知的目录或当前会话自己的目录；模型、运行次数上限、错过策略不开放，取默认值。校验不过直接回错误码（附当前本地时间或可用项目列表），不弹窗，模型可自行改正。
+- **落库**：`AutomationConfirmDialog` 完整展示配置（提示词全文；完全访问时带无人值守警告），用户确认后前端调用现有的 `automation_upsert`——与面板共用一条写入路径，Rust 侧无改动。
+- **无人值守防线不变**：自动化运行时 `extension_ui_request` 一律被 `runner.rs` 自动取消，所以自动化的会话不能再生成的自动化。
 
 ---
 

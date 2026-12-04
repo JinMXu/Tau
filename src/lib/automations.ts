@@ -1,4 +1,5 @@
 import type { Language, MessageCatalog } from "../i18n";
+import { isNoProjectPath } from "./no-project";
 import { sessionPathKey } from "../platform";
 import type {
 	Automation,
@@ -202,6 +203,8 @@ export function upsertErrorMessage(error: string, t: MessageCatalog): string {
 			return t.automations.promptRequired;
 		case "invalidInterval":
 			return t.automations.invalidInterval;
+		case "invalidSchedule":
+			return t.automations.invalidSchedule;
 		case "invalidTime":
 			return t.automations.invalidTime;
 		case "invalidWeekday":
@@ -212,6 +215,8 @@ export function upsertErrorMessage(error: string, t: MessageCatalog): string {
 			return t.automations.invalidTimeout;
 		case "onceInPast":
 			return t.automations.onceInPast;
+		case "unknownProject":
+			return t.automations.unknownProject;
 		case "maxRunsReached":
 			return t.automations.maxRunsReached;
 		case "automationAlreadyRunning":
@@ -257,4 +262,164 @@ export function validateInput(
 			break;
 	}
 	return null;
+}
+
+// ---------------------------------------------------------------------------
+// Agent-proposed automations (`tau_create_automation` tool)
+// ---------------------------------------------------------------------------
+
+/**
+ * Outcome of checking the agent's draft. The error form carries what the
+ * model needs to correct itself: the local clock for a past one-time slot,
+ * and the known folders for an unknown project.
+ */
+export type AgentDraftResult =
+	{ input: AutomationInput } | { error: string; nowLocal?: string; availableProjects?: string[] };
+
+/** Upper bound the backend enforces on an interval (30 days in minutes). */
+const MAX_INTERVAL_MINUTES = 60 * 24 * 30;
+const TITLE_MAX_CHARS = 80;
+const PROMPT_MAX_BYTES = 30_000;
+const LOCAL_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A positive integer, as the tool schema promises for counts. */
+function isCount(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/** Strict 24h HH:mm — mirrors the backend's `parse_hhmm`. */
+function isHhMm(value: string): boolean {
+	const match = /^(\d{2}):(\d{2})$/.exec(value);
+	return match !== null && Number(match[1]) <= 23 && Number(match[2]) <= 59;
+}
+
+/** Local wall-clock "YYYY-MM-DD HH:mm", the form the tool reports back. */
+function formatLocalTime(ms: number): string {
+	const d = new Date(ms);
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Parse "YYYY-MM-DD HH:mm" (T separator and seconds allowed) as local time. */
+function parseLocalTime(value: string): number | null {
+	const match = LOCAL_TIME_RE.exec(value.trim());
+	if (!match) return null;
+	const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
+	const date = new Date(year, month - 1, day, hour, minute, Number(match[6] ?? 0));
+	// Date rolls out-of-range fields over instead of rejecting them
+	// (month 13, day 32), so round-trip the fields.
+	if (
+		date.getFullYear() !== year ||
+		date.getMonth() !== month - 1 ||
+		date.getDate() !== day ||
+		date.getHours() !== hour ||
+		date.getMinutes() !== minute
+	) {
+		return null;
+	}
+	return date.getTime();
+}
+
+function agentSchedule(
+	raw: unknown,
+	nowMs: number,
+): { schedule: AutomationSchedule } | { error: string; nowLocal?: string } {
+	const record = isRecord(raw) ? raw : {};
+	const at = typeof record.at === "string" ? record.at.trim() : "";
+	switch (record.kind) {
+		case "interval":
+			if (!isCount(record.everyMinutes) || record.everyMinutes > MAX_INTERVAL_MINUTES) {
+				return { error: "invalidInterval" };
+			}
+			return { schedule: { kind: "interval", everyMinutes: record.everyMinutes } };
+		case "daily":
+			if (!isHhMm(at)) return { error: "invalidTime" };
+			return { schedule: { kind: "daily", at } };
+		case "weekly":
+			if (!isCount(record.weekday) || record.weekday > 7) return { error: "invalidWeekday" };
+			if (!isHhMm(at)) return { error: "invalidTime" };
+			return { schedule: { kind: "weekly", weekday: record.weekday, at } };
+		case "once": {
+			const atMs = isCount(record.atMs)
+				? record.atMs
+				: typeof record.atLocal === "string"
+					? parseLocalTime(record.atLocal)
+					: null;
+			if (atMs === null) return { error: "invalidTime" };
+			if (atMs <= nowMs) return { error: "onceInPast", nowLocal: formatLocalTime(nowMs) };
+			return { schedule: { kind: "once", atMs } };
+		}
+		default:
+			return { error: "invalidSchedule" };
+	}
+}
+
+/**
+ * Check the draft the agent's `tau_create_automation` tool sent and turn it
+ * into an `AutomationInput`. Everything in it came out of a model, so it is
+ * treated as untrusted: defaults are chosen here rather than inherited
+ * (read-only permission, no model override, skip missed slots), and a
+ * project is only accepted when Tau already knows the folder or it is the
+ * asking session's own workspace.
+ */
+export function agentDraftToInput(
+	draft: unknown,
+	options: {
+		knownProjects: readonly string[];
+		/** Workspace of the session that asked; always an accepted project. */
+		sessionWorkspace?: string | null;
+		nowMs?: number;
+	},
+): AgentDraftResult {
+	const record = isRecord(draft) ? draft : {};
+	const nowMs = options.nowMs ?? Date.now();
+
+	const title = typeof record.title === "string" ? record.title.trim() : "";
+	const prompt = typeof record.prompt === "string" ? record.prompt.trim() : "";
+	if (!title || [...title].length > TITLE_MAX_CHARS) return { error: "invalidTitle" };
+	if (!prompt || new TextEncoder().encode(prompt).length > PROMPT_MAX_BYTES) {
+		return { error: "invalidPrompt" };
+	}
+
+	const schedule = agentSchedule(record.schedule, nowMs);
+	if ("error" in schedule) return schedule;
+
+	let project: string | null = null;
+	const requested = typeof record.project === "string" ? record.project.trim() : "";
+	if (requested && !isNoProjectPath(requested)) {
+		const isRequested = (path: string) => sessionPathKey(path) === sessionPathKey(requested);
+		const known = options.knownProjects.find(isRequested) ?? null;
+		const own =
+			options.sessionWorkspace &&
+			!isNoProjectPath(options.sessionWorkspace) &&
+			isRequested(options.sessionWorkspace)
+				? options.sessionWorkspace
+				: null;
+		if (!known && !own) {
+			return { error: "unknownProject", availableProjects: [...options.knownProjects] };
+		}
+		project = known ?? own;
+	}
+
+	const rawTimeout = record.timeoutMin;
+	const timeoutMin = rawTimeout == null ? 30 : rawTimeout;
+	if (!isCount(timeoutMin) || timeoutMin > 240) return { error: "invalidTimeout" };
+
+	return {
+		input: {
+			id: null,
+			title,
+			prompt,
+			project,
+			schedule: schedule.schedule,
+			permissionMode: record.permissionMode === "fullAccess" ? "fullAccess" : "readOnly",
+			model: null,
+			timeoutMin,
+			maxRuns: null,
+			missed: "skip",
+		},
+	};
 }

@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { MessageCatalog } from "../i18n";
+import type { AutomationInput } from "../pi";
 import { Modal } from "./Modal";
 import { Button } from "./motion/button";
 import { Input } from "./motion/input";
 
 export interface ExtensionRequest {
 	id: string;
-	method: "select" | "confirm" | "input" | "editor";
+	/** `create_automation` is answered by AutomationConfirmDialog, not this one. */
+	method: "select" | "confirm" | "input" | "editor" | "create_automation";
 	title?: string;
 	message?: string;
 	options?: string[];
 	placeholder?: string;
 	prefill?: string;
+	/** Validated draft for `create_automation` (see agentDraftToInput). */
+	draft?: AutomationInput;
 }
 
 const INPUT_CLS = {
