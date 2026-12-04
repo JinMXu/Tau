@@ -7,9 +7,12 @@
 
 :root {
 	--font-sans:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei",
-		sans-serif;
-	--font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Liberation Mono", monospace;
+		"OpenMono", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC",
+		"Microsoft YaHei", sans-serif;
+	--font-mono:
+		"OpenMono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Liberation Mono",
+		"PingFang SC", "Microsoft YaHei", monospace;
+	--ms-font-mono: var(--font-mono);
 	--radius: 14px;
 	--titlebar-h: 46px;
 	--chat-max-width: 760px;
@@ -123,8 +126,8 @@
 	--dsh-err: var(--err);
 	--dsh-warn: var(--warn);
 	--dsh-font-code:
-		"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier,
-		"PingFang SC", "Microsoft YaHei", monospace;
+		"OpenMono", "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo,
+		Courier, "PingFang SC", "Microsoft YaHei", monospace;
 	/* markdown typography — harmonized close to user/composer body size
 	 * (~14.5px @ 14px base) and expressed in em so font-size settings scale
 	 * headings, inline code, tables, and prose proportionally. */

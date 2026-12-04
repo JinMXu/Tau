@@ -88,6 +88,11 @@ export interface CommandPaletteProps {
   recent?: boolean | string;
   /** How many recent commands to keep. Default: 5 */
   recentLimit?: number;
+  /**
+   * Row between the search field and the list — category tabs, filter
+   * chips. Rendered above the scrolling list, so it never scrolls away.
+   */
+  paletteHeader?: ReactNode;
   /** Classes for the dialog panel. */
   className?: string;
 }
@@ -152,6 +157,7 @@ export function CommandPalette({
   labels,
   recent = false,
   recentLimit = 5,
+  paletteHeader,
   className,
 }: CommandPaletteProps) {
   const t = useMessages("commandPalette", commandPaletteMessages, labels);
@@ -468,6 +474,9 @@ export function CommandPalette({
                     )}
                   />
                 </div>
+                {paletteHeader ? (
+                  <div className="shrink-0 border-b border-border px-3 py-2">{paletteHeader}</div>
+                ) : null}
                 <div
                   ref={listRef}
                   id={`${uid}-list`}

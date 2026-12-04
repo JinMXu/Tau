@@ -5,8 +5,10 @@ import {
 	CalendarClock,
 	ChevronsDownUp,
 	ChevronsUpDown,
+	Funnel,
 	MessageSquare,
 	Pencil,
+	Search,
 } from "lucide-react";
 import type { PiSessionInfo } from "../pi";
 import type { MessageCatalog } from "../i18n";
@@ -15,6 +17,7 @@ import {
 	PROJECTS_SECTION_KEY,
 	TASKS_KEY,
 	type SidebarProjectGroup,
+	type SidebarView,
 } from "../lib/sidebar-groups";
 import {
 	AnimatedSidebarContent,
@@ -22,11 +25,19 @@ import {
 	AnimatedSidebarGroup,
 	AnimatedSidebarGroupContent,
 	AnimatedSidebarGroupLabel,
+	AnimatedSidebarHeader,
 	AnimatedSidebarMenu,
 	AnimatedSidebarMenuButton,
 	AnimatedSidebarMenuItem,
 	AnimatedSidebarTrigger,
 } from "./motion/animated-sidebar";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuTrigger,
+} from "./motion/dropdown-menu";
 import { Loader } from "./motion/loader";
 import { Tooltip } from "./motion/tooltip";
 import {
@@ -48,17 +59,27 @@ import {
 	PanelLeftCloseIcon,
 	PinIcon,
 	PlusIcon,
-	SearchIcon,
 	SettingsIcon,
 	TrashIcon,
 } from "../icons";
 import { MOD_KEY, MOD_KEY_SEP, isMac, sameSessionPath } from "../platform";
 import { useProjectLabeler } from "../stores/project-store";
 import { getAutomationBadge, type AutomationBadge } from "../lib/automations";
+import { STORAGE_KEYS } from "../app-constants";
+import { usePersistedState } from "../hooks/use-persisted-state";
 import { cn } from "@/lib/utils";
 
 const PROJECT_PREFIX = "project:";
 const SESSION_PREFIX = "session:";
+
+/** Legacy-safety for the persisted 筛选视图 value: junk (or the removed
+    "groups" view) falls back to 按项目. */
+const VIEW_VALUES: SidebarView[] = ["projects", "recent"];
+const viewCodec = {
+	serialize: (value: SidebarView) => value,
+	deserialize: (raw: string): SidebarView =>
+		VIEW_VALUES.includes(raw as SidebarView) ? (raw as SidebarView) : "projects",
+};
 
 function projectResourceId(key: string) {
 	return `${PROJECT_PREFIX}${key}`;
@@ -86,8 +107,24 @@ function timeAgo(ms: number, lang: "zh" | "en"): string {
 	});
 }
 
-function aiSidebarLabels(lang: "zh" | "en", t: MessageCatalog): Partial<AISidebarMessages> {
-	if (lang === "zh") {
+/** 最近更新 bucket heading. */
+function bucketLabel(
+	key: "today" | "yesterday" | "last7Days" | "earlier",
+	t: MessageCatalog,
+): string {
+	switch (key) {
+		case "today":
+			return t.sidebar.recentToday;
+		case "yesterday":
+			return t.sidebar.recentYesterday;
+		case "last7Days":
+			return t.sidebar.recentLast7Days;
+		case "earlier":
+			return t.sidebar.recentEarlier;
+	}
+}
+
+function aiSidebarLabels(lang: "zh" | "en", t: MessageCatalog): Partial<AISidebarMessages> {	if (lang === "zh") {
 		return {
 			label: t.sidebar.projects,
 			rename: t.chat.rename,
@@ -215,9 +252,16 @@ export const Sidebar = memo(function Sidebar({
 	const pinnedProjectSet = useMemo(() => new Set(pinnedProjects), [pinnedProjects]);
 	const labelFor = useProjectLabeler(t);
 
+	// 筛选视图: how the task list organizes sessions. Persisted.
+	const [view, setView] = usePersistedState<SidebarView>(
+		STORAGE_KEYS.sidebarView,
+		"projects",
+		viewCodec,
+	);
+
 	const sections = useMemo(
-		() => buildSidebarSections(sessions, pinnedSessions, pinnedProjects),
-		[sessions, pinnedSessions, pinnedProjects],
+		() => buildSidebarSections(sessions, pinnedSessions, pinnedProjects, { view }),
+		[sessions, pinnedSessions, pinnedProjects, view],
 	);
 
 	const orderedList = useCallback(
@@ -344,6 +388,8 @@ export const Sidebar = memo(function Sidebar({
 		() => sections.taskSessions.map(sessionTreeItem),
 		[sections, sessionTreeItem],
 	);
+
+	const recentBuckets = sections.recentBuckets;
 
 	const tasksExpanded = expandedProjects.has(TASKS_KEY);
 	const projectsExpanded = expandedProjects.has(PROJECTS_SECTION_KEY);
@@ -731,9 +777,14 @@ export const Sidebar = memo(function Sidebar({
 
 			{binError && <div className="bin-error">{binError}</div>}
 
-			<AnimatedSidebarContent>
-				<AnimatedSidebarGroup>
-					<AnimatedSidebarMenu>
+			{/* Primary actions sit outside the scroller: the lists below can be
+			    long enough to push them off-screen, but these must always be
+			    reachable. Compact spacing per the ZCode reference: a tight menu
+			    with the same content inset as the rows below, a divider under
+			    the group, then the 任务列表 heading line. */}
+			<AnimatedSidebarHeader className="gap-0 px-2 pb-0 pt-1">
+				<AnimatedSidebarGroup className="py-1">
+					<AnimatedSidebarMenu className="gap-0">
 						<AnimatedSidebarMenuItem>
 							<AnimatedSidebarMenuButton
 								icon={<PlusIcon size={15} />}
@@ -757,33 +808,86 @@ export const Sidebar = memo(function Sidebar({
 								{t.sidebar.automations}
 							</AnimatedSidebarMenuButton>
 						</AnimatedSidebarMenuItem>
-						<AnimatedSidebarMenuItem>
-							<AnimatedSidebarMenuButton
-								icon={<SearchIcon size={15} />}
-								badge={
-									<kbd className="sidebar-kbd">
-										{MOD_KEY}
-										{MOD_KEY_SEP}K
-									</kbd>
-								}
-								onSelect={onOpenSearch}
-							>
-								{t.app.search}
-							</AnimatedSidebarMenuButton>
-						</AnimatedSidebarMenuItem>
 					</AnimatedSidebarMenu>
 				</AnimatedSidebarGroup>
+			</AnimatedSidebarHeader>
 
-				{pinnedTreeItems.length > 0 && (
-					<AnimatedSidebarGroup>
-						<AnimatedSidebarGroupLabel>
-							<span>{t.sidebar.pinnedSection}</span>
-						</AnimatedSidebarGroupLabel>
-						<AnimatedSidebarGroupContent>
-							{renderTree(pinnedTreeItems, t.sidebar.pinnedSection)}
-						</AnimatedSidebarGroupContent>
-					</AnimatedSidebarGroup>
-				)}
+			<AnimatedSidebarContent>
+				{/* 任务列表 heading with search + filter-view actions (ZCode
+				    style). Kept at the top of the scroller so long lists push
+				    it away the same way the section labels do. */}
+				<div className="sidebar-list-title">
+					<span>{t.sidebar.listTitle}</span>
+					<span className="sidebar-list-title-actions">
+						<Tooltip content={`${t.app.search} (${MOD_KEY}${MOD_KEY_SEP}K)`} side="bottom">
+							<button
+								type="button"
+								className="icon-btn"
+								onClick={onOpenSearch}
+								aria-label={t.app.search}
+							>
+								<Search size={14} />
+							</button>
+						</Tooltip>
+						<DropdownMenu>
+							{/* Tooltip outside, Trigger inside: the Trigger clones its
+							    single child to attach the menu wiring, and that child
+							    must be the real focusable element, not a Tooltip. */}
+							<Tooltip content={t.sidebar.filterView} side="bottom">
+								<DropdownMenuTrigger>
+									<button
+										type="button"
+										className="icon-btn"
+										aria-label={t.sidebar.filterView}
+									>
+										<Funnel size={14} />
+									</button>
+								</DropdownMenuTrigger>
+							</Tooltip>
+							<DropdownMenuContent align="end" className="min-w-36">
+								<DropdownMenuRadioGroup
+									value={view}
+									onValueChange={(v) => setView(v as SidebarView)}
+								>
+									<DropdownMenuRadioItem value="projects">
+										{t.sidebar.viewByProject}
+									</DropdownMenuRadioItem>
+									<DropdownMenuRadioItem value="recent">
+										{t.sidebar.viewRecent}
+									</DropdownMenuRadioItem>
+								</DropdownMenuRadioGroup>
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</span>
+				</div>
+
+				{view === "recent" ? (
+					// 最近更新: flat buckets, pinned state not specially treated.
+					recentBuckets.map((bucket, i) => (
+						<AnimatedSidebarGroup key={bucket.key}>
+							<AnimatedSidebarGroupLabel>
+								<span>{bucketLabel(bucket.key, t)}</span>
+							</AnimatedSidebarGroupLabel>
+							<AnimatedSidebarGroupContent>
+								{renderTree(
+									bucket.sessions.map(sessionTreeItem),
+									`recent-${bucket.key}-${i}`,
+								)}
+							</AnimatedSidebarGroupContent>
+						</AnimatedSidebarGroup>
+					))
+				) : (
+					<>
+						{pinnedTreeItems.length > 0 && (
+							<AnimatedSidebarGroup>
+								<AnimatedSidebarGroupLabel>
+									<span>{t.sidebar.pinnedSection}</span>
+								</AnimatedSidebarGroupLabel>
+								<AnimatedSidebarGroupContent>
+									{renderTree(pinnedTreeItems, t.sidebar.pinnedSection)}
+								</AnimatedSidebarGroupContent>
+							</AnimatedSidebarGroup>
+						)}
 
 				<AnimatedSidebarGroup>
 					<AnimatedSidebarGroupLabel className="group/sect flex items-center justify-between">
@@ -888,6 +992,8 @@ export const Sidebar = memo(function Sidebar({
 							{tasksExpanded && renderTree(taskTreeItems, t.sidebar.tasksSection)}
 						</AnimatedSidebarGroupContent>
 					</AnimatedSidebarGroup>
+				)}
+					</>
 				)}
 			</AnimatedSidebarContent>
 

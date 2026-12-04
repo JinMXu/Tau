@@ -28,6 +28,8 @@ export const STORAGE_KEYS = {
 	pinnedProjects: "pi-gui.pinnedProjects.v1",
 	/** Version tag the user dismissed from the home update banner. */
 	dismissedUpdateVersion: "pi-gui.dismissedUpdateVersion.v1",
+	/** Task-list filter view (筛选视图): projects | groups | recent. */
+	sidebarView: "pi-gui.sidebarView.v1",
 } as const;
 
 /**

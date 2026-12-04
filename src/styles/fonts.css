@@ -1,0 +1,55 @@
+/* OpenMono v1.001 (SIL OFL 1.1) — https://github.com/anomalyco/openmono */
+
+@font-face {
+	font-family: "OpenMono";
+	src: url("../assets/fonts/openmono/OpenMono-Regular.woff2") format("woff2");
+	font-weight: 400;
+	font-stretch: 100%;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "OpenMono";
+	src: url("../assets/fonts/openmono/OpenMono-Italic.woff2") format("woff2");
+	font-weight: 400;
+	font-stretch: 100%;
+	font-style: italic;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "OpenMono";
+	src: url("../assets/fonts/openmono/OpenMono-Medium.woff2") format("woff2");
+	font-weight: 500;
+	font-stretch: 100%;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "OpenMono";
+	src: url("../assets/fonts/openmono/OpenMono-SemiBold.woff2") format("woff2");
+	font-weight: 600;
+	font-stretch: 100%;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "OpenMono";
+	src: url("../assets/fonts/openmono/OpenMono-Bold.woff2") format("woff2");
+	font-weight: 700;
+	font-stretch: 100%;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "OpenMono";
+	src: url("../assets/fonts/openmono/OpenMono-BoldItalic.woff2") format("woff2");
+	font-weight: 700;
+	font-stretch: 100%;
+	font-style: italic;
+	font-display: swap;
+}

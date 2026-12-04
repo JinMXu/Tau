@@ -1001,3 +1001,34 @@
 	background: color-mix(in srgb, var(--text-1) 2.5%, transparent);
 	padding: 10px 12px;
 }
+
+/* ---- search palette category tabs (全部/操作/任务) ---- */
+.palette-tabs {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.palette-tab {
+	display: inline-flex;
+	align-items: center;
+	height: 26px;
+	padding: 0 10px;
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--app-muted);
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.palette-tab:hover {
+	background: var(--hover);
+	color: var(--app-fg);
+}
+
+.palette-tab.on {
+	background: var(--app-fg);
+	color: var(--app-bg);
+}

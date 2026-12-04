@@ -72,6 +72,7 @@ import { ShareDialog } from "./components/ShareDialog";
 import { LlamaDialog } from "./components/LlamaDialog";
 import { CreateProjectDialog } from "./components/CreateProjectDialog";
 import { AutomationsPanel } from "./components/AutomationsPanel";
+import { AutomationConfirmDialog } from "./components/AutomationConfirmDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
 import type { ModelEntry } from "./components/Composer";
 // Tailwind entry: layered tailwind + preflight + App.css + shadcn token
@@ -82,8 +83,14 @@ import { RESPONSE_TIMEOUTS, STORAGE_KEYS } from "./app-constants";
 import { isNoProjectPath, loadNoProjectDir, noProjectDirCached } from "./lib/no-project";
 import { collectProjectWorkspaces } from "./lib/projects";
 import { PROJECTS_SECTION_KEY, TASKS_KEY } from "./lib/sidebar-groups";
-import { buildBadgeMap, getAutomationBadge, type AutomationBadge } from "./lib/automations";
-import { automationsList } from "./pi";
+import {
+	agentDraftToInput,
+	buildBadgeMap,
+	getAutomationBadge,
+	upsertErrorMessage,
+	type AutomationBadge,
+} from "./lib/automations";
+import { automationsList, automationUpsert, type AutomationInput } from "./pi";
 import { projectDisplayName, setProjectName } from "./stores/project-store";
 import { keepStreamedText } from "./session-merge";
 import { flagCodec, stringSetCodec, usePersistedState } from "./hooks/use-persisted-state";
@@ -967,7 +974,8 @@ export default function App() {
 					method === "select" ||
 					method === "confirm" ||
 					method === "input" ||
-					method === "editor"
+					method === "editor" ||
+					method === "create_automation"
 				) {
 					// Extension dialogs are per-channel: a newer request on the
 					// SAME channel overwrites the pending one (explicitly cancel
@@ -975,6 +983,37 @@ export default function App() {
 					// from background channels are parked on their entry and
 					// shown when the user switches back to that session.
 					const entry = channelsRef.current.get(chan) ?? null;
+					// An agent-proposed automation is checked before it can
+					// reach a dialog. A rejected draft is answered right away
+					// with the reason, so the model can correct it.
+					let automation: AutomationInput | undefined;
+					if (method === "create_automation") {
+						const checked = agentDraftToInput(event.draft, {
+							knownProjects: collectProjectWorkspaces(
+								recentWorkspacesRef.current,
+								sessionsRef.current,
+								noProjectDirCached(),
+							),
+							sessionWorkspace: entry?.workspace,
+						});
+						if ("error" in checked) {
+							toast(upsertErrorMessage(checked.error, tRef.current));
+							void send(
+								{
+									type: "extension_ui_response",
+									id: String(event.id),
+									confirmed: false,
+									error: checked.error,
+									nowLocal: checked.nowLocal,
+									availableProjects: checked.availableProjects,
+								},
+								undefined,
+								chan,
+							).catch(() => {});
+							return;
+						}
+						automation = checked.input;
+					}
 					const previous = entry?.pendingExtension ?? null;
 					if (previous) {
 						const payload =
@@ -997,6 +1036,7 @@ export default function App() {
 						options: (event.options as string[] | undefined) ?? [],
 						placeholder: event.placeholder as string | undefined,
 						prefill: event.prefill as string | undefined,
+						draft: automation,
 					};
 					if (entry) entry.pendingExtension = next;
 					if (isCurrent) {
@@ -3116,6 +3156,23 @@ useEffect(() => {
 		[],
 	);
 
+	// Writes an automation the agent proposed, once the user confirms the
+	// dialog. Same command as the Automations panel, so validation and the
+	// `automation://changed` event stay in one place.
+	const createAutomationFromAgent = useCallback(
+		async (input: AutomationInput): Promise<Record<string, unknown>> => {
+			try {
+				const automation = await automationUpsert(input);
+				toast(t.automations.agentCreated.replace("{title}", automation.title));
+				return { confirmed: true, automationId: automation.id, title: automation.title };
+			} catch (e) {
+				toast(upsertErrorMessage(String(e), t));
+				return { confirmed: false, error: String(e) };
+			}
+		},
+		[toast, t],
+	);
+
 	const handleForkFromMessage = useCallback(
 		async (entryId: string) => {
 			try {
@@ -3790,9 +3847,31 @@ useEffect(() => {
 				open={searchOpen}
 				onClose={() => setSearchOpen(false)}
 				onSelect={handleSearchSelect}
+				sessions={sidebarSessions}
+				onNewTask={handleNewTask}
+				onOpenSettings={openSettings}
+				onToggleSidebar={toggleSidebar}
+				onOpenAutomations={openAutomations}
+				onOpenArchived={() => openSettings("archived")}
+				onOpenWorkspace={() => void pickWorkspace()}
 			/>
 
-			<ExtensionDialog request={extensionRequest} onRespond={handleExtensionRespond} t={t} />
+			{extensionRequest?.method === "create_automation" && extensionRequest.draft ? (
+				<AutomationConfirmDialog
+					key={extensionRequest.id}
+					id={extensionRequest.id}
+					input={extensionRequest.draft}
+					onConfirm={createAutomationFromAgent}
+					onRespond={handleExtensionRespond}
+					t={t}
+				/>
+			) : (
+				<ExtensionDialog
+					request={extensionRequest}
+					onRespond={handleExtensionRespond}
+					t={t}
+				/>
+			)}
 
 			{confirmState && (
 				<ConfirmDialog state={confirmState} t={t} onClose={() => setConfirmState(null)} />

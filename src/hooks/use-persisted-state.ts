@@ -77,3 +77,9 @@ export const flagCodec = {
 	serialize: (value: boolean) => (value ? "1" : "0"),
 	deserialize: (raw: string) => raw === "1",
 };
+
+/** Serializer pair for a plain string persisted verbatim. */
+export const stringCodec = {
+	serialize: (value: string) => value,
+	deserialize: (raw: string) => raw,
+};

@@ -29,7 +29,7 @@ class ErrorBoundary extends React.Component<
 						justifyContent: "center",
 						height: "100vh",
 						gap: 12,
-						fontFamily: "system-ui, sans-serif",
+						fontFamily: 'var(--font-sans, "OpenMono", system-ui, sans-serif)',
 						color: "var(--text-1, #23211e)",
 						background: "var(--app-bg, #f6f4f1)",
 					}}

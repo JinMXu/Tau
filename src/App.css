@@ -4,6 +4,7 @@
  * inherits `layer(app)` automatically.
  * ------------------------------------------------------------------------- */
 
+@import "./styles/fonts.css";
 @import "./styles/tokens.css";
 @import "./styles/sidebar.css";
 @import "./styles/chat.css";

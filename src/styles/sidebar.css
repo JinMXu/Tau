@@ -93,6 +93,38 @@
 	text-align: center;
 }
 
+/* 任务列表 heading row (search + filter-view actions). Normal-case 13px per
+   the ZCode reference — a quiet divider under the top actions rather than an
+   uppercase micro-label. Its text left-aligns with the section labels below
+   (group px-1 + label px-2 = 8px inset at the same content edge). */
+.sidebar-list-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: 32px;
+	margin: var(--sp-2) 2px var(--sp-1) 0;
+	/* Content edge is px-2 (8px); +4px lines the text up with the section
+	   labels (label px-2 inside group px-1 at the same edge). */
+	padding: 0 8px 0 12px;
+	font-size: var(--fs-sm);
+	font-weight: 500;
+	color: var(--sidebar-muted);
+	user-select: none;
+}
+
+.sidebar-list-title-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+}
+
+/* Slightly smaller inside the 32px row so the pair reads as part of the
+   label line rather than a toolbar of its own. */
+.sidebar-list-title-actions .icon-btn {
+	width: 24px;
+	height: 24px;
+}
+
 /* Shortcut hints inside the beUI menu buttons (new task / search / settings) */
 .sidebar-kbd {
 	font-family: var(--font-mono);

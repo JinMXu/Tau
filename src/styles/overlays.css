@@ -20,6 +20,11 @@
 	padding: 20px 22px;
 }
 
+/* Agent-proposed automation: the full prompt has to stay readable. */
+.extension-dialog.automation-confirm-dialog {
+	width: min(560px, calc(100vw - 40px));
+}
+
 .extension-dialog h3 {
 	margin: 0 0 var(--sp-3);
 	font-size: var(--fs-md);
