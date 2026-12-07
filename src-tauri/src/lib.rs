@@ -215,15 +215,16 @@ fn watch_fullscreen_transitions(win: &tauri::WebviewWindow, app: &tauri::AppHand
 
 	// Keep the observer tokens (and the retained NSWindow) alive for the
 	// whole app lifetime; NSNotificationCenter removes the observation as
-	// soon as the returned token is deallocated.
+	// soon as the returned token is deallocated. The notification names are
+	// extern statics, so reading them is itself an unsafe operation.
 	let will_enter: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		make_observer(NSWindowWillEnterFullScreenNotification, "will-enter");
+		unsafe { make_observer(NSWindowWillEnterFullScreenNotification, "will-enter") };
 	let did_enter: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		make_observer(NSWindowDidEnterFullScreenNotification, "enter");
+		unsafe { make_observer(NSWindowDidEnterFullScreenNotification, "enter") };
 	let will_exit: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		make_observer(NSWindowWillExitFullScreenNotification, "will-exit");
+		unsafe { make_observer(NSWindowWillExitFullScreenNotification, "will-exit") };
 	let did_exit: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		make_observer(NSWindowDidExitFullScreenNotification, "exit");
+		unsafe { make_observer(NSWindowDidExitFullScreenNotification, "exit") };
 	Box::leak(Box::new((
 		will_enter, did_enter, will_exit, did_exit, ns_window,
 	)));
