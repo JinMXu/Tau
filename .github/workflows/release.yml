@@ -92,6 +92,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # gh resolves `<owner>/<repo>` from the checkout's git remote; without
+      # this the job fails with "not a git repository".
+      - uses: actions/checkout@v5
       - name: Generate SHA256SUMS and publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
