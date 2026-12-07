@@ -578,6 +578,37 @@ export const Sidebar = memo(function Sidebar({
 
 	const labels = useMemo(() => aiSidebarLabels(lang, t), [lang, t]);
 
+	const renderResourceQuickAction = useCallback(
+		(item: SidebarResource) => {
+			const projectKey = projectById.get(item.id);
+			if (projectKey === undefined) return null;
+			return (
+				<Tooltip content={t.sidebar.newTaskInProject} side="top">
+					<button
+						type="button"
+						draggable={false}
+						tabIndex={-1}
+						aria-label={t.sidebar.newTaskInProject}
+						onClick={(event) => {
+							event.stopPropagation();
+							onNewTaskInProject(projectKey);
+						}}
+						onDoubleClick={(event) => event.stopPropagation()}
+						onKeyDown={(event) => {
+							if (event.key === "Enter" || event.key === " ") {
+								event.stopPropagation();
+							}
+						}}
+						className="pointer-events-auto grid size-6 shrink-0 place-items-center rounded-md text-sidebar-muted outline-none transition-colors hover:bg-foreground/10 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						<PlusIcon size={14} />
+					</button>
+				</Tooltip>
+			);
+		},
+		[projectById, onNewTaskInProject, t.sidebar.newTaskInProject],
+	);
+
 	const renderResourceMenu = useCallback(
 		(item: SidebarResource, controls: SidebarResourceMenuControls) => {
 			const run = (fn: () => void) => () => {
@@ -595,12 +626,6 @@ export const Sidebar = memo(function Sidebar({
 							onSelect={run(() => onToggleProjectPin(projectKey))}
 						>
 							{projectPinned ? t.sidebar.unpinProject : t.sidebar.pinProject}
-						</ResourceMenuAction>
-						<ResourceMenuAction
-							icon={PlusIcon}
-							onSelect={run(() => onNewTaskInProject(projectKey))}
-						>
-							{t.sidebar.newTaskInProject}
 						</ResourceMenuAction>
 						<ResourceMenuAction
 							icon={Pencil}
@@ -709,7 +734,6 @@ export const Sidebar = memo(function Sidebar({
 			pinnedSet,
 			pinnedProjectSet,
 			onToggleProjectPin,
-			onNewTaskInProject,
 			onRenameProject,
 			onRevealProject,
 			onDeleteProject,
@@ -733,6 +757,7 @@ export const Sidebar = memo(function Sidebar({
 			onRename={handleRenameResource}
 			renderIcon={renderResourceIcon}
 			renderMeta={renderResourceMeta}
+			renderQuickAction={renderResourceQuickAction}
 			renderMenu={renderResourceMenu}
 			animateLayout={false}
 			ariaLabel={ariaLabel}

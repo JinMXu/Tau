@@ -1,117 +1,213 @@
 <div align="center">
 
-<img src="public/logo.png" alt="Tau Logo" width="120" height="120" />
+<img src="public/logo.png" alt="Tau Logo" width="112" height="112" />
 
-# Tau（τ）
+# Tau (τ)
 
 **π 只画了半个圆，Tau 把它补成完整的桌面体验。**
 
-Tau（τ = 2π）是 [Pi Coding Agent](https://github.com/earendil-works/pi) 的极简桌面客户端，基于 **Tauri 2 + React 19** 构建。它用干净的原生窗口包裹 Pi，内置 Node 与 Pi SDK 运行时，提供多项目会话、工作区文件树与 Diff 联动、定时自动化、流式 Markdown 与持久化历史，让你在不离开代码库的情况下高效推进工作。
+[Pi Coding Agent](https://github.com/earendil-works/pi) 的极简跨平台桌面客户端 · **Tauri 2 + React 19 + Rust**  
+内置对应平台的 Node 与 Pi SDK 运行时，开箱即用。
 
-[![CI](https://github.com/JinMXu/Tau/actions/workflows/ci.yml/badge.svg)](https://github.com/JinMXu/Tau/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Tauri 2](https://img.shields.io/badge/Tauri-2-24c8db)](https://tauri.app)
-[![React 19](https://img.shields.io/badge/React-19-61dafb)](https://react.dev)
-[![Rust](https://img.shields.io/badge/Rust-1.85+-orange)](https://www.rust-lang.org)
+<p>
+  <a href="https://github.com/JinMXu/Tau/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JinMXu/Tau/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://github.com/JinMXu/Tau/releases"><img src="https://img.shields.io/badge/version-0.1.8-171717?style=flat-square" alt="Version 0.1.8" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License: MIT" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-525252?style=flat-square" alt="Platform: Windows | macOS" />
+  <a href="https://tauri.app"><img src="https://img.shields.io/badge/Tauri-2-24c8db?style=flat-square" alt="Tauri 2" /></a>
+  <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square" alt="React 19" /></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=flat-square" alt="Rust 1.85+" /></a>
+</p>
+
+<p>
+  <a href="#下载与安装">下载安装</a> ·
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#快捷键">快捷键</a> ·
+  <a href="#技术架构">技术架构</a> ·
+  <a href="#快速开始本地开发">本地开发</a> ·
+  <a href="#技术栈">技术栈</a> ·
+  <a href="#贡献与-license">贡献与协议</a>
+</p>
 
 </div>
 
 ---
 
-## 📦 下载与安装
-
-前往 [GitHub Releases](https://github.com/JinMXu/Tau/releases) 下载对应平台安装包：
-
-- **Windows x64**（NSIS 安装包）
-- **macOS Apple Silicon (arm64)** / **macOS Intel (x64)**（`.dmg`）
-
-Tau 已内置对应平台的 Node 与 Pi 运行时，**开箱即用，无需另行安装 Node.js 或 `pi` CLI**；应用内「设置 → 关于」也支持检查更新与直接安装新版本。
-
-> **macOS 提示**：当前发布的 macOS 包未配置 Apple Developer 签名，首次打开请右键应用选择「打开」，或在终端清除隔离属性后启动。
-
----
-
-## ✨ 功能特性
-
-### 💬 会话与项目
-
-- **项目化会话** — 每个会话绑定工作目录，切换项目时上下文跟随；侧边栏支持项目分区与 hover 行操作（在文件夹中显示、删除项目并归档其下全部会话）。
-- **标题生成与续接** — 自动从首条用户消息生成标题，支持重命名；选中已有会话即刻续接，历史消息即时回放（带 history 徽标），重启后自动恢复上次打开的会话。
-- **新建与多维分支** — 一键新建会话，支持从已有会话分支（`TAU_FORK_OF`）与自定义名称；任意用户消息 hover 出现分支按钮，可从该消息直接 fork 出新会话并切换。
-- **排序与移动** — 侧边栏会话支持拖拽重排并持久化顺序，也可一键移动到其他项目。
-- **任务列表筛选视图** — 侧边栏「任务列表」标题行支持按 **项目 / 最近更新** 切换组织方式：按项目保持置顶与项目分区；最近更新按「今天 / 昨天 / 近 7 天 / 更早」分段平铺全部会话；选择持久化。标题行右侧提供搜索与筛选入口。
-- **归档 / 回收站 / 导出** — 软删除移入归档区可随时恢复，彻底删除移入回收站后仍可手动 purge；归档管理页支持只读预览与导出。
-
-### 🖥️ 聊天与代码体验
-
-- **流式 Markdown** — 基于 `markstream-react` 增量渲染，助手回复以自适应速率平滑流出；支持 GFM 表格、引用、列表，KaTeX 公式与 Mermaid 图表按需加载，超长消息自动降级为纯文本直出。
-- **轻量代码块** — 代码块由 **Shiki + beUI `<CodeBlock>`** 高亮渲染，支持行号与一键复制，无需挂载完整的编辑器实例。
-- **折叠工作组与任务面板** — 思考过程与连续工具调用自动折叠为一行摘要（「读取 1 个文件 · 编辑 2 个文件」），工作中实时滚动预览活动；每轮结束展示耗时与文件改动 footer 并联动 Diff 侧栏；随会话自动出现 `todo` 任务清单与子代理实时状态面板。
-- **附件支持** — Composer 支持拖拽、粘贴与选择文件；图片以 base64 dataURL 发送，文本文件内联注入，大文件仅记录路径；支持清理历史会话中的图片附件以释放空间。
-- **模型、思考级别与权限模式** — 按 Provider 分组搜索切换模型，调节思考级别与权限模式，支持 `Ctrl+P` 循环切换 Scoped Models。
-- **Steer / Follow-up 队列** — 运行中发送消息可选择「立即干预（steer）」或「排队等待（follow-up）」；排队消息支持立即发送、编辑、删除、拖拽排序，打断后可选择继续或暂停投递。
-- **会话内与全局搜索** — `Ctrl/Cmd+F` 在当前会话内全文搜索（文本 / 思考 / 工具参数）并高亮定位；`⌘K` 唤起全局搜索浮层，按 **全部 / 操作 / 任务** 分类浏览：任务类支持跨会话标题与消息内容全文搜索并预览跳转，空查询显示最近任务；操作类聚合新任务、设置、切换侧边栏等常用入口。
-- **上下文压缩与用量** — 一键 `Compact` 压缩上下文；标题栏实时显示上下文窗口占用百分比（悬停显示 tokens 明细与费用）及阈值变色提醒。
-- **错误卡片与自动退避重试** — LLM / 网络 / 认证错误按类别渲染为可折叠错误卡（含明细、建议及重试 / 压缩上下文 / 打开设置动作），历史会话重开后保留错误卡；超时或过载由 Pi 自动指数退避重试并显示倒计时，支持一键重试或全局 `Esc` 中断。
-- **消息复制与多格式导出** — 支持单条消息复制为 Markdown / 纯文本，以及整段会话导出为 Markdown、原始 JSONL 或由内置运行时生成的带样式 HTML。
-
-### 🗂️ 工作区与 Git
-
-- **工作区文件树预览** — 内置侧边文件树（`WorkspaceFilesPane`），随时浏览项目目录结构与文件源码。
-- **文件改动 Diff 侧栏** — `DiffSidebar` 汇总当前改动统计并逐文件展示代码差异，与对话中的改动 footer 联动。
-- **Git 分支与提交图** — 工作目录为 Git 仓库时，Composer 显示当前分支及未提交文件数徽标，支持一键切换或创建分支，并可打开提交图（`GitGraphDialog`）查看分支历史。
-
-### ⏱️ 定时自动化与用量统计
-
-- **定时自动化（Automations）** — 支持创建与管理按计划触发的自动化任务（由 Rust 后台调度器与运行器驱动），自动执行预设任务并记录运行状态；会话中的 Agent 可通过 `tau_create_automation` 工具把对话里讨论的流程一键转为定时自动化（弹窗确认后落库，默认只读权限，无人值守运行不可再嵌套创建自动化）。
-- **用量统计面板** — `UsageStats` 提供概览卡片、活动热力图、用量趋势与模型分布，直观掌握 Token 与调用情况。
-
-### 🧩 扩展、MCP 与模型接入
-
-- **扩展与 Skills 目录** — 内置精选 Pi 包目录（100 个，按下载量排序并支持搜索），一键安装/移除扩展、skills、提示词与主题；支持 npm / git / 本地路径包源，并展示已安装的 skills。
-- **自定义工具与系统提示词** — Composer 可勾选允许 Pi 使用的内置工具（`read`/`write`/`edit`/`bash`/`grep`/`find`/`ls`）；设置页内置 Markdown 编辑器自定义系统提示词。
-- **多模型提供商与本地 `llama.cpp`** — 动态读取约 40 个内置 Provider（Anthropic / OpenAI / Gemini / DeepSeek / Kimi / OpenRouter 等）及 `models.json` 自定义提供商，读写 `~/.pi/agent/auth.json` 与 Pi CLI/TUI 凭据互通；支持聊天内直接补填 API Key、内置设备码/浏览器 OAuth 登录，以及本地 `llama.cpp` 路由接入。
-- **MCP 服务器管理** — 合并展示 `shared` / `.agents` / `pi` 各全局与项目配置层的 MCP 服务器定义，标注来源层与传输类型，支持启停控制以及表单 / JSON 双模式编辑全局 `~/.pi/agent/mcp.json` 或项目 `.mcp.json`。
-- **桌面工具与扩展 UI** — 内置 `tau-extension.mjs` 为 Agent 注册桌面专属工具（`tau_open_in_editor`、`todo`、`tau_create_automation`），并响应 Pi 的 `extension_ui_request`（select / confirm / input / notify）弹窗交互。
-
-### 🪟 桌面体验与外观设置
-
-- **多窗口协同** — 「新窗口」或 `Shift+⌘N` 打开独立窗口，每个窗口拥有独立会话频道并复用常驻 Agent Daemon；同一会话文件同时只允许在一个窗口打开，关闭窗口自动清理对应频道。
-- **单色主题与排版定制** — 支持浅色 / 深色 / 跟随系统；**默认内置 OpenMono 字体**（中文自动回退原生系统字体），聊天正文支持切换「霞鹜文楷」与「朱雀仿宋」；支持调节字号、消息密度、内容宽度（标准/宽/超宽）与行距。
-- **原生双语菜单与细节** — 中文 / English 一键切换并即时重建原生菜单；窗口大小、位置与最大化状态持久化；无工作目录时展示首次启动引导；事件日志写入应用配置目录 `logs/tau.log`。
-- **快捷键** — `⌘K` 搜索、`⌘N` 新任务、`Shift+⌘N` 新窗口、`⌘,` 设置、`⌘B` 折叠侧边栏、`⌘L` 聚焦输入框、`⌘F` 会话内搜索、`Shift+⌘A` 归档当前会话（macOS 用 `⌘`，Windows/Linux 对应 `Ctrl`）。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>开箱即用的内置运行时</h3>
+      <p>内置对应宿主平台的 Node 与 <code>@earendil-works/pi-coding-agent</code>，无需全局安装 Node.js 或 <code>pi</code> CLI；单进程常驻 Agent Daemon 多路复用多个窗口与会话频道。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>零色相极简工作台与丝滑流式输出</h3>
+      <p>基于 <strong>beUI</strong> 单色组件体系与 <code>markstream-react</code>，GPU 合成层加载动效、工作区相对路径提纯、连续读文件聚合胶囊与 150+ 行虚拟列表让长对话零卡顿。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>工作区、Diff 与 Git 深度联动</h3>
+      <p>内置侧边文件树源码预览、与每轮文件改动强联动的 <code>DiffSidebar</code>、Git 分支状态与一键切换/建分支、提交图（<code>GitGraphDialog</code>）及会话分支。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>定时自动化、MCP 与多模型接入</h3>
+      <p>Rust 调度器驱动的后台定时任务、分层 MCP 服务器配置、100 个精选包目录，以及 ~40 个内置 Provider、OAuth 登录与本地 <code>llama.cpp</code>。</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 🚀 快速开始（本地开发）
+## 下载与安装
+
+前往 [GitHub Releases](https://github.com/JinMXu/Tau/releases) 获取最新安装包；应用内「设置 → 关于」同样支持检测并直接安装更新。
+
+| 平台    | 架构                    | 安装包格式                         | 运行时说明                    |
+| ------- | ----------------------- | ---------------------------------- | ----------------------------- |
+| Windows | x64                     | NSIS 安装包（支持简中 / 英文向导） | 内置 Node + Pi 运行时，免配置 |
+| macOS   | Apple Silicon (`arm64`) | `.dmg`                             | 内置 Node + Pi 运行时，免配置 |
+| macOS   | Intel (`x64`)           | `.dmg`                             | 内置 Node + Pi 运行时，免配置 |
+
+> [!NOTE]
+> 当前发布的 macOS 构建未配置 Apple Developer 公证签名。首次打开时请右键点击应用选择「打开」，或通过终端移除隔离属性后再启动。
+
+---
+
+## 核心能力
+
+### 项目与会话管理
+
+- **以项目为中心的侧边栏** — 会话自动绑定工作目录并随项目切换上下文；项目行右侧悬停提供一键 **`+` 新建任务** 快捷入口，同时支持置顶项目、重命名、在文件夹中显示、一键全部展开/折叠及删除项目（连带归档下属会话）。
+- **双视图切换与拖拽组织** — 侧边栏「任务列表」支持按 **项目**（置顶区 + 项目文件夹 + 无项目任务）或 **最近更新**（今天 / 昨天 / 近 7 天 / 更早）视图切换并持久化；支持拖拽排序及跨项目移动。
+- **标题生成、回放与多点 Fork** — 首条消息自动生成标题，选中历史会话即刻回放（带 `history` 徽标），重启自动恢复上次会话；除整段会话分支（`TAU_FORK_OF`）外，悬停任意助手回复可从该节点分叉出新会话。
+- **归档、回收站与导出** — 软删除移入归档区（支持只读预览、恢复与导出），彻底删除移入回收站并支持手动清理。
+
+### 流式对话与执行过程
+
+- **流式 Markdown 与轻量代码表面** — 基于 `markstream-react` 按自适应速率增量渲染，支持 GFM 表格、KaTeX 公式与 Mermaid 图表按需加载（超长消息自动纯文本直出）；代码块由 **Shiki + beUI `<CodeBlock>`** 高亮渲染，带行号与一键复制。
+- **beUI 执行时间线与无卡顿流式管线**：
+  - 思考与工具调用通过 beUI `<AgentActivity>` + `<ToolResult>` 收拢为连续可读的活动组，工作中在 Header 显示单行步骤预览与扫光提示，完成后平滑折叠为分类统计（如 `读取 4 个文件 · 编辑 2 个文件`），每轮尾部展示唯一耗时与文件改动统计。
+  - **信息降噪与聚合**：自动剥离工作区前缀并按目录/文件名双色区分，连续无错 `read` 自动聚合为可展开的文件名胶囊，思考流中自动修复无换行拼接标题，工具参数胶囊单行截断并附带编辑 `+N −M` 行数变化。
+  - **高性能零掉帧**：`Loader` 与 `TodoList` 进行中旋转动画全部下沉 GPU 合成层 CSS（`@keyframes beui-spin`）；`chatStore` 细粒度订阅 + `MessageList` 行级 `memo` 隔离 + 150 行以上消息虚拟窗口，使流式增量不触发左侧边栏与待办/Diff 面板重绘。
+- **交互控制与任务队列**：
+  - 随会话状态自动出现浮动 **beUI `<TodoList>` 任务清单** 与子代理实时状态面板。
+  - 运行中发消息支持 **立即干预（Steer）** 与 **排队等待（Follow-up）**，队列消息可插队、编辑、删除与拖拽排序。
+  - 支持文件拖拽/粘贴/选择（图片 base64、文本内联、大文件记录路径）及历史图片清理；支持按 Provider 切换模型、调整思考级别与权限模式（`Ctrl+P` 轮换 Scoped Models）。
+  - 结构化错误卡片（按 LLM / 网络 / 认证分类并保留于历史回放）与自动指数退避重试倒计时；支持单条复制 Markdown/纯文本，以及整段导出为 Markdown、JSONL 或带样式 HTML。
+
+### 工作区、Diff 与 Git 集成
+
+- **工作区文件树 (`WorkspaceFilesPane`)** — 侧边内置代码目录浏览与源码预览，不切窗口即可查阅上下文。
+- **改动 Diff 侧栏 (`DiffSidebar`)** — 汇总本轮及全会话代码增删统计，点击聊天中的改动行即可定位至对应文件 diff。
+- **Git 状态与提交图** — Composer 实时显示当前分支与未提交文件数徽标，支持快捷切分支、新建分支，以及在 `GitGraphDialog` 中查看分支拓扑提交历史。
+
+### 定时自动化与用量统计
+
+- **定时自动化（Automations）** — 由 Rust 后台调度器与独立运行器驱动计划任务；对话中模型也可调用 `tau_create_automation` 将讨论好的流程经桌面弹窗确认后落库执行（默认只读权限，无人值守期间禁止递归创建）。
+- **用量统计 (`UsageStats`)** — 提供总览指标卡、活跃热力图、趋势折线与模型分布圆环，清晰追踪 Token 消耗与调用分布。
+
+### 扩展、MCP 与模型接入
+
+- **多模型提供商与本地接入** — 动态加载约 40 个内置 Provider（Anthropic / OpenAI / Gemini / DeepSeek / Kimi / OpenRouter 等）及 `models.json` 自定义配置，读写 `~/.pi/agent/auth.json` 与 Pi CLI/TUI 共享凭据；支持对话内直填 API Key、设备码/浏览器 OAuth 登录，以及本地 `llama.cpp` 模型接入。
+- **精选包与 Skills 管理** — 内置 100 个按热度排序的精选 Pi 包目录，支持一键安装/卸载 npm、git 或本地路径扩展、skills、提示词与主题，以及可勾选内置工具与系统提示词编辑器。
+- **分层 MCP 管理** — 合并展示 `shared` / `.agents` / `pi` 的全局与项目级 MCP 配置，标明配置来源层与传输方式，支持启停切换及表单 / JSON 双模式编辑 `~/.pi/agent/mcp.json` 或 `.mcp.json`。
+- **桌面扩展工具 (`tau-extension.mjs`)** — 为 Agent 注册 `tau_open_in_editor`（外部编辑器打开文件/目录）、`todo`、`tau_create_automation`，并完整响应 `extension_ui_request`（select / confirm / input / notify）。
+
+### 桌面体验与外观设计
+
+- **多窗口共享单一后台守护进程** — 「新窗口」或 `Shift+⌘N` 打开独立窗口与会话频道，同一会话同时仅限单窗口持有，避免写冲突。
+- **极简单色视觉与排版** — 浅色 / 深色 / 跟随系统三模式，采用 **beUI 零色相高对比黑白灰体系** 与极低延迟即时弹窗；默认内置 **OpenMono** 字体（中文回退系统原生黑体），正文字体可选「霞鹜文楷」与「朱雀仿宋」，支持字号、密度、行距与正文宽度调节。
+- **双语菜单与全局检索** — 中文 / English 实时切换并重建原生桌面菜单；全局 `⌘K` / `Ctrl+K` 支持按「全部 / 操作 / 任务」跨会话全文检索跳转，`Ctrl/Cmd+F` 支持会话内全文高亮定位；日志写入配置目录 `logs/tau.log`。
+
+---
+
+## 快捷键
+
+| 功能               | macOS      | Windows / Linux |
+| ------------------ | ---------- | --------------- |
+| 全局搜索与快捷命令 | `⌘K`       | `Ctrl+K`        |
+| 新建任务会话       | `⌘N`       | `Ctrl+N`        |
+| 打开新窗口         | `Shift+⌘N` | `Shift+Ctrl+N`  |
+| 轮换 Scoped Model  | `Ctrl+P`   | `Ctrl+P`        |
+| 折叠 / 展开侧边栏  | `⌘B`       | `Ctrl+B`        |
+| 聚焦消息输入框     | `⌘L`       | `Ctrl+L`        |
+| 当前会话内搜索     | `⌘F`       | `Ctrl+F`        |
+| 归档当前会话       | `Shift+⌘A` | `Shift+Ctrl+A`  |
+| 打开设置           | `⌘,`       | `Ctrl+,`        |
+| 中断当前生成       | `Esc`      | `Esc`           |
+
+---
+
+## 技术架构
+
+```mermaid
+flowchart TD
+    UI["Frontend (React 19 + TypeScript + Vite + chatStore + beUI)"]
+    RUST["Rust Backend (src-tauri: pi/, sidecar.rs, automations/, extras/, update.rs)"]
+    DAEMON["sidecar.mjs (Tau Agent Daemon: session-controller.mjs + tau-extension.mjs)"]
+    STORAGE[("~/.pi/agent/sessions/*.jsonl & ~/.pi/agent/{auth,mcp}.json")]
+
+    UI <-->|"Tauri invoke() / events"| RUST
+    RUST <-->|"stdio JSONL (Single-process Multi-channel)"| DAEMON
+    RUST -.->|"Direct fast read / search / archive"| STORAGE
+    DAEMON <-->|"AgentSessionRuntime & SDK RPC"| STORAGE
+```
+
+前端通过 `chatStore` 与 Tauri IPC 通信；Rust 后端默认拉起单一常驻 **Agent Daemon**（[`sidecar.mjs`](src-tauri/resources/agent-sidecar/sidecar.mjs)），在单个内置 Node 进程内多路复用多个窗口与会话频道的 `AgentSessionRuntime` 及 SDK 工具 RPC（解析、HTML 导出、包管理、OAuth），消除每次建会话拉起 Node 的冷启动；同时由 Rust 直接读写 JSONL 会话文件实现毫秒级历史加载与跨会话检索。
+
+- **锁定运行时**：默认使用 `vendor:pi` 准备的本地 `src-tauri/resources/pi-runtime/`（可通过环境变量 `TAU_PI_RUNTIME` 覆盖），不依赖全局环境。
+- **诊断回退**：如需排查进程隔离问题，可设置 `TAU_PI_RPC=isolated` 切回每频道独立进程（`session-host.mjs`），或设置 `TAU_PI_RPC=cli` 回退旧版 CLI 模式。
+
+<details>
+<summary>展开查看：Pi JSON-RPC 命令集、Sidecar 模块与 SDK 锁定基线</summary>
+
+- **JSON-RPC 指令集**：
+  `prompt` · `steer` · `follow_up` · `abort` · `new_session` · `compact` · `set_model` · `set_thinking_level` · `get_available_models` · `get_state` · `get_available_thinking_levels` · `set_session_name` · `switch_session` · `fork` · `clone` · `get_messages` · `get_session_stats` · `extension_ui_response` · `set_auto_retry` · `set_auto_compaction` · `set_steering_mode` · `set_follow_up_mode`
+- **图像附件格式**：`{ "type": "image", "mimeType": "...", "data": "<base64>" }`
+- **Sidecar 模块结构**（`src-tauri/resources/agent-sidecar/`）：
+  - `sidecar.mjs` + `session-controller.mjs`：常驻多路守护进程与会话通道调度、`parseSessionEntries`、HTML 导出与包管理。
+  - `tau-extension.mjs`：通过 `additionalExtensionPaths` 注入，利用 SDK `registerTool` 注册 `tau_open_in_editor`、`todo` 与 `tau_create_automation`。
+  - `session-host.mjs`：`TAU_PI_RPC=isolated` 模式下的单频道进程入口。
+- **Pi SDK 基线**：当前锁定 `@earendil-works/pi-coding-agent ^1.7.0`（见 [`scripts/pi-runtime-lock.json`](scripts/pi-runtime-lock.json)）。升级 SDK 时同步更新 `scripts/vendor-pi.mjs`、锁文件与 `session-controller.mjs` / `session-host.mjs`，并运行 `npm run test:protocol`。
+
+</details>
+
+---
+
+## 快速开始（本地开发）
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org) ≥ 20
-- [Rust](https://www.rust-lang.org)（stable，建议 1.85+）
-- 开发与打包均使用**内置 Pi 运行时**（`npm run vendor:pi` 拉取到 `src-tauri/resources/pi-runtime/`，含宿主平台的 Node 与 `@earendil-works/pi-coding-agent` 包），不依赖系统全局安装的 `pi` CLI
+- **[Node.js](https://nodejs.org)** ≥ 20（CI 使用 Node 22）
+- **[Rust](https://www.rust-lang.org)** stable（建议 1.85+）
+- 运行依赖使用内置 Pi 运行时（`npm run vendor:pi` 会按宿主平台拉取 Node 与 Pi SDK 至 `src-tauri/resources/pi-runtime/`，约 100 MB，不入库；`tauri build` 时也会自动执行）
 
 ### 常用命令
 
 ```bash
-# 安装前端依赖
+# 1. 安装前端依赖
 npm install
 
-# 拉取内置 Pi 运行时到 src-tauri/resources/pi-runtime/（按宿主平台，约 100 MB，不入库）
-# 开发前需执行一次；tauri build 会自动触发
+# 2. 拉取内置 Node 与 Pi 运行时（开发桌面端或跑协议测试前执行一次）
 npm run vendor:pi
 
-# 启动 Tauri 桌面开发窗口
+# 3. 启动完整桌面开发窗口
 npm run tauri dev
 
-# 仅启动前端 dev server（浏览器预览，无 Tauri IPC）
+# 4. 仅启动前端预览（含 /preview.html 组件调试页，无 Tauri IPC）
 npm run dev
+```
 
-# 类型检查 + 生产构建
+<details>
+<summary>开发检查、构建与测试命令清单</summary>
+
+```bash
+# 前端类型检查与生产构建
 npm run build
 
-# 代码规范检查
+# 代码规范检查与格式检查
 npm run lint
+npm run format:check
 
 # 前端单元测试（Vitest）
 npm test
@@ -119,109 +215,44 @@ npm test
 # 会话宿主 RPC 协议集成测试（需先运行 npm run vendor:pi）
 npm run test:protocol
 
-# Rust 格式检查、Clippy 与单元测试
+# Rust 格式、Clippy 严格检查与单元测试
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
-### CI 检查矩阵（`.github/workflows/ci.yml`）
+</details>
 
-- **Frontend**（`ubuntu-latest`）：`npm audit` + `npx tsc --noEmit` + `npm run lint` + `npm test` + `npm run build`
-- **Backend**（`windows-latest`）：`cargo fmt --check` + `cargo clippy --lib -D warnings` + `cargo test --lib` + `cargo audit`
-- **Backend (macOS compile)**（`macos-latest`）：`cargo check --lib` 覆盖 `#[cfg(unix)]` / `#[cfg(target_os = "macos")]` 编译分支
-- **Protocol**（`windows-latest`）：`npm run vendor:pi` + `npm run test:protocol`
+### CI 检查矩阵
 
----
+配置见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：
 
-## 🏗️ 技术架构
-
-```
-┌──────────────────────────────────────────────┐
-│  前端 (React 19 + TypeScript + Vite)          │
-│  ┌───────────┐  ┌──────────────────────────┐ │
-│  │  Sidebar   │  │        ChatArea          │ │
-│  │  项目分区   │  │  ┌────────────────────┐  │ │
-│  │  会话列表   │  │  │ Markdown / Shiki   │  │ │
-│  │  搜索/设置  │  │  │ 思考/工具卡/Diff   │  │ │
-│  │  自动化/统计│  │  │ Composer / Git     │  │ │
-│  └───────────┘  │  └────────────────────┘  │ │
-│                 └──────────────────────────┘ │
-└───────────┬──────────────────────────────────┘
-            │ Tauri invoke() / events
-┌───────────▼──────────────────────────────────┐
-│  Rust 后端 (src-tauri)                        │
-│  ┌────────────────────────────────────────┐  │
-│  │  Pi Session & Daemon (pi/ + sidecar.rs)│  │
-│  │  · 复用常驻 Agent Daemon 多路 channel   │  │
-│  │  · JSONL 读取/解析/搜索/归档/恢复       │  │
-│  ├────────────────────────────────────────┤  │
-│  │  自动化与更新 (automations/ + update.rs)│  │
-│  │  · 定时调度执行器 / 应用内更新安装      │  │
-│  └────────────────────────────────────────┘  │
-└───────────┬──────────────────────────────────┘
-            │ stdin/stdout JSONL (单进程复用)
-┌───────────▼──────────────────────────────────┐
-│  sidecar.mjs（Tau Agent Daemon）              │
-│  · session-controller.mjs 多会话通道复用      │
-│  · SDK 工具 RPC（解析 / HTML 导出 / 包管理）  │
-│  · tau-extension.mjs 桌面扩展工具             │
-│  会话 JSONL: ~/.pi/agent/sessions/*.jsonl     │
-└──────────────────────────────────────────────┘
-```
-
-前端通过 Tauri 的 `invoke()` 调用 Rust 命令，Rust 后端默认拉起**单一常驻 Agent Daemon（`src-tauri/resources/agent-sidecar/sidecar.mjs`）**，在同一个内置 Node 进程中通过一条 JSONL stdio 通道同时承载多个聊天窗口/会话频道的 `AgentSessionRuntime` 与 SDK 工具 RPC，避免每开一个会话都重复启动 Node 进程；同时 Rust 直接读取会话 JSONL 文件以实现高速回放、检索与归档。
-
-- 运行时默认锁定 vendored `pi-runtime/`（可通过 `TAU_PI_RUNTIME` 覆盖），不再探测系统 PATH 中的 `pi`。
-- 若需要排查隔离问题，可通过 `TAU_PI_RPC=isolated` 切回每频道独立进程模式（`session-host.mjs`），或通过 `TAU_PI_RPC=cli` 回退到旧版 CLI 模式。
-
-### Pi RPC 命令
-
-Tau 通过以下 JSON-RPC 命令与 Pi 会话控制器通信：
-
-`prompt` · `steer` · `follow_up` · `abort` · `new_session` · `compact` · `set_model` · `set_thinking_level` · `get_available_models` · `get_state` · `get_available_thinking_levels` · `set_session_name` · `switch_session` · `fork` · `clone` · `get_messages` · `get_session_stats` · `extension_ui_response` · `set_auto_retry` · `set_auto_compaction` · `set_steering_mode` · `set_follow_up_mode`
-
-图像附件格式：`{ type: "image", mimeType, data: <base64> }`
-
-### SDK Sidecar 与桌面工具
-
-- **Agent Daemon**（`src-tauri/resources/agent-sidecar/sidecar.mjs` + `session-controller.mjs`）— 主链路单进程服务端，统一处理多路会话调度、OAuth、包管理、`parseSessionEntries` 与 HTML 导出；`session-host.mjs` 保留作为 `TAU_PI_RPC=isolated` 回退入口。
-- **桌面工具扩展**（`src-tauri/resources/agent-sidecar/tau-extension.mjs`）— 经 `additionalExtensionPaths` 注入，使用 SDK 的 `registerTool` 注册 `tau_open_in_editor`（在 VS Code / 记事本等桌面编辑器中打开文件或目录）、`todo`（驱动界面任务清单面板）与 `tau_create_automation`（把对话中的流程经用户确认后转为定时自动化）。
-- **Pi SDK 升级基线** — 当前锁定 `@earendil-works/pi-coding-agent ^1.7.0`（见 `scripts/pi-runtime-lock.json`）。升级版本时更新 `scripts/vendor-pi.mjs` 与锁文件，对照新版 SDK 同步 `session-controller.mjs` / `session-host.mjs`，并运行 `scripts/spike/` 烟雾脚本与 `npm run test:protocol`。
+| Job                         | Runner           | 执行内容                                                                                                                 |
+| --------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Frontend**                | `ubuntu-latest`  | `npm audit --audit-level=high` · `npx tsc --noEmit` · `npm run lint` · `npm test` · `npm run build`                      |
+| **Backend**                 | `windows-latest` | `cargo fmt --check` · `cargo clippy --lib -- -D warnings` · `cargo test --lib` · `cargo audit`                           |
+| **Backend (macOS compile)** | `macos-latest`   | `cargo clippy --lib -- -D warnings` · `cargo test --lib`（专门覆盖 `#[cfg(unix)]` / `#[cfg(target_os = "macos")]` 分支） |
+| **Protocol**                | `windows-latest` | `npm run vendor:pi` · `npm run test:protocol`                                                                            |
 
 ---
 
-## 🧰 技术栈
+## 技术栈
 
-| 层 | 技术 |
-| --- | --- |
-| 桌面框架 | Tauri 2 |
-| 前端 | React 19 + TypeScript + Vite + Tailwind CSS v4 |
-| Markdown 与代码 | markstream-react（流式增量渲染、KaTeX / Mermaid 按需）+ Shiki（beUI `<CodeBlock>` 高亮） |
-| UI 与字体 | beUI 零色相单色组件体系 + motion + **OpenMono** 默认内置字体（中文回退系统字体） |
-| 后端 | Rust（`pi/`、`sidecar.rs`、`automations/`、`extras/`、`update.rs`） |
-| Agent 运行时 | Pi Coding Agent SDK（`^1.7.0`，由 `sidecar.mjs` Agent Daemon 单进程多路复用，内置无需安装 pi） |
-| 状态与存储 | localStorage + 会话 JSONL 直接读取 |
-
-## 🎨 界面设计
-
-- **beUI 零色相黑白灰单色体系**：只保留浅色 / 深色两套高对比极简表面与发丝边框，消除了多余装饰色噪点
-- **OpenMono 默认等宽字体**：全软件默认采用 OpenMono（含代码连字），中文无缝回退原生系统字体（PingFang SC / 微软雅黑）
-- **结构化工作区布局**：可折叠项目侧边栏 + 悬浮胶囊 Composer + 流式 Markdown 与折叠工作组 + 联动工作区文件树与 Diff 侧栏
-
-Logo 设计概念：**τ = 2π** —— 半圆补全为完整的圆，象征 Tau 把 Pi 的体验“画完整”。
+| 层级            | 技术选型                                                                       |
+| --------------- | ------------------------------------------------------------------------------ |
+| 桌面容器        | Tauri 2（跨平台 Windows + macOS 多平台开发与发版）                             |
+| 前端核心        | React 19 + TypeScript + Vite + Tailwind CSS v4 + `@tanstack/react-virtual`     |
+| UI 与动效       | **beUI** 零色相组件库 + `motion` + CSS 合成层动效 + **OpenMono** 内置字体      |
+| Markdown 与代码 | `markstream-react`（增量流式、KaTeX / Mermaid）+ `shiki`（beUI `<CodeBlock>`） |
+| Rust 后端       | `pi/` · `sidecar.rs` · `automations/` · `extras/` · `update.rs`                |
+| Agent 运行时    | Pi Coding Agent SDK（`^1.7.0`，由 `sidecar.mjs` 单进程守护复用）               |
+| 状态与存储      | `chatStore` + `localStorage` + 本地会话 JSONL 直读                             |
 
 ---
 
-## 🤝 贡献
+## 贡献与 License
 
-欢迎提交 Issue 与 Pull Request！提交前请确保：
+欢迎提交 Issue 与 Pull Request！提交前请确保前端通过 `npx tsc --noEmit`、`npm run lint`、`npm test`、`npm run build`，后端通过 `cargo fmt --check`、`cargo clippy --lib -- -D warnings`、`cargo test --lib`，并遵循 [AGENTS.md](AGENTS.md) 中的跨平台 `#[cfg]` 约定。
 
-- 前端改动通过 `npx tsc --noEmit`、`npm run lint`、`npm test` 与 `npm run build`
-- Rust 改动通过 `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings` 与 `cargo test --manifest-path src-tauri/Cargo.toml --lib`（跨平台 `#[cfg]` 约定见 [AGENTS.md](AGENTS.md)）
-
-## 📄 License
-
-本项目基于 [MIT](LICENSE) 协议开源。
-
-应用内捆绑的 **OpenMono** 字体采用 [SIL Open Font License 1.1](src/assets/fonts/openmono/OFL.txt) 协议分发。
+- 本项目源码基于 [MIT](LICENSE) 协议开源。
+- 应用内捆绑的 **OpenMono** 字体采用 [SIL Open Font License 1.1](src/assets/fonts/openmono/OFL.txt) 协议分发。

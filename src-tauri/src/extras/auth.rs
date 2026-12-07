@@ -37,12 +37,8 @@ pub struct PiProviderInfo {
 /// instant after the first query.
 static BUILTIN_PROVIDERS_CACHE: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
 
-pub(super) fn pi_agent_dir() -> PathBuf {
-	pi::agent_dir()
-}
-
 fn auth_file_path() -> PathBuf {
-	pi_agent_dir().join("auth.json")
+	pi::agent_dir().join("auth.json")
 }
 
 /// Parse `{ providers: [{ id, oauth }] }` returned by `sidecar.mjs`'s
@@ -139,7 +135,7 @@ fn pi_providers_inner() -> Result<Vec<PiProviderInfo>, String> {
 	let builtin = builtin_providers_catalog();
 
 	let mut custom: Vec<String> = Vec::new();
-	if let Ok(raw) = fs::read_to_string(pi_agent_dir().join("models.json")) {
+	if let Ok(raw) = fs::read_to_string(pi::agent_dir().join("models.json")) {
 		if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
 			if let Some(map) = v.get("providers").and_then(|p| p.as_object()) {
 				custom.extend(map.keys().cloned());
@@ -167,101 +163,97 @@ pub async fn pi_providers() -> Result<Vec<PiProviderInfo>, String> {
 /// still needs mutual exclusion).
 static AUTH_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn read_auth_map() -> serde_json::Map<String, serde_json::Value> {
+fn read_auth_map_strict() -> Result<serde_json::Map<String, serde_json::Value>, String> {
 	let path = auth_file_path();
-	let Ok(raw) = fs::read_to_string(&path) else {
-		return serde_json::Map::new();
-	};
-	serde_json::from_str::<serde_json::Value>(&raw)
-		.ok()
-		.and_then(|v| v.as_object().cloned())
-		.unwrap_or_default()
+	match fs::read_to_string(&path) {
+		Ok(raw) => {
+			let v: serde_json::Value = serde_json::from_str(&raw)
+				.map_err(|e| format!("auth.json is corrupted ({e}); refusing to overwrite"))?;
+			v.as_object()
+				.cloned()
+				.ok_or_else(|| "auth.json root must be an object; refusing to overwrite".into())
+		}
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+		Err(e) => Err(format!("failed to read auth.json: {e}")),
+	}
+}
+
+fn read_auth_map() -> serde_json::Map<String, serde_json::Value> {
+	read_auth_map_strict().unwrap_or_default()
 }
 
 fn write_auth_map(map: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
 	let path = auth_file_path();
-	if let Some(dir) = path.parent() {
-		fs::create_dir_all(dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
-	}
 	let raw = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-	// Unique tmp suffix: the pi CLI writes auth.json too, and a shared
-	// `auth.json.tmp` name would let two writers clobber each other's file.
-	let tmp = path.with_extension(format!("json.{}.tmp", pi::unique_suffix()));
-	fs::write(&tmp, raw).map_err(|e| format!("failed to write auth: {e}"))?;
-	if let Err(e) = fs::rename(&tmp, &path) {
-		let _ = fs::remove_file(&tmp);
-		return Err(format!("failed to persist auth: {e}"));
-	}
-	// auth.json holds plaintext API keys / OAuth tokens — keep it owner-only
-	// where the platform allows it (Windows ACLs follow the user profile).
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		if let Ok(metadata) = fs::metadata(&path) {
-			let mut perms = metadata.permissions();
-			perms.set_mode(0o600);
-			let _ = fs::set_permissions(&path, perms);
-		}
-	}
-	Ok(())
+	pi::write_atomic(&path, raw.as_bytes(), true)
 }
 
 #[tauri::command]
-pub fn pi_auth_status() -> Result<Vec<AuthProviderStatus>, String> {
-	let map = read_auth_map();
-	Ok(map
-		.iter()
-		.map(|(provider, value)| {
-			let kind = value
-				.get("type")
-				.and_then(|v| v.as_str())
-				.unwrap_or("api_key")
-				.to_string();
-			// API-key entries store the secret under `key`; OAuth entries store
-			// tokens under `access`/`refresh`. Either counts as configured.
-			let has_key = value
-				.get("key")
-				.map(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-				.unwrap_or(false)
-				|| value
-					.get("access")
+pub async fn pi_auth_status() -> Result<Vec<AuthProviderStatus>, String> {
+	pi::run_blocking(|| {
+		let map = read_auth_map();
+		Ok(map
+			.iter()
+			.map(|(provider, value)| {
+				let kind = value
+					.get("type")
+					.and_then(|v| v.as_str())
+					.unwrap_or("api_key")
+					.to_string();
+				// API-key entries store the secret under `key`; OAuth entries store
+				// tokens under `access`/`refresh`. Either counts as configured.
+				let has_key = value
+					.get("key")
 					.map(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-					.unwrap_or(false);
-			AuthProviderStatus {
-				provider: provider.clone(),
-				has_key,
-				kind,
-			}
-		})
-		.collect())
+					.unwrap_or(false)
+					|| value
+						.get("access")
+						.map(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+						.unwrap_or(false);
+				AuthProviderStatus {
+					provider: provider.clone(),
+					has_key,
+					kind,
+				}
+			})
+			.collect())
+	})
+	.await
 }
 
 #[tauri::command]
-pub fn pi_auth_set_key(provider: String, key: String) -> Result<(), String> {
+pub async fn pi_auth_set_key(provider: String, key: String) -> Result<(), String> {
 	let provider = provider.trim().to_string();
 	let key = key.trim().to_string();
 	if provider.is_empty() || key.is_empty() {
 		return Err("provider and key must not be empty".into());
 	}
-	let _guard = AUTH_MUTEX
-		.lock()
-		.map_err(|e| format!("auth lock poisoned: {e}"))?;
-	let mut map = read_auth_map();
-	map.insert(
-		provider,
-		serde_json::json!({ "type": "api_key", "key": key }),
-	);
-	write_auth_map(&map)
+	pi::run_blocking(move || {
+		let _guard = AUTH_MUTEX
+			.lock()
+			.map_err(|e| format!("auth lock poisoned: {e}"))?;
+		let mut map = read_auth_map_strict()?;
+		map.insert(
+			provider,
+			serde_json::json!({ "type": "api_key", "key": key }),
+		);
+		write_auth_map(&map)
+	})
+	.await
 }
 
 #[tauri::command]
-pub fn pi_auth_remove(provider: String) -> Result<(), String> {
-	let _guard = AUTH_MUTEX
-		.lock()
-		.map_err(|e| format!("auth lock poisoned: {e}"))?;
-	let mut map = read_auth_map();
-	map.remove(&provider);
-	write_auth_map(&map)
+pub async fn pi_auth_remove(provider: String) -> Result<(), String> {
+	let provider = provider.trim().to_string();
+	pi::run_blocking(move || {
+		let _guard = AUTH_MUTEX
+			.lock()
+			.map_err(|e| format!("auth lock poisoned: {e}"))?;
+		let mut map = read_auth_map_strict()?;
+		map.remove(&provider);
+		write_auth_map(&map)
+	})
+	.await
 }
 
 // ---------------------------------------------------------------------------
@@ -290,40 +282,25 @@ pub(crate) fn stored_llama_key(app: &tauri::AppHandle) -> Option<String> {
 
 /// Save (Some) or clear (None/empty) the llama.cpp router key.
 #[tauri::command]
-pub fn pi_llama_set_key(app: tauri::AppHandle, key: Option<String>) -> Result<(), String> {
-	let path = llama_key_path(&app)?;
-	let _guard = LLAMA_KEY_MUTEX
-		.lock()
-		.map_err(|e| format!("llama key lock poisoned: {e}"))?;
-	let key = key.map(|k| k.trim().to_string()).unwrap_or_default();
-	if key.is_empty() {
-		let _ = fs::remove_file(&path);
-		return Ok(());
-	}
-	if let Some(dir) = path.parent() {
-		fs::create_dir_all(dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
-	}
-	let raw = serde_json::json!({ "key": key }).to_string();
-	let tmp = path.with_extension(format!("json.{}.tmp", pi::unique_suffix()));
-	fs::write(&tmp, raw).map_err(|e| format!("failed to write llama key: {e}"))?;
-	if let Err(e) = fs::rename(&tmp, &path) {
-		let _ = fs::remove_file(&tmp);
-		return Err(format!("failed to persist llama key: {e}"));
-	}
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		if let Ok(metadata) = fs::metadata(&path) {
-			let mut perms = metadata.permissions();
-			perms.set_mode(0o600);
-			let _ = fs::set_permissions(&path, perms);
+pub async fn pi_llama_set_key(app: tauri::AppHandle, key: Option<String>) -> Result<(), String> {
+	pi::run_blocking(move || {
+		let path = llama_key_path(&app)?;
+		let _guard = LLAMA_KEY_MUTEX
+			.lock()
+			.map_err(|e| format!("llama key lock poisoned: {e}"))?;
+		let key = key.map(|k| k.trim().to_string()).unwrap_or_default();
+		if key.is_empty() {
+			let _ = fs::remove_file(&path);
+			return Ok(());
 		}
-	}
-	Ok(())
+		let raw = serde_json::json!({ "key": key }).to_string();
+		pi::write_atomic(&path, raw.as_bytes(), true)
+	})
+	.await
 }
 
 /// Whether a router key is stored (the value itself never leaves the backend).
 #[tauri::command]
-pub fn pi_llama_has_key(app: tauri::AppHandle) -> Result<bool, String> {
-	Ok(stored_llama_key(&app).is_some())
+pub async fn pi_llama_has_key(app: tauri::AppHandle) -> Result<bool, String> {
+	pi::run_blocking(move || Ok(stored_llama_key(&app).is_some())).await
 }

@@ -6,7 +6,12 @@ import {
   useEffect,
   useState,
 } from "react";
-import { createHighlighter, type BundledLanguage, type Highlighter } from "shiki";
+import {
+	createHighlighterCore,
+	type HighlighterCore,
+	type LanguageRegistration,
+} from "shiki/core";
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import { cn } from "@/lib/utils";
 
 export type AgentCodeLanguage = string;
@@ -39,7 +44,46 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   plain: "text",
 };
 
-const PRELOADED_LANGS: BundledLanguage[] = ["bash", "diff", "json", "tsx", "typescript"];
+const LANG_LOADERS: Record<string, () => Promise<{ default: LanguageRegistration[] }>> = {
+	bash: () => import("shiki/langs/bash.mjs"),
+	shellscript: () => import("shiki/langs/shellscript.mjs"),
+	typescript: () => import("shiki/langs/typescript.mjs"),
+	tsx: () => import("shiki/langs/tsx.mjs"),
+	javascript: () => import("shiki/langs/javascript.mjs"),
+	jsx: () => import("shiki/langs/jsx.mjs"),
+	json: () => import("shiki/langs/json.mjs"),
+	jsonc: () => import("shiki/langs/jsonc.mjs"),
+	rust: () => import("shiki/langs/rust.mjs"),
+	python: () => import("shiki/langs/python.mjs"),
+	go: () => import("shiki/langs/go.mjs"),
+	java: () => import("shiki/langs/java.mjs"),
+	kotlin: () => import("shiki/langs/kotlin.mjs"),
+	swift: () => import("shiki/langs/swift.mjs"),
+	c: () => import("shiki/langs/c.mjs"),
+	cpp: () => import("shiki/langs/cpp.mjs"),
+	csharp: () => import("shiki/langs/csharp.mjs"),
+	ruby: () => import("shiki/langs/ruby.mjs"),
+	php: () => import("shiki/langs/php.mjs"),
+	css: () => import("shiki/langs/css.mjs"),
+	scss: () => import("shiki/langs/scss.mjs"),
+	less: () => import("shiki/langs/less.mjs"),
+	html: () => import("shiki/langs/html.mjs"),
+	xml: () => import("shiki/langs/xml.mjs"),
+	markdown: () => import("shiki/langs/markdown.mjs"),
+	mdx: () => import("shiki/langs/mdx.mjs"),
+	sql: () => import("shiki/langs/sql.mjs"),
+	yaml: () => import("shiki/langs/yaml.mjs"),
+	toml: () => import("shiki/langs/toml.mjs"),
+	ini: () => import("shiki/langs/ini.mjs"),
+	powershell: () => import("shiki/langs/powershell.mjs"),
+	makefile: () => import("shiki/langs/makefile.mjs"),
+	docker: () => import("shiki/langs/docker.mjs"),
+	vue: () => import("shiki/langs/vue.mjs"),
+	svelte: () => import("shiki/langs/svelte.mjs"),
+	diff: () => import("shiki/langs/diff.mjs"),
+};
+
+const PRELOADED_LANG_IDS = ["bash", "diff", "json", "tsx", "typescript"] as const;
 
 const EXT_TO_LANGUAGE: Record<string, string> = {
   ts: "typescript",
@@ -133,7 +177,7 @@ export interface AgentCodeLineProps {
 
 const LIGHT_THEME = "github-light-high-contrast";
 const DARK_THEME = "github-dark-high-contrast";
-let agentCodeHighlighter: Promise<Highlighter> | null = null;
+let agentCodeHighlighter: Promise<HighlighterCore> | null = null;
 // Bounded LRU: a long session highlights hundreds of distinct outputs (and a
 // streaming output highlights every intermediate prefix), so an unbounded
 // cache would grow without limit.
@@ -164,21 +208,33 @@ const pendingLangLoads = new Map<string, Promise<boolean>>();
 
 function getAgentCodeHighlighter() {
   if (!agentCodeHighlighter) {
-    agentCodeHighlighter = createHighlighter({
-      themes: [LIGHT_THEME, DARK_THEME],
-      langs: PRELOADED_LANGS,
-    });
+    agentCodeHighlighter = Promise.all([
+      import("shiki/themes/github-light-high-contrast.mjs"),
+      import("shiki/themes/github-dark-high-contrast.mjs"),
+      ...PRELOADED_LANG_IDS.map((id) => LANG_LOADERS[id]()),
+    ]).then(([lightTheme, darkTheme, ...langs]) =>
+      createHighlighterCore({
+        themes: [lightTheme.default, darkTheme.default],
+        langs: langs.flatMap((m) => m.default),
+        engine: createJavaScriptRegexEngine(),
+      }),
+    );
   }
   return agentCodeHighlighter;
 }
 
-async function ensureLanguageLoaded(highlighter: Highlighter, lang: string): Promise<string> {
+async function ensureLanguageLoaded(highlighter: HighlighterCore, lang: string): Promise<string> {
   if (!lang || lang === "text" || failedLangs.has(lang)) return "text";
   if (highlighter.getLoadedLanguages().includes(lang)) return lang;
+  const loader = LANG_LOADERS[lang];
+  if (!loader) {
+    failedLangs.add(lang);
+    return "text";
+  }
   let pending = pendingLangLoads.get(lang);
   if (!pending) {
-    pending = highlighter
-      .loadLanguage(lang as BundledLanguage)
+    pending = loader()
+      .then((mod) => highlighter.loadLanguage(...mod.default))
       .then(() => true)
       .catch(() => {
         failedLangs.add(lang);
@@ -235,7 +291,7 @@ export function useAgentCodeTokens(
       if (cancelled || resolvedLang === "text") return;
       const lines = highlighter
         .codeToTokensWithThemes(code, {
-          lang: resolvedLang as BundledLanguage,
+          lang: resolvedLang,
           themes: {
             light: LIGHT_THEME,
             dark: DARK_THEME,

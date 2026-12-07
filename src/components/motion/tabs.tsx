@@ -17,10 +17,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { EASE_OUT, SPRING_SWAP } from "@/lib/ease";
+import { SPRING_SWAP } from "@/lib/ease";
 import { useMessages } from "@/lib/i18n";
-import { useSound } from "@/lib/sound";
-import { selectSound } from "@/lib/sounds/select";
 import { cn } from "@/lib/utils";
 
 /** English defaults. Override per instance with `labels`, or app-wide with `LocaleProvider`. */
@@ -95,7 +93,6 @@ export function Tabs<T extends string = string>({
   variant = "pill",
   icons = "always",
   labels,
-  sound = false,
   children,
   className,
 }: {
@@ -114,8 +111,6 @@ export function Tabs<T extends string = string>({
   icons?: IconDisplay;
   /** Override any built-in string. */
   labels?: Partial<TabsMessages>;
-  /** Play a soft tick when the user picks another tab. Off by default; a `SoundProvider` can mute it app-wide. */
-  sound?: boolean;
   children: ReactNode;
   className?: string;
 }) {
@@ -125,15 +120,13 @@ export function Tabs<T extends string = string>({
   const reduce = useReducedMotion();
   const controlled = value !== undefined;
   const current = controlled ? value : internal;
-  const play = useSound(selectSound, { enabled: sound });
   const setValue = useCallback(
     (v: string) => {
-      if (v !== current) play();
       if (!controlled) setInternal(v);
       // Triggers only carry values from `T`, so the string is one of them.
       onValueChange?.(v as T);
     },
-    [controlled, onValueChange, current, play],
+    [controlled, onValueChange],
   );
   const x = useSpring(0, transition);
   const y = useSpring(0, transition);
@@ -654,53 +647,5 @@ export function TabsTrigger({
         </span>
       </button>
     </div>
-  );
-}
-
-export function TabsContent({
-  value,
-  children,
-  className,
-}: {
-  /** The trigger value that shows this panel. */
-  value: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  const { value: current, registerPanel, unregisterPanel, tabId, panelId } = useTabs();
-  const reduce = useReducedMotion();
-  const active = current === value;
-  useLayoutEffect(() => {
-    registerPanel(value);
-    return () => unregisterPanel(value);
-  }, [registerPanel, unregisterPanel, value]);
-  const a11y = {
-    id: panelId(value),
-    role: "tabpanel",
-    "aria-labelledby": tabId(value),
-  } as const;
-  // Inactive panels stay mounted but hidden, so their content (e.g. source
-  // code) is present in the server-rendered HTML for crawlers and assistive
-  // tech, instead of being dropped from the DOM.
-  if (!active) {
-    return (
-      <div {...a11y} hidden className={className}>
-        {children}
-      </div>
-    );
-  }
-  return (
-    <motion.div
-      {...a11y}
-      // Reachable with Tab so a panel without controls can still be read.
-      tabIndex={0}
-      key={value}
-      initial={{ opacity: 0, y: reduce ? 0 : 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.18, ease: EASE_OUT }}
-      className={cn("mt-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md", className)}
-    >
-      {children}
-    </motion.div>
   );
 }

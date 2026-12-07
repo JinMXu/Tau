@@ -3,7 +3,7 @@
 
 import { ChevronDown, ListTodo } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { memo, type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { ClipResizeFrame } from "@/components/agents/clip-resize-frame";
 import { ActionSwapRollText } from "@/components/motion/action-swap-roll";
 import {
@@ -127,7 +127,7 @@ function TodoHeaderIcon({ complete }: { complete: boolean }) {
   );
 }
 
-function TodoStatusIcon({
+const TodoStatusIcon = memo(function TodoStatusIcon({
   status,
   progress,
 }: {
@@ -135,91 +135,107 @@ function TodoStatusIcon({
   progress?: number;
 }) {
   const reduce = useReducedMotion() ?? false;
+  const spinning = status === "in-progress" && progress === undefined && !reduce;
   const normalizedProgress =
     progress === undefined ? 0.68 : Math.min(100, Math.max(0, progress)) / 100;
 
   return (
-    <motion.svg
+    <span
       aria-hidden="true"
-      viewBox="0 0 24 24"
-      initial={false}
       className={cn(
-        "mx-0.5 size-5 shrink-0 overflow-visible text-muted-foreground",
+        "relative mx-0.5 inline-grid size-5 shrink-0 place-items-center text-muted-foreground",
         status === "in-progress" && "text-foreground",
         status === "cancelled" && "text-rose-600 dark:text-rose-400",
       )}
     >
-      <motion.circle
-        cx="12"
-        cy="12"
-        r="9"
-        fill="currentColor"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeDasharray={status === "pending" ? "2 3" : undefined}
-        strokeLinecap="round"
+      <motion.svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
         initial={false}
-        animate={{ fillOpacity: status === "completed" ? 0.06 : 0 }}
-        transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }}
-        className={cn(status === "in-progress" && "opacity-20")}
-      />
-      <motion.circle
-        cx="12"
-        cy="12"
-        r="9"
-        pathLength="1"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        initial={false}
-        animate={{
-          pathLength: status === "in-progress" ? normalizedProgress : 0,
-          opacity: status === "in-progress" ? 1 : 0,
-          rotate:
-            status === "in-progress" && progress === undefined && !reduce
-              ? 360
-              : -90,
-        }}
-        transition={
-          status === "in-progress" && progress === undefined && !reduce
-            ? { rotate: { duration: 1.1, repeat: Infinity, ease: "linear" } }
-            : reduce
-              ? { duration: 0 }
-              : SPRING_LAYOUT
-        }
-        style={{ transformOrigin: "12px 12px" }}
-      />
-      <motion.path
-        d="M7.5 12.25 10.5 15.25 16.75 8.75"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        initial={false}
-        animate={{
-          pathLength: status === "completed" ? 1 : 0,
-          opacity: status === "completed" ? 1 : 0,
-        }}
-        transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
-      />
-      <motion.path
-        d="M8.5 8.5 15.5 15.5M15.5 8.5 8.5 15.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        initial={false}
-        animate={{
-          pathLength: status === "cancelled" ? 1 : 0,
-          opacity: status === "cancelled" ? 1 : 0,
-        }}
-        transition={reduce ? { duration: 0 } : { duration: 0.2, ease: EASE_OUT }}
-      />
-    </motion.svg>
+        className="size-5 overflow-visible"
+      >
+        <motion.circle
+          cx="12"
+          cy="12"
+          r="9"
+          fill="currentColor"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeDasharray={status === "pending" ? "2 3" : undefined}
+          strokeLinecap="round"
+          initial={false}
+          animate={{ fillOpacity: status === "completed" ? 0.06 : 0 }}
+          transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }}
+          className={cn(status === "in-progress" && "opacity-20")}
+        />
+        <motion.circle
+          cx="12"
+          cy="12"
+          r="9"
+          pathLength="1"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          initial={false}
+          animate={{
+            pathLength: status === "in-progress" && !spinning ? normalizedProgress : 0,
+            opacity: status === "in-progress" && !spinning ? 1 : 0,
+            rotate: -90,
+          }}
+          transition={reduce ? { duration: 0 } : SPRING_LAYOUT}
+          style={{ transformOrigin: "12px 12px" }}
+        />
+        <motion.path
+          d="M7.5 12.25 10.5 15.25 16.75 8.75"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          initial={false}
+          animate={{
+            pathLength: status === "completed" ? 1 : 0,
+            opacity: status === "completed" ? 1 : 0,
+          }}
+          transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
+        />
+        <motion.path
+          d="M8.5 8.5 15.5 15.5M15.5 8.5 8.5 15.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          initial={false}
+          animate={{
+            pathLength: status === "cancelled" ? 1 : 0,
+            opacity: status === "cancelled" ? 1 : 0,
+          }}
+          transition={reduce ? { duration: 0 } : { duration: 0.2, ease: EASE_OUT }}
+        />
+      </motion.svg>
+      {spinning ? (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="beui-spin pointer-events-none absolute inset-0 size-5 overflow-visible"
+          style={{ animationDuration: "1.1s" }}
+        >
+          <circle
+            cx="12"
+            cy="12"
+            r="9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray="38.45 56.55"
+          />
+        </svg>
+      ) : null}
+    </span>
   );
-}
+});
 
 export function TodoList({
   items,

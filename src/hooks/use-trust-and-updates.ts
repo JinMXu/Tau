@@ -54,12 +54,15 @@ export function useTrustAndUpdates({
 	const updateInfoRef = useRef<UpdateInfo | null>(null);
 	updateInfoRef.current = updateInfo;
 
+	const trustReqSeqRef = useRef(0);
 	const refreshTrust = useCallback(async () => {
+		const seq = ++trustReqSeqRef.current;
 		try {
 			const [decision, def] = await Promise.all([
 				workspace ? trustGet(workspace) : Promise.resolve(null),
 				trustDefaultGet(),
 			]);
+			if (seq !== trustReqSeqRef.current) return;
 			setTrustDecision(decision);
 			setTrustDefault(def);
 		} catch {

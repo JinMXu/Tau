@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, type HTMLMotionProps, useReducedMotion } from "motion/react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useState } from "react";
 import { EASE_OUT } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 
@@ -18,9 +18,12 @@ export function AgentDisclosure({
   className,
   style,
   transition,
+  children,
   ...props
 }: AgentDisclosureProps) {
   const reduce = useReducedMotion() ?? false;
+  const [hasOpened, setHasOpened] = useState(open);
+  if (open && !hasOpened) setHasOpened(true);
 
   return (
     <motion.div
@@ -49,6 +52,8 @@ export function AgentDisclosure({
         pointerEvents: open ? undefined : "none",
         transformOrigin: "top",
       }}
-    />
+    >
+      {hasOpened ? children : null}
+    </motion.div>
   );
 }

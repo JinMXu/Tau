@@ -1,5 +1,6 @@
 use std::{
 	fs,
+	io::{BufWriter, Write},
 	path::PathBuf,
 	sync::Mutex,
 	time::{SystemTime, UNIX_EPOCH},
@@ -7,9 +8,26 @@ use std::{
 
 use tauri::{AppHandle, Manager};
 
+struct LogWriterState {
+	path: PathBuf,
+	writer: BufWriter<fs::File>,
+	bytes_written: u64,
+}
+
+#[tauri::command]
+pub fn diag_heartbeat_enabled() -> bool {
+	matches!(
+		std::env::var("TAU_DIAG_HEARTBEAT")
+			.ok()
+			.as_deref()
+			.map(str::trim),
+		Some("1" | "true" | "TRUE")
+	)
+}
+
 /// Minimal structured runtime log under the app config dir (`logs/tau.log`).
 /// Kept intentionally small: startup milestones and command errors only.
-static LOG_MUTEX: Mutex<()> = Mutex::new(());
+static LOG_STATE: Mutex<Option<LogWriterState>> = Mutex::new(None);
 
 fn log_path(app: &AppHandle) -> PathBuf {
 	app.path()
@@ -30,9 +48,11 @@ const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 fn redact(message: &str) -> String {
 	let mut out = message.to_string();
 	// Bearer tokens: "Bearer <token>" up to the next delimiter that cannot
-	// appear in a token.
-	while let Some(pos) = out.find("Bearer ") {
-		let start = pos + "Bearer ".len();
+	// appear in a token. Advance `search_from` past each replacement so a
+	// short or already-redacted token never halts redaction for later ones.
+	let mut bearer_from = 0;
+	while let Some(rel) = out[bearer_from..].find("Bearer ") {
+		let start = bearer_from + rel + "Bearer ".len();
 		let end = out[start..]
 			.find(|c: char| {
 				!(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '/' | '=' | '~'))
@@ -41,7 +61,11 @@ fn redact(message: &str) -> String {
 			.unwrap_or(out.len());
 		if end > start + 4 {
 			out.replace_range(start..end, "***");
+			bearer_from = start + 3;
 		} else {
+			bearer_from = end.max(start);
+		}
+		if bearer_from >= out.len() {
 			break;
 		}
 	}
@@ -56,21 +80,17 @@ fn redact(message: &str) -> String {
 				.map(|i| key_start + i)
 				.unwrap_or(out.len());
 			if end > key_start + 4 {
-				out.replace_range(start..end, &format!("{}***", prefix.trim_end_matches('-')));
-				// The replacement ("sk***") is SHORTER than the range it replaced
-				// ("sk-" + key), so this offset can overshoot the new end when the
-				// secret ran to the end of the message — exactly the shape of a
-				// provider 401 ("Incorrect API key provided: sk-…"). Slicing past
-				// the end panics, and this runs on the stdout-reader thread (and
-				// inside the panic hook), where a panic kills the session or the
-				// process. Clamping keeps the "skip past the replacement" intent
-				// without the overshoot; the loop then ends on the empty slice.
-				search_from = (start + prefix.len() + 3).min(out.len());
+				let replacement = format!("{}***", prefix.trim_end_matches('-'));
+				out.replace_range(start..end, &replacement);
+				// Advance by the exact replacement length (`prefix.len() + 2`),
+				// never `prefix.len() + 3` which would land inside a trailing
+				// multi-byte UTF-8 char and panic on the next slice.
+				search_from = start + replacement.len();
 			} else {
-				search_from = key_start.max(search_from + 1);
-				if search_from >= out.len() {
-					break;
-				}
+				search_from = end.max(key_start);
+			}
+			if search_from >= out.len() {
+				break;
 			}
 		}
 	}
@@ -78,34 +98,49 @@ fn redact(message: &str) -> String {
 }
 
 pub fn log(app: &AppHandle, level: &str, message: &str) {
-	let _guard = match LOG_MUTEX.lock() {
+	let mut guard = match LOG_STATE.lock() {
 		Ok(g) => g,
 		Err(poisoned) => poisoned.into_inner(),
 	};
 	let path = log_path(app);
-	if let Some(dir) = path.parent() {
-		let _ = fs::create_dir_all(dir);
-	}
-	// Single-level rotation: once past the cap, keep the previous log as
-	// `tau.log.1` and start fresh.
-	if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_LOG_BYTES {
-		let backup = path.with_extension("log.1");
-		let _ = fs::remove_file(&backup);
-		let _ = fs::rename(&path, &backup);
-	}
 	let now = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.map(|d| d.as_millis())
 		.unwrap_or(0);
 	let line = format!("[{now}] [{level}] {}\n", redact(message));
-	let _ = fs::OpenOptions::new()
-		.create(true)
-		.append(true)
-		.open(&path)
-		.map(|mut f| {
-			use std::io::Write;
-			let _ = f.write_all(line.as_bytes());
-		});
+	let line_bytes = line.as_bytes();
+
+	let needs_reopen = guard
+		.as_ref()
+		.is_none_or(|s| s.path != path || s.bytes_written > MAX_LOG_BYTES);
+	if needs_reopen {
+		*guard = None;
+		if let Some(dir) = path.parent() {
+			let _ = fs::create_dir_all(dir);
+		}
+		if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_LOG_BYTES {
+			let backup = path.with_extension("log.1");
+			let _ = fs::remove_file(&backup);
+			let _ = fs::rename(&path, &backup);
+		}
+		if let Ok(file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+			let initial_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+			*guard = Some(LogWriterState {
+				path,
+				writer: BufWriter::new(file),
+				bytes_written: initial_len,
+			});
+		}
+	}
+
+	if let Some(state) = guard.as_mut() {
+		if state.writer.write_all(line_bytes).is_ok() {
+			let _ = state.writer.flush();
+			state.bytes_written += line_bytes.len() as u64;
+		} else {
+			*guard = None;
+		}
+	}
 }
 
 pub fn log_info(app: &AppHandle, message: &str) {
@@ -207,7 +242,20 @@ mod tests {
 
 	#[test]
 	fn key_immediately_at_end_after_other_content() {
-		// Non-ASCII before the key: byte offsets must stay on char boundaries.
-		assert_eq!(redact("错误：密钥 sk-1234567890"), "错误：密钥 sk***",);
+		// Non-ASCII before and immediately after the key: byte offsets must stay on char boundaries.
+		assert_eq!(redact("错误：密钥 sk-1234567890"), "错误：密钥 sk***");
+		assert_eq!(redact("密钥 sk-1234567890无效"), "密钥 sk***无效");
+	}
+
+	#[test]
+	fn masks_multiple_bearer_tokens_and_short_first() {
+		assert_eq!(
+			redact("first Bearer aaaaaaaa1111 then Bearer bbbbbbbb2222"),
+			"first Bearer *** then Bearer ***"
+		);
+		assert_eq!(
+			redact("short Bearer ok then Bearer longsecret1234"),
+			"short Bearer ok then Bearer ***"
+		);
 	}
 }

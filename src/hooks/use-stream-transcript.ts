@@ -1,5 +1,6 @@
-import { startTransition, useCallback, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef } from "react";
 import type { ChatMessage } from "../chat-types";
+import { chatStore } from "../stores/chat-store";
 
 export interface PendingDelta {
 	text?: string;
@@ -11,22 +12,39 @@ export interface PendingDelta {
  * Manages the committed transcript (`messages`) and the isolated in-flight
  * message (`stream`) together with animation-frame delta coalescing.
  *
- * Keeping the streaming message outside `messages` preserves memo identity
- * on every committed row while tokens arrive, and committing with the same
- * `id` lets markstream's smooth-streaming controller survive hand-off without
- * remounting.
+ * Writes go straight into `chatStore` instead of React state in `App.tsx`, so
+ * high-frequency streaming deltas never re-render the root shell and dialogs.
  */
 export function useStreamTranscript() {
-	const [messages, setMessages] = useState<ChatMessage[]>([]);
-	const [stream, setStream] = useState<ChatMessage | null>(null);
-	const streamRef = useRef<ChatMessage | null>(null);
-	streamRef.current = stream;
+	const messagesRef = useRef<ChatMessage[]>(chatStore.getState().messages);
+	const streamRef = useRef<ChatMessage | null>(chatStore.getState().stream);
 
 	const pendingDeltaRef = useRef<PendingDelta | null>(null);
 	const deltaFlushRef = useRef<{ raf: number | null; timer: number | null } | null>(null);
-	// Generation counter prevents a low-priority startTransition delta batch
-	// from overwriting an authoritative terminal update (text_end / message_end).
-	const deltaGenRef = useRef(0);
+	// Per-field generation counters prevent a low-priority startTransition delta
+	// batch for one block kind from overwriting a terminal update (text_end /
+	// toolcall_end) while letting unrelated fields in the same batch land.
+	const fieldGenRef = useRef<Record<keyof PendingDelta, number>>({
+		text: 0,
+		thinking: 0,
+		tool: 0,
+	});
+
+	const setMessages = useCallback(
+		(next: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
+			const resolved = typeof next === "function" ? next(messagesRef.current) : next;
+			if (resolved === messagesRef.current) return;
+			messagesRef.current = resolved;
+			chatStore.setState({ messages: resolved });
+		},
+		[],
+	);
+
+	const getTranscript = useCallback(
+		(): ChatMessage[] =>
+			streamRef.current ? [...messagesRef.current, streamRef.current] : messagesRef.current,
+		[],
+	);
 
 	const clearPendingDeltas = useCallback(() => {
 		const pending = deltaFlushRef.current;
@@ -36,8 +54,24 @@ export function useStreamTranscript() {
 			deltaFlushRef.current = null;
 		}
 		pendingDeltaRef.current = null;
-		deltaGenRef.current += 1;
+		fieldGenRef.current.text += 1;
+		fieldGenRef.current.thinking += 1;
+		fieldGenRef.current.tool += 1;
 	}, []);
+
+	const discardPendingDelta = useCallback((field: keyof PendingDelta) => {
+		if (pendingDeltaRef.current) {
+			const rest = { ...pendingDeltaRef.current };
+			delete rest[field];
+			pendingDeltaRef.current =
+				rest.text !== undefined || rest.thinking !== undefined || rest.tool !== undefined
+					? rest
+					: null;
+		}
+		fieldGenRef.current[field] += 1;
+	}, []);
+
+	useEffect(() => clearPendingDeltas, [clearPendingDeltas]);
 
 	const flushDeltas = useCallback(() => {
 		const pending = deltaFlushRef.current;
@@ -45,48 +79,52 @@ export function useStreamTranscript() {
 		if (pending.raf !== null) cancelAnimationFrame(pending.raf);
 		if (pending.timer !== null) window.clearTimeout(pending.timer);
 		deltaFlushRef.current = null;
-		const gen = deltaGenRef.current;
+		const gens = { ...fieldGenRef.current };
 		const d = pendingDeltaRef.current;
 		pendingDeltaRef.current = null;
 		if (!d) return;
 		startTransition(() => {
-			setStream((cur) => {
-				if (gen !== deltaGenRef.current) return cur;
-				if (!cur) return cur;
-				const blocks = [...cur.blocks];
-				if (d.text) {
-					const last = blocks[blocks.length - 1];
-					if (last?.kind === "text") {
-						blocks[blocks.length - 1] = { kind: "text", text: last.text + d.text };
-					} else {
-						blocks.push({ kind: "text", text: d.text });
-					}
+			const cur = streamRef.current;
+			if (!cur) return;
+			const applyText = d.text && gens.text === fieldGenRef.current.text;
+			const applyThinking = d.thinking && gens.thinking === fieldGenRef.current.thinking;
+			const applyTool = d.tool && gens.tool === fieldGenRef.current.tool;
+			if (!applyText && !applyThinking && !applyTool) return;
+			const blocks = [...cur.blocks];
+			if (applyText) {
+				const last = blocks[blocks.length - 1];
+				if (last?.kind === "text") {
+					blocks[blocks.length - 1] = { kind: "text", text: last.text + d.text };
+				} else {
+					blocks.push({ kind: "text", text: d.text! });
 				}
-				if (d.thinking) {
-					const last = blocks[blocks.length - 1];
-					if (last?.kind === "thinking") {
-						blocks[blocks.length - 1] = {
-							kind: "thinking",
-							text: last.text + d.thinking,
-						};
-					} else {
-						blocks.push({ kind: "thinking", text: d.thinking });
-					}
+			}
+			if (applyThinking) {
+				const last = blocks[blocks.length - 1];
+				if (last?.kind === "thinking") {
+					blocks[blocks.length - 1] = {
+						kind: "thinking",
+						text: last.text + d.thinking,
+					};
+				} else {
+					blocks.push({ kind: "thinking", text: d.thinking! });
 				}
-				if (d.tool) {
-					const last = blocks[blocks.length - 1];
-					if (last?.kind === "tool") {
-						blocks[blocks.length - 1] = {
-							kind: "tool",
-							name: last.name,
-							args: last.args + d.tool,
-						};
-					} else {
-						blocks.push({ kind: "tool", name: "…", args: d.tool });
-					}
+			}
+			if (applyTool) {
+				const last = blocks[blocks.length - 1];
+				if (last?.kind === "tool") {
+					blocks[blocks.length - 1] = {
+						kind: "tool",
+						name: last.name,
+						args: last.args + d.tool,
+					};
+				} else {
+					blocks.push({ kind: "tool", name: "…", args: d.tool! });
 				}
-				return { ...cur, blocks };
-			});
+			}
+			const next = { ...cur, blocks };
+			streamRef.current = next;
+			chatStore.setState({ stream: next });
 		});
 	}, []);
 
@@ -101,7 +139,11 @@ export function useStreamTranscript() {
 	}, [flushDeltas]);
 
 	const patchStream = useCallback((fn: (m: ChatMessage) => ChatMessage) => {
-		setStream((cur) => (cur ? fn(cur) : cur));
+		const cur = streamRef.current;
+		if (!cur) return;
+		const next = fn(cur);
+		streamRef.current = next;
+		chatStore.setState({ stream: next });
 	}, []);
 
 	/** Start a new in-flight message, committing any stale one first so aborted
@@ -109,8 +151,13 @@ export function useStreamTranscript() {
 	const startStream = useCallback((msg: ChatMessage) => {
 		const stale = streamRef.current;
 		streamRef.current = msg;
-		setStream(msg);
-		if (stale) setMessages((prev) => [...prev, stale]);
+		if (stale) {
+			const nextMsgs = [...messagesRef.current, stale];
+			messagesRef.current = nextMsgs;
+			chatStore.setState({ messages: nextMsgs, stream: msg });
+		} else {
+			chatStore.setState({ stream: msg });
+		}
 	}, []);
 
 	/** Commit the in-flight message into the transcript (preserving its id). */
@@ -118,31 +165,40 @@ export function useStreamTranscript() {
 		(fn?: (m: ChatMessage) => ChatMessage, fallback?: () => ChatMessage) => {
 			const cur = streamRef.current;
 			streamRef.current = null;
-			setStream(null);
-			if (cur) setMessages((prev) => [...prev, fn ? fn(cur) : cur]);
-			else if (fallback) setMessages((prev) => [...prev, fallback()]);
+			if (cur) {
+				const nextMsgs = [...messagesRef.current, fn ? fn(cur) : cur];
+				messagesRef.current = nextMsgs;
+				chatStore.setState({ messages: nextMsgs, stream: null });
+			} else if (fallback) {
+				const nextMsgs = [...messagesRef.current, fallback()];
+				messagesRef.current = nextMsgs;
+				chatStore.setState({ messages: nextMsgs, stream: null });
+			} else {
+				chatStore.setState({ stream: null });
+			}
 		},
 		[],
 	);
 
 	const clearStream = useCallback(() => {
+		if (streamRef.current === null) return;
 		streamRef.current = null;
-		setStream(null);
+		chatStore.setState({ stream: null });
 	}, []);
 
 	const clearTranscript = useCallback(() => {
-		clearStream();
-		setMessages([]);
-	}, [clearStream]);
+		streamRef.current = null;
+		messagesRef.current = [];
+		chatStore.setState({ messages: [], stream: null });
+	}, []);
 
 	return {
-		messages,
-		setMessages,
-		stream,
-		setStream,
+		messagesRef,
 		streamRef,
+		getTranscript,
+		setMessages,
 		pendingDeltaRef,
-		deltaGenRef,
+		discardPendingDelta,
 		clearPendingDeltas,
 		flushDeltas,
 		scheduleDeltaFlush,

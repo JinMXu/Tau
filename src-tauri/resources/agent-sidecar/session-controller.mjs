@@ -75,22 +75,32 @@ export function createStdioJsonlTransport() {
 	function attachStdinLines(onLine, onEof) {
 		const decoder = new StringDecoder("utf8");
 		let buffer = "";
+		let pos = 0;
 		const onData = (chunk) => {
 			buffer += typeof chunk === "string" ? chunk : decoder.write(chunk);
 			while (true) {
-				const newlineIndex = buffer.indexOf("\n");
-				if (newlineIndex === -1) return;
-				const line = buffer.slice(0, newlineIndex);
-				buffer = buffer.slice(newlineIndex + 1);
-				onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
+				const newlineIndex = buffer.indexOf("\n", pos);
+				if (newlineIndex === -1) {
+					if (pos > 0) {
+						buffer = buffer.slice(pos);
+						pos = 0;
+					}
+					return;
+				}
+				const end = newlineIndex > pos && buffer[newlineIndex - 1] === "\r" ? newlineIndex - 1 : newlineIndex;
+				const line = buffer.slice(pos, end);
+				pos = newlineIndex + 1;
+				onLine(line);
 			}
 		};
 		const onEnd = () => {
 			buffer += decoder.end();
-			if (buffer.length > 0) {
-				onLine(buffer.endsWith("\r") ? buffer.slice(0, -1) : buffer);
-				buffer = "";
+			if (pos < buffer.length) {
+				const rem = buffer.slice(pos);
+				onLine(rem.endsWith("\r") ? rem.slice(0, -1) : rem);
 			}
+			buffer = "";
+			pos = 0;
 			onEof?.();
 		};
 		process.stdin.on("data", onData);
@@ -233,7 +243,6 @@ const READ_ONLY_TOOL_NAMES = new Set([
 	"find",
 	"grep",
 	"todo_write",
-	"tau_open_in_editor",
 ]);
 
 /** One-line, user-facing summary of what a pending tool call would do. */

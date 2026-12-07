@@ -12,13 +12,58 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct WindowState {
 	width: f64,
 	height: f64,
 	x: i32,
 	y: i32,
 	maximized: bool,
+}
+
+impl Default for WindowState {
+	fn default() -> Self {
+		Self {
+			width: 1280.0,
+			height: 800.0,
+			x: i32::MIN,
+			y: i32::MIN,
+			maximized: false,
+		}
+	}
+}
+
+/// Prune old secondary-window state files (`window-state-*.json`), keeping at
+/// most 16 newest entries so repeated secondary windows don't accumulate files.
+fn prune_secondary_states<R: tauri::Runtime>(app: &AppHandle<R>) {
+	let Ok(dir) = app.path().app_config_dir() else {
+		return;
+	};
+	let Ok(entries) = fs::read_dir(&dir) else {
+		return;
+	};
+	let mut secondary: Vec<(std::time::SystemTime, PathBuf)> = entries
+		.flatten()
+		.filter_map(|e| {
+			let name = e.file_name().to_string_lossy().into_owned();
+			if !name.starts_with("window-state-") || !name.ends_with(".json") {
+				return None;
+			}
+			let mtime = e
+				.metadata()
+				.ok()
+				.and_then(|m| m.modified().ok())
+				.unwrap_or(std::time::UNIX_EPOCH);
+			Some((mtime, e.path()))
+		})
+		.collect();
+	if secondary.len() <= 16 {
+		return;
+	}
+	secondary.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
+	for (_, old_path) in secondary.into_iter().skip(16) {
+		let _ = fs::remove_file(old_path);
+	}
 }
 
 fn state_path<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) -> PathBuf {
@@ -128,6 +173,7 @@ fn on_screen<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> bool {
 
 /// Restore the window size/position saved from the previous run.
 pub fn restore<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+	prune_secondary_states(window.app_handle());
 	let path = state_path(window.app_handle(), window.label());
 	let Ok(raw) = fs::read_to_string(&path) else {
 		return;
@@ -178,13 +224,7 @@ fn lock_state(state: &Mutex<WindowState>) -> std::sync::MutexGuard<'_, WindowSta
 /// Persist window geometry (debounced) while the window is being resized/moved.
 pub fn attach<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
 	let path = state_path(window.app_handle(), window.label());
-	let state = Arc::new(Mutex::new(WindowState {
-		width: 1280.0,
-		height: 800.0,
-		x: i32::MIN,
-		y: i32::MIN,
-		maximized: false,
-	}));
+	let state = Arc::new(Mutex::new(WindowState::default()));
 	let saving = Arc::new(AtomicBool::new(false));
 	let win = window.clone();
 

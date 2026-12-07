@@ -138,14 +138,21 @@ pub fn naive_to_unix_ms(naive: NaiveDateTime) -> Option<u64> {
 pub fn unix_ms_to_naive(ms: u64) -> Option<NaiveDateTime> {
 	let secs = (ms / 1_000) as i64;
 	let nanos = ((ms % 1_000) * 1_000_000) as u32;
-	Some(chrono::DateTime::from_timestamp(secs, nanos)?.naive_local())
+	Some(
+		chrono::DateTime::from_timestamp(secs, nanos)?
+			.with_timezone(&Local)
+			.naive_local(),
+	)
 }
 
 /// Next scheduled unix-ms strictly after `anchor_ms` (the last run, or the
-/// creation/enable moment). `now_ms` is the current unix time. Daily/weekly
-/// slots are wall-clock anchored: when the computed slot is already in the
-/// past (a stale anchor, e.g. an automation re-enabled after weeks), it walks
-/// forward to the next slot after *now* instead of firing immediately.
+/// creation/enable moment) and strictly after `now_ms`.
+///
+/// - `Once`: returns `at_ms` iff `at_ms > anchor_ms`.
+/// - `Interval`: advances in pure Unix-ms by whole `step` increments in O(1),
+///   avoiding local wall-clock DST skew and offline-gap loop limits.
+/// - `Daily` / `Weekly`: wall-clock anchored starting from `max(anchor, now)`
+///   so stale anchors jump directly to the next slot after `now`.
 pub fn next_run_ms<F, G>(
 	schedule: &Schedule,
 	anchor_ms: u64,
@@ -165,15 +172,24 @@ where
 				None
 			}
 		}
+		Schedule::Interval { every_minutes } => {
+			let step = ((*every_minutes).max(1) as u64).saturating_mul(60_000);
+			if anchor_ms >= now_ms {
+				anchor_ms.checked_add(step)
+			} else {
+				let k = (now_ms - anchor_ms) / step + 1;
+				anchor_ms.checked_add(k.saturating_mul(step))
+			}
+		}
 		other => {
-			let anchor = to_naive(anchor_ms)?;
+			let anchor = to_naive(anchor_ms.max(now_ms))?;
 			let mut slot = to_slot_ms(other, anchor, now_ms, &from_naive);
 			let mut guard = 0;
 			while slot <= now_ms {
 				let slot_naive = to_naive(slot)?;
 				slot = to_slot_ms(other, slot_naive, now_ms, &from_naive);
 				guard += 1;
-				if guard > 400 {
+				if guard > 32 {
 					return None;
 				}
 			}
@@ -182,18 +198,23 @@ where
 	}
 }
 
-/// Naive slot → unix-ms. Around DST transitions chrono may find no such local
-/// time (spring-forward gap); fall back to "one hour from now" rather than
-/// losing the slot.
+/// Naive slot → unix-ms. Around DST spring-forward transitions chrono may find
+/// no such local time (`None`); step forward in 15-minute increments past the
+/// gap instead of firing prematurely.
 fn to_slot_ms<G>(schedule: &Schedule, after: NaiveDateTime, now_ms: u64, from_naive: G) -> u64
 where
 	G: Fn(NaiveDateTime) -> Option<u64>,
 {
-	match next_after(schedule, after) {
-		Some(naive) => from_naive(naive)
-			.unwrap_or_else(|| now_ms + Duration::hours(1).num_milliseconds() as u64),
-		None => now_ms + Duration::hours(1).num_milliseconds() as u64,
+	let Some(naive) = next_after(schedule, after) else {
+		return now_ms + Duration::hours(1).num_milliseconds() as u64;
+	};
+	for step in 0..=8 {
+		let candidate = naive + Duration::minutes(step * 15);
+		if let Some(ms) = from_naive(candidate) {
+			return ms;
+		}
 	}
+	now_ms + Duration::hours(1).num_milliseconds() as u64
 }
 
 #[cfg(test)]
@@ -347,5 +368,25 @@ mod tests {
 		let got_naive = to_naive(got).unwrap();
 		assert_eq!(got_naive.time(), parse_hhmm("09:00").unwrap());
 		assert!(got > now, "slot {got} must be strictly after now {now}");
+	}
+
+	#[test]
+	fn real_local_round_trip_and_long_interval_offline_gap() {
+		let now = 1_780_000_000_000u64;
+		let naive = unix_ms_to_naive(now).unwrap();
+		let back = naive_to_unix_ms(naive).unwrap();
+		// Matches down to seconds (and survives non-UTC+0 offsets).
+		assert_eq!(back / 1000, now / 1000);
+
+		let ten_days_ago = now - 10 * 24 * 3600 * 1_000;
+		let next = next_run_ms(
+			&Schedule::Interval { every_minutes: 1 },
+			ten_days_ago,
+			now,
+			unix_ms_to_naive,
+			naive_to_unix_ms,
+		)
+		.expect("1-minute interval after 10-day gap must not return None");
+		assert!(next > now && next <= now + 60_000);
 	}
 }

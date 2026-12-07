@@ -20,6 +20,7 @@
 mod llama;
 mod misc_cmds;
 mod pi_process;
+mod session_index;
 mod session_ops;
 mod session_store;
 mod util;
@@ -34,9 +35,7 @@ use session_store::*;
 
 // The rest of the crate reaches these through `crate::pi::…`, unchanged.
 pub(crate) use crate::pi_session::MAX_JSONL_LINE;
-pub(crate) use misc_cmds::agent_dir;
-#[cfg(windows)]
-pub(crate) use pi_process::CREATE_NO_WINDOW_KILL;
+pub(crate) use misc_cmds::{agent_dir, authorize_workspace};
 #[cfg(test)]
 pub(crate) use pi_process::ENV_GUARD;
 pub(crate) use pi_process::{
@@ -45,7 +44,10 @@ pub(crate) use pi_process::{
 	vendored_runtime_dirs, PiProcess, PiState, MAX_EVENT_LINE,
 };
 pub(crate) use session_store::{default_session_dir, home_dir, require_session_path};
-pub(crate) use util::{no_console_window, no_project_dir, unique_suffix};
+pub(crate) use util::{
+	kill_process_tree, no_console_window, no_project_dir, run_blocking, strip_verbatim_prefix,
+	unique_suffix, write_atomic,
+};
 
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
 	let pi_state = PiState::default();
@@ -137,6 +139,7 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
 			crate::rebuild_menu,
 			crate::log_frontend,
 			crate::log_frontend_info,
+			crate::runtime_log::diag_heartbeat_enabled,
 			crate::export_diagnostics,
 			crate::update::update_check,
 			crate::update::update_get_cached,
@@ -314,9 +317,8 @@ mod tests {
 	}
 
 	#[test]
-	fn llama_curl_args_refuse_to_send_the_key_to_a_public_host() {
-		let key = Some("secret-llama-key".to_string());
-		// Local and LAN routers keep working (with the key).
+	fn llama_url_validation_refuses_public_hosts_and_bad_schemes() {
+		// Local and LAN routers keep working.
 		for url in [
 			"http://127.0.0.1:8080",
 			"http://192.168.1.50:8080",
@@ -324,18 +326,18 @@ mod tests {
 			"http://[::1]:8080",
 		] {
 			assert!(
-				llama_curl_args(url, &key, "/v1/models").is_ok(),
+				validate_llama_url(url, "/v1/models").is_ok(),
 				"{url} should work"
 			);
 		}
-		// A public host is refused outright — the key never reaches argv.
+		// A public host is refused outright — credentials never leave LAN.
 		for url in [
 			"https://attacker.example/v1/models",
 			"http://8.8.8.8:8080",
 			// userinfo must not launder the check.
 			"http://127.0.0.1@attacker.example",
 		] {
-			let err = llama_curl_args(url, &key, "/v1/models")
+			let err = validate_llama_url(url, "/v1/models")
 				.err()
 				.unwrap_or_else(|| panic!("{url} must be refused"));
 			assert!(
@@ -343,12 +345,8 @@ mod tests {
 				"unexpected error: {err}"
 			);
 		}
-		// The host rule is unconditional, not a key-only gate: the feature is
-		// local/LAN routers, so a public address fails whether or not a key is
-		// stored (the error stays the same).
-		let err = llama_curl_args("https://attacker.example", &None, "/v1/models")
-			.expect_err("a public host must be refused even without a key");
-		assert!(err.contains("local or private-network"));
+		// Non-http(s) schemes are rejected.
+		assert!(validate_llama_url("file:///etc/passwd", "/v1/models").is_err());
 	}
 
 	#[test]
@@ -765,6 +763,13 @@ mod tests {
 		);
 		// Garbage offsets are rejected rather than mis-parsed.
 		assert!(parse_iso_ms("2026-08-12T12:00:00+99:00").is_none());
+		assert!(parse_iso_ms("2026-08-12T12:00:00+中a").is_none());
+		// Real Unix epoch check (previous hand-rolled math omitted the 1970 offset).
+		assert_eq!(parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+		assert_eq!(
+			parse_iso_ms("2024-01-01T00:00:00.000Z"),
+			Some(1_704_067_200_000)
+		);
 	}
 
 	#[test]

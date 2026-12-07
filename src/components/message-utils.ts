@@ -13,42 +13,62 @@ export type DiffLine = { type: "ctx" | "del" | "add"; text: string };
 export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
 	const a = oldText.replace(/\n$/, "").split("\n");
 	const b = newText.replace(/\n$/, "").split("\n");
-	const n = a.length;
-	const m = b.length;
+	const totalA = a.length;
+	const totalB = b.length;
+	// Trim matching leading and trailing lines first so local edits inside large
+	// files run LCS on the changed slice rather than an O(N*M) full matrix.
+	let prefix = 0;
+	while (prefix < totalA && prefix < totalB && a[prefix] === b[prefix]) {
+		prefix++;
+	}
+	let suffix = 0;
+	while (
+		totalA - suffix > prefix &&
+		totalB - suffix > prefix &&
+		a[totalA - 1 - suffix] === b[totalB - 1 - suffix]
+	) {
+		suffix++;
+	}
+	const n = totalA - prefix - suffix;
+	const m = totalB - prefix - suffix;
 	if (n * m > 1_000_000) {
-		return [
-			...a.map((text): DiffLine => ({ type: "del", text })),
-			...b.map((text): DiffLine => ({ type: "add", text })),
-		];
+		const out: DiffLine[] = [];
+		for (let k = 0; k < prefix; k++) out.push({ type: "ctx", text: a[k] });
+		for (let k = 0; k < n; k++) out.push({ type: "del", text: a[prefix + k] });
+		for (let k = 0; k < m; k++) out.push({ type: "add", text: b[prefix + k] });
+		for (let k = totalA - suffix; k < totalA; k++) out.push({ type: "ctx", text: a[k] });
+		return out;
 	}
 	const width = m + 1;
 	const dp = new Uint32Array((n + 1) * width);
 	for (let i = n - 1; i >= 0; i--) {
 		for (let j = m - 1; j >= 0; j--) {
 			dp[i * width + j] =
-				a[i] === b[j]
+				a[prefix + i] === b[prefix + j]
 					? dp[(i + 1) * width + j + 1] + 1
 					: Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1]);
 		}
 	}
 	const out: DiffLine[] = [];
+	for (let k = 0; k < prefix; k++) out.push({ type: "ctx", text: a[k] });
 	let i = 0;
 	let j = 0;
 	while (i < n && j < m) {
-		if (a[i] === b[j]) {
-			out.push({ type: "ctx", text: a[i] });
+		if (a[prefix + i] === b[prefix + j]) {
+			out.push({ type: "ctx", text: a[prefix + i] });
 			i++;
 			j++;
 		} else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
-			out.push({ type: "del", text: a[i] });
+			out.push({ type: "del", text: a[prefix + i] });
 			i++;
 		} else {
-			out.push({ type: "add", text: b[j] });
+			out.push({ type: "add", text: b[prefix + j] });
 			j++;
 		}
 	}
-	while (i < n) out.push({ type: "del", text: a[i++] });
-	while (j < m) out.push({ type: "add", text: b[j++] });
+	while (i < n) out.push({ type: "del", text: a[prefix + i++] });
+	while (j < m) out.push({ type: "add", text: b[prefix + j++] });
+	for (let k = totalA - suffix; k < totalA; k++) out.push({ type: "ctx", text: a[k] });
 	return out;
 }
 

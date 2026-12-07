@@ -87,11 +87,24 @@ window.addEventListener("beforeunload", () => {
 //   - this renderer ping: needs BOTH a live renderer and a main thread that
 //     still processes IPC.
 // Whichever line stops first in tau.log identifies the frozen piece.
-setInterval(() => {
-	void invoke("log_frontend_info", {
-		message: `renderer alive (${document.visibilityState})`,
-	}).catch(() => {});
-}, 15000);
+// Disabled by default so idle windows don't wake IPC every 15s; enable with
+// `TAU_DIAG_HEARTBEAT=1` or `localStorage.setItem("tau_diag_heartbeat", "1")`.
+const startHeartbeat = () => {
+	setInterval(() => {
+		void invoke("log_frontend_info", {
+			message: `renderer alive (${document.visibilityState})`,
+		}).catch(() => {});
+	}, 15000);
+};
+if (localStorage.getItem("tau_diag_heartbeat") === "1") {
+	startHeartbeat();
+} else {
+	void invoke<boolean>("diag_heartbeat_enabled")
+		.then((enabled) => {
+			if (enabled) startHeartbeat();
+		})
+		.catch(() => {});
+}
 
 // Chromium marks a fully-occluded WebView2 page hidden (native window
 // occlusion tracking), so these transitions timestamp exactly when the

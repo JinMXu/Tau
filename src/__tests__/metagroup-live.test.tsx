@@ -81,7 +81,14 @@ describe("live meta group streaming", () => {
 			},
 			[user, assistant],
 		);
-		// the group's expanded body shows the output text
+		// Once expanded, the tool card mounts and streams the output text
+		const toolToggle = container.querySelector(
+			'.meta-group button[aria-expanded="false"]',
+		) as HTMLButtonElement | null;
+		expect(toolToggle).toBeTruthy();
+		await act(async () => {
+			toolToggle?.click();
+		});
 		expect(container.textContent).toContain("file one");
 	});
 
@@ -142,5 +149,226 @@ describe("live meta group streaming", () => {
 			);
 		});
 		expect(container.querySelector(".meta-group.live")).toBeNull();
+	});
+
+	it("strips workspace prefix in tool paths and formats relative directory cleanly", async () => {
+		const c: ChatMessage = {
+			id: 10,
+			role: "assistant",
+			blocks: [
+				{
+					kind: "tool",
+					name: "read",
+					args: JSON.stringify({ path: "D:/agents/pi-gui/src/App.tsx" }),
+				},
+				{
+					kind: "tool",
+					name: "bash",
+					args: JSON.stringify({ command: "tsc --noEmit" }),
+				},
+			],
+			streaming: false,
+		};
+		const r1: ChatMessage = {
+			id: 11,
+			role: "tool",
+			blocks: [{ kind: "tool", name: "read", args: "export function App() {}", result: true }],
+			streaming: false,
+		};
+		const r2: ChatMessage = {
+			id: 12,
+			role: "tool",
+			blocks: [{ kind: "tool", name: "bash", args: "ok", result: true }],
+			streaming: false,
+		};
+		const done: ChatMessage = {
+			id: 13,
+			role: "assistant",
+			blocks: [{ kind: "text", text: "Done." }],
+			streaming: false,
+		};
+		await act(async () => {
+			root.render(
+				<div className="chat-scroll">
+					<MessageList
+						messages={[user, c, r1, r2, done]}
+						stream={null}
+						streaming={false}
+						working={false}
+						workspace="D:/agents/pi-gui"
+						t={t}
+					/>
+				</div>,
+			);
+		});
+		const headBtn = container.querySelector(
+			'.meta-group button[aria-expanded="false"]',
+		) as HTMLButtonElement | null;
+		expect(headBtn).not.toBeNull();
+		await act(async () => {
+			headBtn?.click();
+		});
+		expect(container.textContent).toContain("src/");
+		expect(container.textContent).toContain("App.tsx");
+		expect(container.textContent).not.toContain("D:/agents/pi-gui");
+	});
+
+	it("coalesces consecutive settled read calls into a read batch pill row and expands on click", async () => {
+		const mkCall = (id: number, path: string): ChatMessage => ({
+			id,
+			role: "assistant",
+			blocks: [{ kind: "tool", name: "read", args: JSON.stringify({ path }) }],
+			streaming: false,
+		});
+		const mkRes = (id: number): ChatMessage => ({
+			id,
+			role: "tool",
+			blocks: [{ kind: "tool", name: "read", args: "ok", result: true }],
+			streaming: false,
+		});
+		const done: ChatMessage = {
+			id: 30,
+			role: "assistant",
+			blocks: [{ kind: "text", text: "Summary ready." }],
+			streaming: false,
+		};
+		await act(async () => {
+			root.render(
+				<div className="chat-scroll">
+					<MessageList
+						messages={[
+							user,
+							mkCall(20, "D:/agents/pi-gui/src/a.ts"),
+							mkRes(21),
+							mkCall(22, "D:/agents/pi-gui/src/b.ts"),
+							mkRes(23),
+							mkCall(24, "D:/agents/pi-gui/src/c.ts"),
+							mkRes(25),
+							done,
+						]}
+						stream={null}
+						streaming={false}
+						working={false}
+						workspace="D:/agents/pi-gui"
+						t={t}
+					/>
+				</div>,
+			);
+		});
+		const headBtn = container.querySelector(
+			'.meta-group button[aria-expanded="false"]',
+		) as HTMLButtonElement | null;
+		await act(async () => {
+			headBtn?.click();
+		});
+		const batch = container.querySelector(".meta-read-batch");
+		expect(batch).not.toBeNull();
+		expect(batch?.textContent).toContain("a.ts");
+		expect(batch?.textContent).toContain("b.ts");
+		expect(batch?.textContent).toContain("c.ts");
+		expect(container.querySelector(".meta-read-batch-items")).toBeNull();
+
+		const batchBtn = batch?.querySelector("button") as HTMLButtonElement | null;
+		await act(async () => {
+			batchBtn?.click();
+		});
+		expect(container.querySelector(".meta-read-batch-items")).not.toBeNull();
+	});
+
+	it("renders concise summary for settled non-empty thinking and skips empty thinking blocks", async () => {
+		const c: ChatMessage = {
+			id: 40,
+			role: "assistant",
+			blocks: [
+				{ kind: "thinking", text: "   \n  " },
+				{ kind: "thinking", text: "**Inspect workspace structure cleanly.**\nLet me read README." },
+				{ kind: "tool", name: "read", args: JSON.stringify({ path: "README.md" }) },
+			],
+			streaming: false,
+		};
+		const r: ChatMessage = {
+			id: 41,
+			role: "tool",
+			blocks: [{ kind: "tool", name: "read", args: "# Readme", result: true }],
+			streaming: false,
+		};
+		const done: ChatMessage = {
+			id: 42,
+			role: "assistant",
+			blocks: [{ kind: "text", text: "Checked." }],
+			streaming: false,
+		};
+		await act(async () => {
+			root.render(
+				<div className="chat-scroll">
+					<MessageList
+						messages={[user, c, r, done]}
+						stream={null}
+						streaming={false}
+						working={false}
+						t={t}
+					/>
+				</div>,
+			);
+		});
+		const headBtn = container.querySelector(
+			'.meta-group button[aria-expanded="false"]',
+		) as HTMLButtonElement | null;
+		await act(async () => {
+			headBtn?.click();
+		});
+		const thinkRows = container.querySelectorAll(".meta-think-row");
+		expect(thinkRows.length).toBe(1);
+		expect(thinkRows[0]?.textContent).toContain("Inspect workspace structure cleanly.");
+	});
+
+	it("summarizes todo_write calls and avoids stale tool names or duplicate timers during inter-tool pauses", async () => {
+		const c: ChatMessage = {
+			id: 50,
+			role: "assistant",
+			blocks: [
+				{
+					kind: "tool",
+					name: "todo_write",
+					args: JSON.stringify({
+						todos: [
+							{ content: "Scan repo", status: "completed" },
+							{ content: "Reading core files", status: "in_progress" },
+						],
+					}),
+				},
+			],
+			streaming: false,
+		};
+		const r: ChatMessage = {
+			id: 51,
+			role: "tool",
+			blocks: [{ kind: "tool", name: "todo_write", args: "ok", result: true }],
+			streaming: false,
+		};
+
+		// Inter-tool wait: call completed, run still active.
+		await act(async () => {
+			root.render(
+				<div className="chat-scroll">
+					<MessageList
+						messages={[user, c, r]}
+						stream={null}
+						streaming={false}
+						working
+						textStreaming={false}
+						t={t}
+					/>
+				</div>,
+			);
+		});
+
+		const statusEl = container.querySelector('.meta-group.live [role="status"]');
+		expect(statusEl).not.toBeNull();
+		expect(statusEl?.textContent).toContain("Thinking");
+		expect(statusEl?.textContent).not.toContain("Update todos");
+		expect(container.querySelector('.meta-group [role="timer"]')).toBeNull();
+		expect(container.textContent).toContain("Update todos");
+		expect(container.textContent).toContain("1/2 · Reading core files");
 	});
 });

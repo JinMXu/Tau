@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { MessageCatalog } from "../i18n";
 import type { TodoItem } from "./chat-rows";
 import { TodoList, type TodoItem as BeuiTodoItem } from "./agents/todo-list";
@@ -9,7 +9,7 @@ const COLLAPSED_KEY = "pi-gui.todoCollapsed.v1";
  * TodoPanel — floating agent task-list card powered by beUI's TodoList.
  * Hidden entirely when the session never used the todo tool.
  */
-export function TodoPanel({
+export const TodoPanel = memo(function TodoPanel({
 	todos,
 	agentActive,
 	t,
@@ -24,6 +24,7 @@ export function TodoPanel({
 		localStorage.setItem(COLLAPSED_KEY, expanded ? "0" : "1");
 	}, [expanded]);
 
+	const labels = useMemo(() => ({ title: t.todo.title }), [t.todo.title]);
 	const items = useMemo<BeuiTodoItem[]>(
 		() =>
 			todos.map((todo, i) => ({
@@ -52,8 +53,8 @@ export function TodoPanel({
 				onOpenChange={setExpanded}
 				collapseOnComplete={false}
 				maxHeight={220}
-				labels={{ title: t.todo.title }}
+				labels={labels}
 			/>
 		</div>
 	);
-}
+});

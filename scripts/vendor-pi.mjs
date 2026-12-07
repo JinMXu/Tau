@@ -59,6 +59,19 @@ const opt = (name) => {
 const PI_VERSION = opt("pi") ?? PI_VERSION_DEFAULT;
 const NODE_VERSION = (opt("node") ?? NODE_VERSION_DEFAULT).replace(/^v?/i, "v");
 
+const log = (...m) => console.log("[vendor-pi]", ...m);
+const die = (m) => {
+	console.error("[vendor-pi]", m);
+	process.exit(1);
+};
+
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(PI_VERSION)) {
+	die(`invalid --pi version '${PI_VERSION}' (expected semver e.g. 1.7.0)`);
+}
+if (!/^v\d+\.\d+\.\d+$/.test(NODE_VERSION)) {
+	die(`invalid --node version '${NODE_VERSION}' (expected vMAJOR.MINOR.PATCH e.g. v22.23.2)`);
+}
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dest = resolve(root, "src-tauri", "resources", "pi-runtime");
 const manifestPath = resolve(dest, "manifest.json");
@@ -72,12 +85,6 @@ const cliJs = resolve(
 	"bundle",
 	"cli.js",
 );
-
-const log = (...m) => console.log("[vendor-pi]", ...m);
-const die = (m) => {
-	console.error("[vendor-pi]", m);
-	process.exit(1);
-};
 
 // A local package.json makes npm treat `dest` as the project root — without
 // it, npm walks up to Tau's own package.json and installs into (and prunes!)
@@ -110,7 +117,12 @@ function manifestMatches() {
 	try {
 		const m = JSON.parse(readFileSync(manifestPath, "utf8"));
 		return (
-			m.pi === PI_VERSION && m.node === NODE_VERSION && existsSync(nodeExe) && existsSync(cliJs)
+			m.pi === PI_VERSION &&
+			m.node === NODE_VERSION &&
+			m.platform === process.platform &&
+			m.arch === process.arch &&
+			existsSync(nodeExe) &&
+			existsSync(cliJs)
 		);
 	} catch {
 		return false;
@@ -148,9 +160,16 @@ async function downloadNode() {
 		log(`downloading ${url}`);
 		const res = await fetch(url, { redirect: "follow" });
 		if (!res.ok) die(`node download failed: HTTP ${res.status} (${url})`);
-		const out = createWriteStream(nodeExe);
-		await pipeline(Readable.fromWeb(res.body), out);
-		await verifyShasums(nodeExe, `win-x64/node.exe`);
+		const partPath = `${nodeExe}.part`;
+		rmSync(partPath, { force: true });
+		try {
+			await pipeline(Readable.fromWeb(res.body), createWriteStream(partPath));
+			await verifyShasums(partPath, `win-x64/node.exe`);
+			renameSync(partPath, nodeExe);
+		} catch (err) {
+			rmSync(partPath, { force: true });
+			throw err;
+		}
 	} else {
 		const distName = `node-${NODE_VERSION}-${process.platform}-${process.arch}`;
 		const url = `https://nodejs.org/dist/${NODE_VERSION}/${distName}.tar.gz`;
@@ -160,14 +179,17 @@ async function downloadNode() {
 		const tmp = resolve(dest, ".node-download");
 		rmSync(tmp, { recursive: true, force: true });
 		mkdirSync(tmp, { recursive: true });
-		const tarball = resolve(tmp, "node.tar.gz");
-		await pipeline(Readable.fromWeb(res.body), createWriteStream(tarball));
-		await verifyShasums(tarball, `${distName}.tar.gz`);
-		const untar = spawnSync("tar", ["-xzf", tarball, "-C", tmp], { stdio: "inherit" });
-		if (untar.status !== 0) die(`tar extraction failed (exit ${untar.status})`);
-		renameSync(resolve(tmp, distName, "bin", "node"), nodeExe);
-		chmodSync(nodeExe, 0o755);
-		rmSync(tmp, { recursive: true, force: true });
+		try {
+			const tarball = resolve(tmp, "node.tar.gz");
+			await pipeline(Readable.fromWeb(res.body), createWriteStream(tarball));
+			await verifyShasums(tarball, `${distName}.tar.gz`);
+			const untar = spawnSync("tar", ["-xzf", tarball, "-C", tmp], { stdio: "inherit" });
+			if (untar.status !== 0) die(`tar extraction failed (exit ${untar.status})`);
+			renameSync(resolve(tmp, distName, "bin", "node"), nodeExe);
+			chmodSync(nodeExe, 0o755);
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
 	}
 	const mb = (statSync(nodeExe).size / 1024 / 1024).toFixed(1);
 	log(`${basename(nodeExe)} written (${mb} MB)`);
@@ -215,7 +237,14 @@ function installPi() {
 	mkdirSync(dest, { recursive: true });
 	ensureLocalPackageJson();
 	const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-	const baseArgs = ["--omit=dev", "--no-audit", "--no-fund", "--loglevel=error"];
+	const isCI = process.env.CI === "true" || process.env.CI === "1";
+	const baseArgs = [
+		"--omit=dev",
+		"--no-audit",
+		"--no-fund",
+		"--loglevel=error",
+		"--registry=https://registry.npmjs.org",
+	];
 	let res;
 	if (storedLockMatches()) {
 		// Pinned path: npm ci installs exactly the committed tree.
@@ -226,6 +255,11 @@ function installPi() {
 			stdio: "inherit",
 			shell: process.platform === "win32",
 		});
+		if (res.status !== 0 && isCI) {
+			die(`npm ci failed in CI (exit ${res.status}) — refusing unpinned fallback`);
+		}
+	} else if (isCI) {
+		die(`committed scripts/pi-runtime-lock.json does not match PI_VERSION=${PI_VERSION} in CI`);
 	}
 	if (!res || res.status !== 0) {
 		if (res) log(`npm ci failed (exit ${res.status}) — falling back to npm install`);
@@ -262,7 +296,13 @@ if (!existsSync(cliJs)) die(`pi entrypoint missing after install: ${cliJs}`);
 writeFileSync(
 	manifestPath,
 	JSON.stringify(
-		{ pi: PI_VERSION, node: NODE_VERSION, vendoredAt: new Date().toISOString() },
+		{
+			pi: PI_VERSION,
+			node: NODE_VERSION,
+			platform: process.platform,
+			arch: process.arch,
+			vendoredAt: new Date().toISOString(),
+		},
 		null,
 		2,
 	) + "\n",

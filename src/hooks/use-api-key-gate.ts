@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import type { MessageCatalog } from "../i18n";
 import { authSetKey, authStatus, type AuthProviderStatus } from "../pi";
 
@@ -18,7 +18,6 @@ export function useApiKeyGate({
 	toast: (msg: string) => void;
 	setApiKeyDialog: (dialog: { provider: string } | null) => void;
 }) {
-	const [, setAuthProviders] = useState<AuthProviderStatus[]>([]);
 	const apiKeyResolversRef = useRef<((saved: boolean) => void)[]>([]);
 
 	const ensureProviderKey = useCallback(async (): Promise<boolean> => {
@@ -29,7 +28,6 @@ export function useApiKeyGate({
 		let statuses: AuthProviderStatus[];
 		try {
 			statuses = await authStatus();
-			setAuthProviders(statuses);
 		} catch {
 			return true; // cannot check — let pi surface the error
 		}
@@ -45,7 +43,6 @@ export function useApiKeyGate({
 	const handleApiKeySave = useCallback(
 		async (provider: string, key: string) => {
 			await authSetKey(provider, key);
-			setAuthProviders(await authStatus());
 			const resolvers = apiKeyResolversRef.current;
 			apiKeyResolversRef.current = [];
 			for (const r of resolvers) r(true);

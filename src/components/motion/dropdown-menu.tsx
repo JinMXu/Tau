@@ -1,7 +1,7 @@
 "use client";
 // beui.dev/components/motion/dropdown-menu
 
-import { Check, ChevronRight } from "lucide-react";
+import { Check } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   cloneElement,
@@ -9,7 +9,6 @@ import {
   isValidElement,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type MutableRefObject,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -21,27 +20,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { enabledItems } from "@/components/motion/menu/use-menu-navigation";
 import { SPRING_PANEL } from "@/lib/ease";
 import { type DismissReason, useDismiss } from "@/lib/hooks/use-dismiss";
 import { PresenceGate } from "@/lib/presence-gate";
-import { useSound } from "@/lib/sound";
-import { closeSound } from "@/lib/sounds/close";
-import { openSound } from "@/lib/sounds/open";
-import { selectSound } from "@/lib/sounds/select";
 import { assignRef } from "@/lib/merge-refs";
 import { cn } from "@/lib/utils";
-import { type FocusTarget, RootContext, type RootContextValue, useLevel, useRoot } from "./dropdown-menu/context";
+import { type FocusTarget, RootContext, type RootContextValue, useRoot } from "./dropdown-menu/context";
 import { type DropdownMenuItemProps, ItemBase } from "./dropdown-menu/item-base";
 import { MenuPanel } from "./dropdown-menu/menu-panel";
 import type { Align } from "./dropdown-menu/placement";
 
 export type { DropdownMenuItemProps } from "./dropdown-menu/item-base";
-
-// Long enough to skip the submenus a pointer crosses on its way somewhere else.
-const SUB_OPEN_DELAY = 100;
-// How long a pointer heading for an open submenu may cross sibling rows.
-const SUB_GRACE = 300;
 
 type TriggerElementProps = React.HTMLAttributes<HTMLElement> & {
   ref?: Ref<HTMLElement>;
@@ -60,11 +49,6 @@ export interface DropdownMenuProps {
   defaultOpen?: boolean;
   /** Called with the new open state when the menu opens or closes. */
   onOpenChange?: (open: boolean) => void;
-  /**
-   * Play a soft sweep as the menu opens and closes, and a tick for checkbox
-   * and radio rows. Off by default; a `SoundProvider` can mute it app-wide.
-   */
-  sound?: boolean;
 }
 
 export function DropdownMenu({
@@ -72,7 +56,6 @@ export function DropdownMenu({
   open: controlledOpen,
   defaultOpen = false,
   onOpenChange,
-  sound = false,
 }: DropdownMenuProps) {
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const [focusTarget, setFocusTarget] = useState<FocusTarget>("first");
@@ -84,24 +67,19 @@ export function DropdownMenu({
   const menuId = useId();
   const triggerId = useId();
   const reduce = useReducedMotion() ?? false;
-  const playOpen = useSound(openSound, { enabled: sound });
-  const playClose = useSound(closeSound, { enabled: sound });
-  const playSelect = useSound(selectSound, { enabled: sound });
 
   useEffect(() => setMounted(true), []);
 
   const setOpen = useCallback(
     (next: boolean, focus: FocusTarget = "first", now = false) => {
       if (next !== open) {
-        if (next) playOpen();
-        else playClose();
         setInstant(now);
       }
       if (next) setFocusTarget(focus);
       if (!controlled) setInternalOpen(next);
       onOpenChange?.(next);
     },
-    [controlled, onOpenChange, open, playOpen, playClose],
+    [controlled, onOpenChange, open],
   );
 
   // Focus goes back to the trigger when the menu closes from inside it, or
@@ -132,9 +110,8 @@ export function DropdownMenu({
       triggerRef,
       reduce,
       mounted,
-      playSelect,
     }),
-    [open, setOpen, focusTarget, instant, menuId, triggerId, reduce, mounted, playSelect],
+    [open, setOpen, focusTarget, instant, menuId, triggerId, reduce, mounted],
   );
 
   return <RootContext.Provider value={value}>{children}</RootContext.Provider>;
@@ -269,55 +246,6 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
   return <ItemBase {...props} />;
 }
 
-export interface DropdownMenuCheckboxItemProps extends Omit<DropdownMenuItemProps, "onSelect" | "tone" | "inset"> {
-  /** Whether the row is checked. */
-  checked: boolean;
-  /** Called with the new checked state when the row is toggled. */
-  onCheckedChange?: (checked: boolean) => void;
-}
-
-/** Stays open after a toggle by default, so the check can be seen landing. */
-export function DropdownMenuCheckboxItem({
-  checked,
-  onCheckedChange,
-  closeOnSelect = false,
-  children,
-  ...props
-}: DropdownMenuCheckboxItemProps) {
-  const root = useRoot("DropdownMenuCheckboxItem");
-  return (
-    <ItemBase
-      {...props}
-      role="menuitemcheckbox"
-      checked={checked}
-      closeOnSelect={closeOnSelect}
-      onSelect={() => {
-        if (!closeOnSelect) root.playSelect();
-        onCheckedChange?.(!checked);
-      }}
-    >
-      {children}
-      {/* The mark sits at the end of the row, never before the label. */}
-      <span aria-hidden="true" className="ml-auto flex size-4 shrink-0 items-center justify-center">
-        <AnimatePresence initial={false}>
-          {checked ? (
-            <motion.span
-              key="check"
-              initial={root.reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={root.reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
-              transition={root.reduce ? { duration: 0.1 } : SPRING_PANEL}
-              className="flex"
-            >
-              <Check className="size-3.5 text-foreground" strokeWidth={2.4} />
-            </motion.span>
-          ) : null}
-        </AnimatePresence>
-      </span>
-    </ItemBase>
-  );
-}
-
 interface RadioGroupContextValue {
   value: string;
   onValueChange?: (value: string) => void;
@@ -362,8 +290,6 @@ export function DropdownMenuRadioItem({ value, closeOnSelect = false, children, 
       checked={checked}
       closeOnSelect={closeOnSelect}
       onSelect={() => {
-        // A pick that closes the menu sounds through the close sweep instead.
-        if (!closeOnSelect && !checked) root.playSelect();
         group.onValueChange?.(value);
       }}
     >
@@ -383,213 +309,6 @@ export function DropdownMenuRadioItem({ value, closeOnSelect = false, children, 
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Submenus                                                                   */
-/* -------------------------------------------------------------------------- */
-
-interface SubContextValue {
-  id: string;
-  contentId: string;
-  open: boolean;
-  focus: FocusTarget;
-  triggerRef: MutableRefObject<HTMLElement | null>;
-  panelRef: MutableRefObject<HTMLDivElement | null>;
-  setOpen: (open: boolean, focus?: FocusTarget, instant?: boolean) => void;
-}
-
-const SubContext = createContext<SubContextValue | null>(null);
-
-function useSub(component: string) {
-  const context = useContext(SubContext);
-  if (!context) throw new Error(`${component} must be used within <DropdownMenuSub>`);
-  return context;
-}
-
-export interface DropdownMenuSubProps {
-  children: ReactNode;
-}
-
-export function DropdownMenuSub({ children }: DropdownMenuSubProps) {
-  const level = useLevel("DropdownMenuSub");
-  const id = useId();
-  const contentId = useId();
-  const triggerRef = useRef<HTMLElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  // Closes with its parent: an exiting menu takes its submenu out with it.
-  const open = level.openSub === id && level.present;
-  const { setOpenSub } = level;
-  const setOpen = useCallback(
-    (next: boolean, focus: FocusTarget = "none", instant?: boolean) =>
-      setOpenSub(next ? id : null, focus, instant),
-    [setOpenSub, id],
-  );
-  const value = useMemo(
-    () => ({ id, contentId, open, focus: level.subFocus, triggerRef, panelRef, setOpen }),
-    [id, contentId, open, level.subFocus, setOpen],
-  );
-  return <SubContext.Provider value={value}>{children}</SubContext.Provider>;
-}
-
-export interface DropdownMenuSubTriggerProps {
-  children: ReactNode;
-  /** Stops hover, click and keys from opening the submenu. */
-  disabled?: boolean;
-  /** Indent to line up with rows that start with an icon. */
-  inset?: boolean;
-  /** Text matched by typeahead when the label is not plain text. */
-  textValue?: string;
-  /** Classes merged onto the trigger row. */
-  className?: string;
-}
-
-export function DropdownMenuSubTrigger({ children, disabled, inset, textValue, className }: DropdownMenuSubTriggerProps) {
-  const level = useLevel("DropdownMenuSubTrigger");
-  const sub = useSub("DropdownMenuSubTrigger");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearTimer = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-  useEffect(() => clearTimer, [clearTimer]);
-
-  return (
-    <ItemBase
-      disabled={disabled}
-      inset={inset}
-      textValue={textValue}
-      className={className}
-      subTrigger={{
-        id: sub.id,
-        open: sub.open,
-        controls: sub.contentId,
-        ref: sub.triggerRef,
-        onPointerMove: (event) => {
-          if (document.activeElement !== event.currentTarget) {
-            event.currentTarget.focus({ preventScroll: true });
-          }
-          if (disabled || sub.open || timer.current) return;
-          // Another row's submenu closes as soon as the pointer settles here.
-          if (level.openSub) level.setOpenSub(null);
-          timer.current = setTimeout(() => {
-            timer.current = null;
-            sub.setOpen(true, "none");
-          }, SUB_OPEN_DELAY);
-        },
-        onPointerLeave: (event) => {
-          clearTimer();
-          const panel = sub.panelRef.current;
-          if (!sub.open || !panel || event.pointerType === "touch") return;
-          // Leave a corridor from the pointer to the submenu's near edge, so a
-          // diagonal path across the rows below does not close it.
-          const rect = panel.getBoundingClientRect();
-          const right = rect.left >= event.clientX;
-          const edge = right ? rect.left : rect.right;
-          const back = right ? -5 : 5;
-          level.grace.current = {
-            polygon: [
-              { x: event.clientX + back, y: event.clientY },
-              { x: edge, y: rect.top },
-              { x: edge, y: rect.bottom },
-            ],
-            until: Date.now() + SUB_GRACE,
-          };
-        },
-        onKeyDown: (event) => {
-          if (disabled) return;
-          if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            event.stopPropagation();
-            sub.setOpen(true, "first");
-            // Already open from a hover: the panel's focus effect will not run
-            // again, so hand focus in here.
-            if (sub.open) enabledItems(sub.panelRef.current)[0]?.focus();
-          }
-        },
-        // Keys open the submenu in onKeyDown, so a click here is a pointer or a tap.
-        onClick: () => {
-          if (!disabled) sub.setOpen(true, "first", false);
-        },
-      }}
-    >
-      {children}
-      <ChevronRight aria-hidden="true" className="ml-auto size-4" />
-    </ItemBase>
-  );
-}
-
-export interface DropdownMenuSubContentProps {
-  children: ReactNode;
-  /** Classes merged onto the submenu panel. */
-  className?: string;
-  /** Gap between the menu's edge and the submenu in px. Default 6. */
-  sideOffset?: number;
-}
-
-export function DropdownMenuSubContent({ children, className, sideOffset = 6 }: DropdownMenuSubContentProps) {
-  const root = useRoot("DropdownMenuSubContent");
-  const level = useLevel("DropdownMenuSubContent");
-  const sub = useSub("DropdownMenuSubContent");
-
-  return (
-    <AnimatePresence custom={level.subInstant}>
-      {sub.open && (
-        <PresenceGate>
-          {({ isPresent, gate }) => (
-            <MenuPanel
-              id={sub.contentId}
-              anchorRef={sub.triggerRef}
-              panelRef={sub.panelRef}
-              side="right"
-              align="start"
-              sideOffset={sideOffset}
-              focus={sub.focus}
-              instant={level.subInstant}
-              present={isPresent}
-              gate={gate}
-              labelledBy={sub.id}
-              onClose={() => root.setOpen(false, "first", true)}
-              onPointerEnter={() => {
-                level.grace.current = null;
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowLeft") return false;
-                event.preventDefault();
-                sub.setOpen(false, "none", true);
-                sub.triggerRef.current?.focus({ preventScroll: true });
-                return true;
-              }}
-              className={className}
-            >
-              {children}
-            </MenuPanel>
-          )}
-        </PresenceGate>
-      )}
-    </AnimatePresence>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Decoration                                                                 */
-/* -------------------------------------------------------------------------- */
-
-export interface DropdownMenuLabelProps {
-  children: ReactNode;
-  /** Indent to line up with rows that start with an icon. */
-  inset?: boolean;
-  /** Classes merged onto the label element. */
-  className?: string;
-}
-
-export function DropdownMenuLabel({ children, inset, className }: DropdownMenuLabelProps) {
-  return (
-    <div className={cn("px-3 py-1.5 text-xs font-medium text-muted-foreground", inset && "pl-9", className)}>
-      {children}
-    </div>
-  );
-}
-
 export interface DropdownMenuSeparatorProps {
   /** Classes merged onto the separator line. */
   className?: string;
@@ -597,18 +316,4 @@ export interface DropdownMenuSeparatorProps {
 
 export function DropdownMenuSeparator({ className }: DropdownMenuSeparatorProps) {
   return <hr className={cn("-mx-2 my-1 h-px border-0 bg-border", className)} />;
-}
-
-export interface DropdownMenuShortcutProps {
-  children: ReactNode;
-  /** Classes merged onto the shortcut text. */
-  className?: string;
-}
-
-export function DropdownMenuShortcut({ children, className }: DropdownMenuShortcutProps) {
-  return (
-    <span aria-hidden="true" className={cn("ml-auto pl-4 text-xs tracking-wide text-muted-foreground", className)}>
-      {children}
-    </span>
-  );
 }

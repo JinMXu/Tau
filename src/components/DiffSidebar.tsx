@@ -204,6 +204,8 @@ export function DiffSidebar({
 		},
 	});
 	const [resizing, setResizing] = useState(false);
+	const [dragWidth, setDragWidth] = useState<number | null>(null);
+	const effectiveWidth = dragWidth ?? width;
 	const resizeRef = useRef<{ startX: number; startW: number } | null>(null);
 	const startResize = useCallback(
 		(e: ReactPointerEvent) => {
@@ -212,7 +214,7 @@ export function DiffSidebar({
 			setResizing(true);
 			const maxW = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - 320));
 			let raf = 0;
-			let pendingW = 0;
+			let pendingW = width;
 			const onMove = (ev: PointerEvent) => {
 				if (!resizeRef.current) return;
 				pendingW = Math.min(
@@ -222,13 +224,15 @@ export function DiffSidebar({
 				if (raf) return;
 				raf = requestAnimationFrame(() => {
 					raf = 0;
-					setWidth(pendingW);
+					setDragWidth(pendingW);
 				});
 			};
 			const onUp = () => {
 				if (raf) cancelAnimationFrame(raf);
 				resizeRef.current = null;
 				setResizing(false);
+				setDragWidth(null);
+				setWidth(pendingW);
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onUp);
 			};
@@ -242,7 +246,7 @@ export function DiffSidebar({
 		<aside
 			className={`diff-sidebar${open ? " open" : ""}${resizing ? " resizing" : ""}`}
 			aria-hidden={!open}
-			style={{ width: open ? width : 0 }}
+			style={{ width: open ? effectiveWidth : 0 }}
 		>
 			{open && (
 				<div
@@ -252,7 +256,9 @@ export function DiffSidebar({
 					aria-orientation="vertical"
 				/>
 			)}
-			<div className="diff-sidebar-in" key={openCount} style={{ width }}>
+			<div className="diff-sidebar-in" key={openCount} style={{ width: effectiveWidth }}>
+				{!open ? null : (
+				<>
 				<div className="flex h-[var(--titlebar-h)] shrink-0 items-center justify-between gap-2 border-b border-border px-3">
 					<Tabs
 						value={tab}
@@ -365,6 +371,8 @@ export function DiffSidebar({
 							))
 						)}
 					</div>
+				)}
+				</>
 				)}
 			</div>
 		</aside>

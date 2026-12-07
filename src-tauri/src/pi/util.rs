@@ -1,8 +1,9 @@
 use std::{
-	fs::File,
+	fs::OpenOptions,
 	io::Write,
 	path::{Path, PathBuf},
 	process::Command,
+	sync::{Mutex, MutexGuard},
 };
 
 /// Suppress the console window for a child process on Windows. Without this,
@@ -30,9 +31,12 @@ pub(crate) fn no_console_window(cmd: &mut Command) -> &mut Command {
 pub(crate) fn system_command(tool: &str) -> Command {
 	let absolute = if cfg!(windows) {
 		std::env::var_os("WINDIR").map(|w| {
-			PathBuf::from(w)
-				.join("System32")
-				.join(format!("{tool}.exe"))
+			let base = PathBuf::from(w);
+			if tool.eq_ignore_ascii_case("explorer") {
+				base.join("explorer.exe")
+			} else {
+				base.join("System32").join(format!("{tool}.exe"))
+			}
 		})
 	} else {
 		match tool {
@@ -47,17 +51,91 @@ pub(crate) fn system_command(tool: &str) -> Command {
 	}
 }
 
+/// Lock a mutex, recovering from a poisoned state instead of panicking.
+pub(crate) fn lock_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+	m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Strip Windows verbatim path prefixes (`\\?\` and `\\?\UNC\`).
+pub(crate) fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+	let raw = path.to_string_lossy();
+	if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+		PathBuf::from(format!(r"\\{rest}"))
+	} else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+		PathBuf::from(rest)
+	} else {
+		path.to_path_buf()
+	}
+}
+
+/// Kill a child process and its entire process tree.
+pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
+	#[cfg(windows)]
+	{
+		use std::process::Stdio;
+		let mut taskkill = system_command("taskkill");
+		taskkill
+			.args(["/PID", &child.id().to_string(), "/T", "/F"])
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null());
+		no_console_window(&mut taskkill);
+		let _ = taskkill.status();
+	}
+	#[cfg(unix)]
+	unsafe {
+		let _ = libc::kill(-(child.id() as i32), libc::SIGKILL);
+	}
+	let _ = child.kill();
+	let _ = child.wait();
+}
+
+fn open_new_file(path: &Path, private: bool) -> Result<std::fs::File, String> {
+	let mut opts = OpenOptions::new();
+	opts.write(true).create_new(true);
+	#[cfg(unix)]
+	if private {
+		use std::os::unix::fs::OpenOptionsExt;
+		opts.mode(0o600);
+	}
+	#[cfg(not(unix))]
+	let _ = private;
+	opts.open(path)
+		.map_err(|e| format!("failed to create {}: {e}", path.display()))
+}
+
+/// Atomically write `data` to `path` via a unique sibling temp file + rename.
+/// When `private` is true, creates the temp file with mode `0600` on Unix so
+/// secrets are never readable during a chmod window.
+pub(crate) fn write_atomic(path: &Path, data: &[u8], private: bool) -> Result<(), String> {
+	if let Some(dir) = path.parent() {
+		std::fs::create_dir_all(dir)
+			.map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+	}
+	let name = path.file_name().unwrap_or_default().to_string_lossy();
+	let tmp = path.with_file_name(format!(".{name}.{}.tmp", unique_suffix()));
+	let write_res = (|| -> Result<(), String> {
+		let mut f = open_new_file(&tmp, private)?;
+		f.write_all(data)
+			.and_then(|_| f.flush())
+			.map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
+		Ok(())
+	})();
+	if let Err(e) = write_res {
+		let _ = std::fs::remove_file(&tmp);
+		return Err(e);
+	}
+	std::fs::rename(&tmp, path).map_err(|e| {
+		let _ = std::fs::remove_file(&tmp);
+		format!("failed to persist {}: {e}", path.display())
+	})
+}
+
 /// Write `data` to `path`, restricted to the current user on Unix. Temp files
 /// carrying session drafts / shared sessions / request bodies must not fall
 /// out world-readable through the default umask.
 pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
-	let mut f =
-		File::create(path).map_err(|e| format!("failed to create {}: {e}", path.display()))?;
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
-	}
+	let mut f = open_new_file(path, true)?;
 	f.write_all(data)
 		.map_err(|e| format!("failed to write {}: {e}", path.display()))
 }

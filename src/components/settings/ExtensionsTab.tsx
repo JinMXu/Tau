@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MessageCatalog } from "../../i18n";
 import { RefreshIcon } from "../../icons";
-import { formatDownloads, PACKAGES_CATALOG } from "../../packages-catalog";
+import { formatDownloads, loadPackagesCatalog, type CatalogPackage } from "../../packages-catalog";
 import {
 	piInstalledSkills,
 	piPackageInstall,
@@ -129,6 +129,17 @@ export function ExtensionsTab({
 	const [customSource, setCustomSource] = useState("");
 	const [busySource, setBusySource] = useState<string | null>(null);
 	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+	const [catalog, setCatalog] = useState<CatalogPackage[]>([]);
+	useEffect(() => {
+		if (extTab !== "packages" || catalog.length > 0) return;
+		let cancelled = false;
+		void loadPackagesCatalog().then((items) => {
+			if (!cancelled) setCatalog(items);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [extTab, catalog.length]);
 
 	const refreshPackages = useCallback(async () => {
 		if (!extensionCache) {
@@ -292,7 +303,7 @@ export function ExtensionsTab({
 								/>
 							</div>
 							<ul className="package-list">
-								{PACKAGES_CATALOG.filter((pkg) =>
+								{catalog.filter((pkg) =>
 									`${pkg.name} ${pkg.description} ${pkg.author}`
 										.toLowerCase()
 										.includes(packageQuery.trim().toLowerCase()),

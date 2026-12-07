@@ -8,7 +8,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::auth::pi_agent_dir;
 use crate::pi;
 
 /// One MCP server as the GUI sees it: the effective config merged across all
@@ -41,14 +40,19 @@ struct McpLayer {
 
 fn mcp_layers(project: Option<&str>) -> Vec<McpLayer> {
 	let home = dirs_home();
-	let agent = pi_agent_dir().join("mcp.json");
+	let agent = pi::agent_dir().join("mcp.json");
 	let mut layers: Vec<McpLayer> = Vec::new();
 	let mut push = |id: &'static str, path: PathBuf, editable: bool| {
-		// Dedupe layers whose paths coincide (e.g. when the agent dir IS
-		// ~/.config/mcp) to avoid double merges.
-		if !layers.iter().any(|l: &McpLayer| l.path == path) {
-			layers.push(McpLayer { id, path, editable });
+		// Upgrade if a higher-precedence editable layer shares the exact same
+		// file (e.g. PI_AGENT_DIR == ~/.agents), so pi-global is never lost.
+		if let Some(existing) = layers.iter_mut().find(|l: &&mut McpLayer| l.path == path) {
+			if editable {
+				existing.id = id;
+				existing.editable = true;
+			}
+			return;
 		}
+		layers.push(McpLayer { id, path, editable });
 	};
 	if let Some(home) = home.as_ref() {
 		push(
@@ -139,17 +143,8 @@ fn update_mcp_file(
 	if map.is_empty() {
 		doc.remove(key);
 	}
-	if let Some(dir) = path.parent() {
-		fs::create_dir_all(dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
-	}
 	let raw = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
-	let tmp = path.with_extension(format!("json.{}.tmp", pi::unique_suffix()));
-	fs::write(&tmp, raw).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
-	if let Err(e) = fs::rename(&tmp, path) {
-		let _ = fs::remove_file(&tmp);
-		return Err(format!("failed to persist {}: {e}", path.display()));
-	}
-	Ok(())
+	pi::write_atomic(path, raw.as_bytes(), false)
 }
 
 fn mcp_transport(config: &serde_json::Value) -> &'static str {
@@ -236,8 +231,8 @@ pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerE
 }
 
 #[tauri::command]
-pub fn pi_mcp_servers(project: Option<String>) -> Result<Vec<McpServerEntry>, String> {
-	merged_mcp_servers(project.as_deref())
+pub async fn pi_mcp_servers(project: Option<String>) -> Result<Vec<McpServerEntry>, String> {
+	crate::pi::run_blocking(move || merged_mcp_servers(project.as_deref())).await
 }
 
 fn validate_mcp_server(name: &str, config: &serde_json::Value) -> Result<(), String> {
@@ -267,7 +262,7 @@ fn validate_mcp_server(name: &str, config: &serde_json::Value) -> Result<(), Str
 
 fn mcp_write_path(scope: &str, project: Option<&str>) -> Result<PathBuf, String> {
 	match scope {
-		"global" => Ok(pi_agent_dir().join("mcp.json")),
+		"global" => Ok(pi::agent_dir().join("mcp.json")),
 		"project" => {
 			let raw = project
 				.filter(|p| !p.trim().is_empty())
@@ -287,55 +282,78 @@ fn mcp_write_path(scope: &str, project: Option<&str>) -> Result<PathBuf, String>
 }
 
 #[tauri::command]
-pub fn pi_mcp_upsert_server(
+pub async fn pi_mcp_upsert_server(
 	scope: String,
 	project: Option<String>,
 	name: String,
 	config: serde_json::Value,
 ) -> Result<(), String> {
-	let name = name.trim().to_string();
-	validate_mcp_server(&name, &config)?;
-	let path = mcp_write_path(&scope, project.as_deref())?;
-	let _guard = MCP_MUTEX
-		.lock()
-		.map_err(|e| format!("mcp lock poisoned: {e}"))?;
-	update_mcp_file(&path, |map| {
-		map.insert(name, config);
-		Ok(())
+	crate::pi::run_blocking(move || {
+		let name = name.trim().to_string();
+		validate_mcp_server(&name, &config)?;
+		let path = mcp_write_path(&scope, project.as_deref())?;
+		let _guard = MCP_MUTEX
+			.lock()
+			.map_err(|e| format!("mcp lock poisoned: {e}"))?;
+		update_mcp_file(&path, |map| {
+			map.insert(name, config);
+			Ok(())
+		})
 	})
+	.await
 }
 
 #[tauri::command]
-pub fn pi_mcp_remove_server(
+pub async fn pi_mcp_remove_server(
 	scope: String,
 	project: Option<String>,
 	name: String,
 ) -> Result<(), String> {
-	let path = mcp_write_path(&scope, project.as_deref())?;
-	let _guard = MCP_MUTEX
-		.lock()
-		.map_err(|e| format!("mcp lock poisoned: {e}"))?;
-	update_mcp_file(&path, |map| {
-		map.remove(&name);
-		Ok(())
+	crate::pi::run_blocking(move || {
+		let name = name.trim().to_string();
+		let path = mcp_write_path(&scope, project.as_deref())?;
+		let _guard = MCP_MUTEX
+			.lock()
+			.map_err(|e| format!("mcp lock poisoned: {e}"))?;
+		update_mcp_file(&path, |map| {
+			map.remove(&name);
+			Ok(())
+		})
 	})
+	.await
 }
 
 /// Enables/disables a server using Pi's native `enabled` flag (cleaning up any
 /// legacy `disabled` key). Writes in place when the GUI owns the top layer
-/// (`pi-global` or `pi-project`); for read-only shared layers it writes a
-/// project override in `<project>/.pi/mcp.json` (when a project is open) or the
-/// global file without mutating shared source files.
+/// (`pi-global` or `pi-project`); for read-only shared layers it writes into
+/// `pi-global` (for global shared layers) or `<project>/.pi/mcp.json` (for
+/// project shared layers, validated via `mcp_write_path`).
 #[tauri::command]
-pub fn pi_mcp_set_disabled(
+pub async fn pi_mcp_set_disabled(
 	name: String,
 	disabled: bool,
 	project: Option<String>,
 ) -> Result<(), String> {
+	crate::pi::run_blocking(move || pi_mcp_set_disabled_inner(name, disabled, project)).await
+}
+
+fn pi_mcp_set_disabled_inner(
+	name: String,
+	disabled: bool,
+	project: Option<String>,
+) -> Result<(), String> {
+	// Validate any project directory up front before walking or creating dirs.
+	let valid_project = match project.as_deref().filter(|p| !p.trim().is_empty()) {
+		Some(raw) => {
+			let _ = mcp_write_path("project", Some(raw))?;
+			Some(raw)
+		}
+		None => None,
+	};
 	let _guard = MCP_MUTEX
 		.lock()
 		.map_err(|e| format!("mcp lock poisoned: {e}"))?;
-	let layers = mcp_layers(project.as_deref());
+	let layers = mcp_layers(valid_project);
 	let mut merged: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
 	let mut top_index: Option<usize> = None;
 	let mut disabled_below: Vec<bool> = Vec::new();
@@ -360,14 +378,16 @@ pub fn pi_mcp_set_disabled(
 	};
 	let (target_path, lower_disabled) = if top_layer.editable {
 		(top_layer.path.clone(), disabled_below_index(top_index))
-	} else if let Some(pos) = layers.iter().position(|l| l.id == "pi-project") {
+	} else if top_layer.id == "shared-project" {
+		if let Some(pos) = layers.iter().position(|l| l.id == "pi-project") {
+			(layers[pos].path.clone(), disabled_below_index(pos))
+		} else {
+			(mcp_write_path("global", None)?, false)
+		}
+	} else if let Some(pos) = layers.iter().position(|l| l.id == "pi-global") {
 		(layers[pos].path.clone(), disabled_below_index(pos))
 	} else {
-		let pos = layers
-			.iter()
-			.position(|l| l.id == "pi-global")
-			.expect("pi-global layer always exists");
-		(layers[pos].path.clone(), disabled_below_index(pos))
+		(mcp_write_path("global", None)?, false)
 	};
 	update_mcp_file(&target_path, |map| {
 		if disabled {

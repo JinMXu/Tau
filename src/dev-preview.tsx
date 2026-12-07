@@ -49,7 +49,9 @@ const messages: ChatMessage[] = [
 				kind: "thinking",
 				text: "问题是 pi_start 在切换会话时先 kill 上一个进程……我需要把进程表按 channel 键控，事件打上 channel 标签。",
 			},
-			{ kind: "tool", name: "read", args: JSON.stringify({ path: "src-tauri/src/pi.rs" }) },
+			{ kind: "tool", name: "read", args: JSON.stringify({ path: "D:/agents/pi-gui/src-tauri/src/pi.rs" }) },
+			{ kind: "tool", name: "read", args: JSON.stringify({ path: "D:/agents/pi-gui/src-tauri/src/lib.rs" }) },
+			{ kind: "tool", name: "read", args: JSON.stringify({ path: "D:/agents/pi-gui/package.json" }) },
 			{
 				kind: "tool",
 				name: "bash",
@@ -65,6 +67,34 @@ const messages: ChatMessage[] = [
 				kind: "tool",
 				name: "read",
 				args: "pub struct PiState {\n\tinner: Arc<Mutex<HashMap<String, PiProcess>>>,\n}",
+				result: true,
+			},
+		],
+		{
+			timestamp: new Date(Date.now() - 21 * 60 * 1000).toISOString(),
+		},
+	),
+	m(
+		"tool",
+		[
+			{
+				kind: "tool",
+				name: "read",
+				args: "pub fn run() { tauri::Builder::default() }",
+				result: true,
+			},
+		],
+		{
+			timestamp: new Date(Date.now() - 21 * 60 * 1000).toISOString(),
+		},
+	),
+	m(
+		"tool",
+		[
+			{
+				kind: "tool",
+				name: "read",
+				args: "{ \"name\": \"pi-gui\" }",
 				result: true,
 			},
 		],
@@ -171,7 +201,17 @@ const messages: ChatMessage[] = [
 		[
 			{
 				kind: "thinking",
-				text: "现在处理 MetaGroup 的折叠组渲染——运行中显示 orb + 预览行 + 圆点，结束后折叠成分类统计：",
+				text: "**梳理组件边界****检查测试覆盖率**现在处理 MetaGroup 的折叠组渲染——运行中显示加载与实时步骤，结束后平滑折叠为分类统计。",
+			},
+			{
+				kind: "tool",
+				name: "todo_write",
+				args: JSON.stringify({
+					todos: [
+						{ content: "调研现有单进程架构", status: "completed" },
+						{ content: "前端：基于 beUI 重构时间线与加载动画", status: "in_progress" },
+					],
+				}),
 			},
 			{
 				kind: "tool",
@@ -233,6 +273,7 @@ function Preview() {
 							stream={null}
 							streaming={false}
 							working={true}
+							workspace="D:/agents/pi-gui"
 							t={t}
 							turnStartTime={Date.now() - 90 * 1000}
 							turnChanges={turnChanges}

@@ -27,7 +27,8 @@ const SIDECAR_SCRIPT = join(AGENT_SIDECAR_DIR, "sidecar.mjs");
 class AgentDaemonClient {
 	constructor(child) {
 		this.child = child;
-		this._decoder = new StringDecoder("utf8");
+		this._stdoutDecoder = new StringDecoder("utf8");
+		this._stderrDecoder = new StringDecoder("utf8");
 		this._buffer = "";
 		this._nextId = 1;
 		this._pending = new Map();
@@ -39,7 +40,7 @@ class AgentDaemonClient {
 
 		child.stdout.on("data", (chunk) => this._onStdout(chunk));
 		child.stderr.on("data", (chunk) => {
-			this._stderrTail = `${this._stderrTail}${this._decoder.write(chunk)}`.slice(-4000);
+			this._stderrTail = `${this._stderrTail}${this._stderrDecoder.write(chunk)}`.slice(-4000);
 		});
 		child.stdin.on("error", () => {});
 		child.on("exit", (code, signal) => {
@@ -93,7 +94,7 @@ class AgentDaemonClient {
 	}
 
 	_onStdout(chunk) {
-		this._buffer += this._decoder.write(chunk);
+		this._buffer += this._stdoutDecoder.write(chunk);
 		while (true) {
 			const nl = this._buffer.indexOf("\n");
 			if (nl === -1) return;

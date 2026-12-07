@@ -3,23 +3,16 @@
 
 import {
   Check,
-  ChevronDown,
   Copy,
   RotateCcw,
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useCallback, useId, useState } from "react";
-import { AgentDisclosure } from "@/components/agents/agent-disclosure";
-import {
-  type CitationItem,
-  CitationList,
-  CitationStack,
-} from "@/components/agents/citations";
+import { type ReactNode, useState } from "react";
 import { IconSwap as ActionIcon } from "@/components/agents/icon-swap";
 import { Tooltip } from "@/components/motion/tooltip";
-import { EASE_OUT, SPRING_PRESS, SPRING_SWAP } from "@/lib/ease";
+import { EASE_OUT, SPRING_PRESS } from "@/lib/ease";
 import { useCopy } from "@/lib/hooks/use-copy";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -34,8 +27,6 @@ export const streamingResponseMessages = {
   retry: "Retry response",
   helpful: "Helpful",
   notHelpful: "Not helpful",
-  source: "{count} source",
-  sources: "{count} sources",
 };
 
 export type StreamingResponseMessages = typeof streamingResponseMessages;
@@ -51,16 +42,6 @@ export interface StreamingResponseProps {
   onCopy?: () => void | Promise<void>;
   /** Called when the retry action is pressed. The action shows only when set. */
   onRetry?: () => void;
-  /** Optional sources shown as a compact footer disclosure after streaming. */
-  sources?: CitationItem[];
-  /** Whether the sources list is expanded, for controlled use. */
-  sourcesOpen?: boolean;
-  /** Whether the sources list starts expanded when uncontrolled. Default: false */
-  defaultSourcesOpen?: boolean;
-  /** Called with the next state when the sources list expands or collapses. */
-  onSourcesOpenChange?: (open: boolean) => void;
-  /** Prefix for source row ids that `Citation` markers link to. Generated when omitted. */
-  sourceIdPrefix?: string;
   /** The thumbs up or down rating, for controlled use. */
   feedback?: StreamingResponseFeedback;
   /** The initial rating when uncontrolled. Default: null */
@@ -130,11 +111,6 @@ export function StreamingResponse({
   copyText,
   onCopy,
   onRetry,
-  sources = [],
-  sourcesOpen,
-  defaultSourcesOpen = false,
-  onSourcesOpenChange,
-  sourceIdPrefix,
   feedback,
   defaultFeedback = null,
   onFeedbackChange,
@@ -149,41 +125,25 @@ export function StreamingResponse({
 }: StreamingResponseProps) {
   const t = useMessages("streamingResponse", streamingResponseMessages, labels);
   const reduce = useReducedMotion() ?? false;
-  const baseId = useId();
   const { copied, copy: handleCopy } = useCopy({ text: copyText, onCopy });
   const [internalFeedback, setInternalFeedback] =
     useState<StreamingResponseFeedback>(defaultFeedback);
-  const [internalSourcesOpen, setInternalSourcesOpen] =
-    useState(defaultSourcesOpen);
   const currentFeedback = feedback ?? internalFeedback;
-  const currentSourcesOpen = sourcesOpen ?? internalSourcesOpen;
   const streaming = status === "streaming";
   const complete = status === "complete";
   const canCopy = Boolean(copyText || onCopy);
-  const hasSources = sources.length > 0;
   const hasFeedback = showFeedback && complete;
   const hasExtra = Boolean(extraActions);
   const shouldShowActions =
     showActions &&
     !streaming &&
-    (canCopy || Boolean(onRetry) || hasFeedback || hasSources || hasExtra);
-  const sourcesContentId = `${baseId}-sources`;
-  const resolvedSourcePrefix =
-    sourceIdPrefix ?? `response-source-${baseId.replace(/:/g, "")}`;
+    (canCopy || Boolean(onRetry) || hasFeedback || hasExtra);
 
   const setFeedback = (next: Exclude<StreamingResponseFeedback, null>) => {
     const value = currentFeedback === next ? null : next;
     if (feedback === undefined) setInternalFeedback(value);
     onFeedbackChange?.(value);
   };
-
-  const setSourcesOpen = useCallback(
-    (next: boolean) => {
-      if (sourcesOpen === undefined) setInternalSourcesOpen(next);
-      onSourcesOpenChange?.(next);
-    },
-    [onSourcesOpenChange, sourcesOpen],
-  );
 
   return (
     <div
@@ -254,44 +214,7 @@ export function StreamingResponse({
                   </ResponseAction>
                 </>
               ) : null}
-              {hasSources ? (
-                <button
-                  type="button"
-                  aria-expanded={currentSourcesOpen}
-                  aria-controls={sourcesContentId}
-                  onClick={() => setSourcesOpen(!currentSourcesOpen)}
-                  className="group ml-1 inline-flex min-h-7 items-center gap-2 rounded-full px-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <CitationStack citations={sources} />
-                  <span className="tabular-nums">
-                    {t(sources.length === 1 ? "source" : "sources", {
-                      count: sources.length,
-                    })}
-                  </span>
-                  <motion.span
-                    aria-hidden="true"
-                    animate={{ rotate: currentSourcesOpen ? 180 : 0 }}
-                    transition={reduce ? { duration: 0 } : SPRING_SWAP}
-                    className="text-muted-foreground/50 group-hover:text-muted-foreground"
-                  >
-                    <ChevronDown className="size-3" />
-                  </motion.span>
-                </button>
-              ) : null}
             </div>
-
-            {hasSources ? (
-              <AgentDisclosure
-                id={sourcesContentId}
-                open={currentSourcesOpen}
-              >
-                <CitationList
-                  citations={sources}
-                  idPrefix={resolvedSourcePrefix}
-                  className="mt-2 rounded-2xl border border-border p-2"
-                />
-              </AgentDisclosure>
-            ) : null}
           </motion.div>
         ) : null}
       </AnimatePresence>

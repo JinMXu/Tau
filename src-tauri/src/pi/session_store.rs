@@ -234,22 +234,50 @@ pub fn collect_sessions(dir: &Path, out: &mut Vec<PiSessionInfo>) {
 	// 列表只收与用户会话同层的文件；嵌套的子代理产物跳过。
 	// （归档/清理等全量遍历场景直接用 session_files。）
 	files.retain(|p| !is_nested_session(dir, p));
+	let disk_index = super::session_index::load_sessions(dir);
+	let dirty = std::sync::atomic::AtomicBool::new(false);
 	let infos = par_map(files, |path| {
 		let meta = std::fs::metadata(path).ok();
 		let modified = meta.as_ref().and_then(|m| m.modified().ok());
+		let mtime_ms = modified.map(unix_ms).unwrap_or(0);
 		let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-		// Fast path: unchanged since the last scan — reuse without opening.
+		let path_key = path.to_string_lossy();
+		// Fast path 1: unchanged in-memory since the last scan.
 		{
 			let cache = scan_cache();
 			if let Some(hit) = cache.get(path) {
 				if hit.size == size && hit.modified == modified {
+					if disk_index
+						.get(path_key.as_ref())
+						.is_none_or(|d| d.size != size || d.mtime_ms != mtime_ms)
+					{
+						dirty.store(true, Ordering::Relaxed);
+					}
 					return Some(hit.info.clone());
 				}
 			}
 		}
+		// Fast path 2: persisted cold-start index hit for unchanged file.
+		if let Some(hit) = disk_index.get(path_key.as_ref()) {
+			if hit.size == size && hit.mtime_ms == mtime_ms {
+				let info = hit.info.clone();
+				if let Some(ref proj) = info.project {
+					super::misc_cmds::authorize_workspace(Path::new(proj));
+				}
+				scan_cache().insert(
+					path.to_path_buf(),
+					ScanCacheEntry {
+						modified,
+						size,
+						info: info.clone(),
+					},
+				);
+				return Some(info);
+			}
+		}
 		let scan = scan_session(path, 400);
 		let info = PiSessionInfo {
-			path: path.to_string_lossy().into_owned(),
+			path: path_key.into_owned(),
 			name: file_stem(path),
 			no_project: scan.project.as_deref().is_some_and(is_no_project),
 			project: scan.project,
@@ -261,9 +289,13 @@ pub fn collect_sessions(dir: &Path, out: &mut Vec<PiSessionInfo>) {
 			model: scan.model,
 			created_at: scan.created_at,
 			message_count: scan.message_count,
-			mtime_ms: modified.map(unix_ms).unwrap_or(0),
+			mtime_ms,
 			size,
 		};
+		if let Some(ref proj) = info.project {
+			super::misc_cmds::authorize_workspace(Path::new(proj));
+		}
+		dirty.store(true, Ordering::Relaxed);
 		let mut cache = scan_cache();
 		cache.insert(
 			path.to_path_buf(),
@@ -285,7 +317,24 @@ pub fn collect_sessions(dir: &Path, out: &mut Vec<PiSessionInfo>) {
 		.map(|i| PathBuf::from(&i.path))
 		.collect();
 	scan_cache().retain(|k, _| !k.starts_with(dir) || live.contains(k));
-	out.extend(infos.into_iter().flatten());
+	let mut next_disk = HashMap::with_capacity(infos.len());
+	for info in infos.into_iter().flatten() {
+		next_disk.insert(
+			info.path.clone(),
+			super::session_index::CachedSession {
+				mtime_ms: info.mtime_ms,
+				size: info.size,
+				info: info.clone(),
+			},
+		);
+		out.push(info);
+	}
+	if dirty.load(Ordering::Relaxed)
+		|| disk_index.len() != next_disk.len()
+		|| disk_index.keys().any(|k| !next_disk.contains_key(k))
+	{
+		super::session_index::save_sessions(dir, next_disk);
+	}
 }
 
 #[tauri::command]
@@ -307,14 +356,7 @@ pub async fn pi_list_sessions() -> Result<Vec<PiSessionInfo>, String> {
 /// 返回给前端的路径必须与目录遍历得到的普通形式一致：sameSessionPath 只归一
 /// 大小写与斜杠，带前缀的路径会让 re-attach/占用判定失配（点击会话无反应）。
 pub fn clean_session_path(p: PathBuf) -> PathBuf {
-	let s = p.to_string_lossy().to_string();
-	if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-		return PathBuf::from(format!(r"\\{rest}"));
-	}
-	if let Some(rest) = s.strip_prefix(r"\\?\") {
-		return PathBuf::from(rest);
-	}
-	p
+	super::util::strip_verbatim_prefix(&p)
 }
 
 pub fn move_to(target_dir: &Path, from: &Path, to: &Path) -> Result<(), String> {
@@ -475,11 +517,17 @@ pub fn restore_session_inner(path: &str) -> Result<(), String> {
 		.ok_or_else(|| "invalid session path".to_string())?;
 	let original = meta_original_path(&target_dir, &file_name.to_string_lossy());
 	// The original path recorded in the sidecar must stay inside the sessions
-	// directory (compare against the canonical base so `..` tricks don't work).
+	// directory and carry no `..` / prefix escape.
 	let base = canonical_dir(&aux_root());
 	let restore_to = original
 		.map(PathBuf::from)
-		.filter(|p| base.as_ref().is_some_and(|b| p.starts_with(b)))
+		.filter(|p| {
+			!p.components()
+				.any(|c| matches!(c, std::path::Component::ParentDir))
+				&& base.as_ref().is_some_and(|b| {
+					clean_session_path(p.clone()).starts_with(clean_session_path(b.clone()))
+				})
+		})
 		.unwrap_or_else(|| aux_root().join(file_name));
 	if restore_to.exists() {
 		// A file already lives at the original location; move it aside INSIDE
@@ -523,37 +571,39 @@ pub fn purge_session_inner(path: &str) -> Result<(), String> {
 		return Err("only archived/trashed sessions can be purged".into());
 	}
 	std::fs::remove_file(&full).map_err(|e| format!("failed to delete session: {e}"))?;
-	let meta_path = full.with_extension("jsonl.meta");
-	let _ = std::fs::remove_file(meta_path);
+	if let Some(name) = full.file_name().and_then(|n| n.to_str()) {
+		let _ = std::fs::remove_file(full.with_file_name(format!("{name}.meta")));
+	}
 	Ok(())
 }
 
 #[tauri::command]
-pub fn pi_reveal_session(path: String) -> Result<(), String> {
-	let path = require_session_path(Path::new(&path))?;
-	#[cfg(target_os = "windows")]
-	{
-		use std::os::windows::process::CommandExt;
-		const CREATE_NO_WINDOW: u32 = 0x08000000;
-		let _ = system_command("explorer")
-			.arg(format!("/select,{}", path.display()))
-			.creation_flags(CREATE_NO_WINDOW)
-			.spawn();
-		Ok(())
-	}
-	#[cfg(target_os = "macos")]
-	{
-		let _ = system_command("open")
-			.args(["-R", &path.to_string_lossy()])
-			.spawn();
-		Ok(())
-	}
-	#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-	{
-		let parent = path.parent().unwrap_or(&path);
-		let _ = system_command("xdg-open").arg(parent).spawn();
-		Ok(())
-	}
+pub async fn pi_reveal_session(path: String) -> Result<(), String> {
+	run_blocking(move || {
+		let path = clean_session_path(require_session_path(Path::new(&path))?);
+		#[cfg(target_os = "windows")]
+		{
+			let mut cmd = system_command("explorer");
+			cmd.arg(format!("/select,{}", path.display()));
+			super::util::no_console_window(&mut cmd);
+			let _ = cmd.spawn();
+			Ok(())
+		}
+		#[cfg(target_os = "macos")]
+		{
+			let _ = system_command("open")
+				.args(["-R", &path.to_string_lossy()])
+				.spawn();
+			Ok(())
+		}
+		#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+		{
+			let parent = path.parent().unwrap_or(&path);
+			let _ = system_command("xdg-open").arg(parent).spawn();
+			Ok(())
+		}
+	})
+	.await
 }
 
 /// Sanitize a working directory into pi's per-project session folder name:

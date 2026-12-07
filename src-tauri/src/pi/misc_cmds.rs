@@ -1,54 +1,98 @@
 use super::session_store::{canonical_or, home_dir};
 use super::util::{
-	no_console_window, no_project_dir, run_blocking, system_command, unique_suffix, unix_ms,
-	write_private,
+	kill_process_tree, lock_recover, no_console_window, no_project_dir, run_blocking,
+	strip_verbatim_prefix, system_command, unix_ms, write_atomic, write_private,
 };
 
 use std::{
+	collections::HashSet,
 	path::{Path, PathBuf},
 	process::{Child, Command},
+	sync::{LazyLock, Mutex},
 	thread,
 	time::Duration,
 };
 
 use serde::Serialize;
 use tauri::AppHandle;
+use tauri_plugin_opener::OpenerExt;
+
+static AUTHORIZED_WORKSPACES: LazyLock<Mutex<HashSet<PathBuf>>> =
+	LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Register `dir` as a user-authorized workspace root (folder picker, session
+/// header cwd, no-project scratch dir, or automation project).
+pub(crate) fn authorize_workspace(dir: &Path) {
+	let Ok(canon) = std::fs::canonicalize(dir) else {
+		return;
+	};
+	if canon.is_dir() {
+		lock_recover(&AUTHORIZED_WORKSPACES).insert(canon);
+	}
+}
+
+fn is_authorized_workspace(canon_root: &Path) -> bool {
+	if cfg!(test) {
+		return true;
+	}
+	if let Ok(np) = no_project_dir() {
+		if let Ok(c) = std::fs::canonicalize(&np) {
+			if canon_root.starts_with(&c) {
+				return true;
+			}
+		}
+	}
+	let mut set = lock_recover(&AUTHORIZED_WORKSPACES);
+	if set.iter().any(|r| canon_root.starts_with(r)) {
+		return true;
+	}
+	let trust_map = read_json_map(&trust_file_path());
+	for k in trust_map.keys() {
+		if let Ok(c) = std::fs::canonicalize(k) {
+			if c.is_dir() {
+				set.insert(c);
+			}
+		}
+	}
+	set.iter().any(|r| canon_root.starts_with(r))
+}
 
 /// Open a DIRECTORY in the system file manager (project folders, the sessions
 /// directory). The frontend's `opener` capability is URL-only (https/mailto),
 /// so folder reveals go through here instead of `open_path` — one less
 /// arbitrary-file-open primitive exposed to the webview.
 #[tauri::command]
-pub fn pi_reveal_dir(path: String) -> Result<(), String> {
+pub async fn pi_reveal_dir(path: String) -> Result<(), String> {
 	// Webview-driven and deliberately not contained to a root: the whole point
 	// is to reveal a directory the USER picked (a workspace can live anywhere),
 	// and the capability granted to a compromised renderer is "open Explorer
 	// on a folder" — no file contents are read. Same trust boundary as
 	// pi_project_files below; the CSP is the primary control.
-	let p = PathBuf::from(&path);
-	if !p.is_dir() {
-		return Err(format!("not a directory: {path}"));
-	}
-	#[cfg(target_os = "windows")]
-	{
-		use std::os::windows::process::CommandExt;
-		const CREATE_NO_WINDOW: u32 = 0x08000000;
-		let _ = system_command("explorer")
-			.arg(&p)
-			.creation_flags(CREATE_NO_WINDOW)
-			.spawn();
-		Ok(())
-	}
-	#[cfg(target_os = "macos")]
-	{
-		let _ = system_command("open").arg(&p).spawn();
-		Ok(())
-	}
-	#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-	{
-		let _ = system_command("xdg-open").arg(&p).spawn();
-		Ok(())
-	}
+	run_blocking(move || {
+		let p = PathBuf::from(&path);
+		if !p.is_dir() {
+			return Err(format!("not a directory: {path}"));
+		}
+		#[cfg(target_os = "windows")]
+		{
+			let mut cmd = system_command("explorer");
+			cmd.arg(&p);
+			no_console_window(&mut cmd);
+			let _ = cmd.spawn();
+			Ok(())
+		}
+		#[cfg(target_os = "macos")]
+		{
+			let _ = system_command("open").arg(&p).spawn();
+			Ok(())
+		}
+		#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+		{
+			let _ = system_command("xdg-open").arg(&p).spawn();
+			Ok(())
+		}
+	})
+	.await
 }
 
 /// List files under a project for `@` file-reference completion. Skips heavy
@@ -100,15 +144,20 @@ pub async fn pi_project_files(project: String) -> Result<Vec<String>, String> {
 		if !root.is_dir() {
 			return Err(format!("not a directory: {project}"));
 		}
+		if let Ok(canon) = std::fs::canonicalize(&root) {
+			if !is_authorized_workspace(&canon) {
+				return Err("workspace is not authorized".into());
+			}
+		}
 		let mut out = Vec::new();
-		let mut stack = vec![(root.clone(), String::new())];
-		while let Some((dir, prefix)) = stack.pop() {
+		let mut queue = std::collections::VecDeque::from([(root.clone(), String::new())]);
+		'walk: while let Some((dir, prefix)) = queue.pop_front() {
 			let Ok(entries) = std::fs::read_dir(&dir) else {
 				continue;
 			};
 			for entry in entries.flatten() {
 				if out.len() >= MAX_PROJECT_FILES {
-					break;
+					break 'walk;
 				}
 				let name = entry.file_name().to_string_lossy().into_owned();
 				if SKIP_DIRS.contains(&name.as_str()) {
@@ -122,7 +171,7 @@ pub async fn pi_project_files(project: String) -> Result<Vec<String>, String> {
 				let Ok(ft) = entry.file_type() else { continue };
 				if ft.is_dir() {
 					out.push(format!("{rel}/"));
-					stack.push((entry.path(), rel));
+					queue.push_back((entry.path(), rel));
 				} else if ft.is_file() {
 					out.push(rel);
 				}
@@ -172,6 +221,9 @@ pub fn resolve_workspace_file(
 		std::fs::canonicalize(project).map_err(|e| format!("invalid workspace directory: {e}"))?;
 	if !canon_root.is_dir() {
 		return Err(format!("not a directory: {project}"));
+	}
+	if !is_authorized_workspace(&canon_root) {
+		return Err("workspace is not authorized".into());
 	}
 	let raw = Path::new(rel_or_abs);
 	let candidate = if raw.is_absolute() {
@@ -259,7 +311,7 @@ pub async fn pi_read_workspace_file(
 		let size = meta.len();
 
 		if let Some(mime) = image_mime_for_ext(&canon_file) {
-			if size as usize > MAX_IMAGE_PREVIEW_BYTES {
+			if size > MAX_IMAGE_PREVIEW_BYTES as u64 {
 				return Ok(WorkspaceFilePreview {
 					path: display_rel,
 					size,
@@ -270,8 +322,23 @@ pub async fn pi_read_workspace_file(
 					total_lines: None,
 				});
 			}
-			let bytes =
-				std::fs::read(&canon_file).map_err(|e| format!("failed to read image: {e}"))?;
+			let file = std::fs::File::open(&canon_file)
+				.map_err(|e| format!("failed to open image: {e}"))?;
+			let mut bytes = Vec::with_capacity((size as usize).min(MAX_IMAGE_PREVIEW_BYTES));
+			file.take(MAX_IMAGE_PREVIEW_BYTES as u64 + 1)
+				.read_to_end(&mut bytes)
+				.map_err(|e| format!("failed to read image: {e}"))?;
+			if bytes.len() > MAX_IMAGE_PREVIEW_BYTES {
+				return Ok(WorkspaceFilePreview {
+					path: display_rel,
+					size,
+					kind: "binary".into(),
+					mime: Some(mime.into()),
+					content: None,
+					truncated: true,
+					total_lines: None,
+				});
+			}
 			return Ok(WorkspaceFilePreview {
 				path: display_rel,
 				size,
@@ -283,15 +350,16 @@ pub async fn pi_read_workspace_file(
 			});
 		}
 
-		let mut file =
+		let file =
 			std::fs::File::open(&canon_file).map_err(|e| format!("failed to open file: {e}"))?;
-		let to_read = (size as usize).min(MAX_TEXT_PREVIEW_BYTES);
-		let mut buf = vec![0u8; to_read];
-		let n = file
-			.read(&mut buf)
+		let mut buf = Vec::with_capacity((size as usize).min(MAX_TEXT_PREVIEW_BYTES));
+		file.take((MAX_TEXT_PREVIEW_BYTES + 1) as u64)
+			.read_to_end(&mut buf)
 			.map_err(|e| format!("failed to read file: {e}"))?;
-		buf.truncate(n);
-		let truncated = (size as usize) > n;
+		let truncated = buf.len() > MAX_TEXT_PREVIEW_BYTES;
+		if truncated {
+			buf.truncate(MAX_TEXT_PREVIEW_BYTES);
+		}
 
 		// Fast binary sniff: NUL byte in the first 8 KiB.
 		let probe_len = buf.len().min(8192);
@@ -346,59 +414,62 @@ pub async fn pi_read_workspace_file(
 
 /// Reveal a workspace file in the OS file manager (Explorer / Finder / xdg-open).
 #[tauri::command]
-pub fn pi_reveal_workspace_file(project: String, path: String) -> Result<(), String> {
-	let (canon_file, _) = resolve_workspace_file(&project, &path)?;
-	#[cfg(target_os = "windows")]
-	{
-		use std::os::windows::process::CommandExt;
-		const CREATE_NO_WINDOW: u32 = 0x08000000;
-		let raw = canon_file.to_string_lossy();
-		let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-		let _ = system_command("explorer")
-			.arg(format!("/select,{clean}"))
-			.creation_flags(CREATE_NO_WINDOW)
-			.spawn();
-		Ok(())
-	}
-	#[cfg(target_os = "macos")]
-	{
-		let _ = system_command("open").arg("-R").arg(&canon_file).spawn();
-		Ok(())
-	}
-	#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-	{
-		let dir = canon_file.parent().unwrap_or(&canon_file);
-		let _ = system_command("xdg-open").arg(dir).spawn();
-		Ok(())
-	}
+pub async fn pi_reveal_workspace_file(project: String, path: String) -> Result<(), String> {
+	run_blocking(move || {
+		let (canon_file, _) = resolve_workspace_file(&project, &path)?;
+		#[cfg(target_os = "windows")]
+		{
+			let clean = strip_verbatim_prefix(&canon_file);
+			let mut cmd = system_command("explorer");
+			cmd.arg(format!("/select,{}", clean.display()));
+			no_console_window(&mut cmd);
+			let _ = cmd.spawn();
+			Ok(())
+		}
+		#[cfg(target_os = "macos")]
+		{
+			let _ = system_command("open").arg("-R").arg(&canon_file).spawn();
+			Ok(())
+		}
+		#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+		{
+			let dir = canon_file.parent().unwrap_or(&canon_file);
+			let _ = system_command("xdg-open").arg(dir).spawn();
+			Ok(())
+		}
+	})
+	.await
 }
 
-/// Open a workspace file with the OS default application.
+const BLOCKED_OPEN_EXTS: &[&str] = &[
+	"exe", "bat", "cmd", "com", "msi", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "scr",
+	"hta", "lnk", "reg", "pif", "msc", "cpl",
+];
+
+/// Open a workspace file with the OS default application (via `opener` /
+/// `ShellExecuteW` instead of `cmd /C start`, preventing shell metacharacter
+/// injection, and refusing executable file types).
 #[tauri::command]
-pub fn pi_open_workspace_file(project: String, path: String) -> Result<(), String> {
-	let (canon_file, _) = resolve_workspace_file(&project, &path)?;
-	#[cfg(target_os = "windows")]
-	{
-		use std::os::windows::process::CommandExt;
-		const CREATE_NO_WINDOW: u32 = 0x08000000;
-		let raw = canon_file.to_string_lossy();
-		let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-		let _ = system_command("cmd")
-			.args(["/C", "start", "", clean])
-			.creation_flags(CREATE_NO_WINDOW)
-			.spawn();
-		Ok(())
-	}
-	#[cfg(target_os = "macos")]
-	{
-		let _ = system_command("open").arg(&canon_file).spawn();
-		Ok(())
-	}
-	#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-	{
-		let _ = system_command("xdg-open").arg(&canon_file).spawn();
-		Ok(())
-	}
+pub async fn pi_open_workspace_file(
+	app: AppHandle,
+	project: String,
+	path: String,
+) -> Result<(), String> {
+	run_blocking(move || {
+		let (canon_file, _) = resolve_workspace_file(&project, &path)?;
+		if canon_file
+			.extension()
+			.and_then(|e| e.to_str())
+			.is_some_and(|ext| BLOCKED_OPEN_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+		{
+			return Err("refusing to open executable file type".into());
+		}
+		let clean = strip_verbatim_prefix(&canon_file);
+		app.opener()
+			.open_path(clean.to_string_lossy().as_ref(), None::<&str>)
+			.map_err(|e| format!("failed to open file: {e}"))
+	})
+	.await
 }
 
 /// One step of a subagent run, as shown in the chat's live panel.
@@ -622,21 +693,8 @@ pub fn write_json_map(
 	path: &Path,
 	map: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-	if let Some(dir) = path.parent() {
-		let _ = std::fs::create_dir_all(dir);
-	}
 	let raw = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-	// Atomic write (tmp + rename): a torn write would corrupt the JSON and
-	// silently drop trust decisions (pi itself also reads/writes these files).
-	// Unique tmp suffix so concurrent writers (incl. the pi CLI touching the
-	// same files) can't collide, and a failed rename never leaves a stale tmp.
-	let tmp = path.with_extension(format!("json.{}.tmp", unique_suffix()));
-	std::fs::write(&tmp, raw).map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
-	if let Err(e) = std::fs::rename(&tmp, path) {
-		let _ = std::fs::remove_file(&tmp);
-		return Err(format!("failed to persist {}: {e}", path.display()));
-	}
-	Ok(())
+	write_atomic(path, raw.as_bytes(), false)
 }
 
 /// Nearest saved decision for a directory, walking up its parents (mirrors
@@ -658,51 +716,63 @@ pub fn find_nearest_trust(
 }
 
 #[tauri::command]
-pub fn pi_trust_get(project: String) -> Result<Option<bool>, String> {
-	let map = read_json_map(&trust_file_path());
-	Ok(find_nearest_trust(&map, Path::new(&project)))
+pub async fn pi_trust_get(project: String) -> Result<Option<bool>, String> {
+	run_blocking(move || {
+		let map = read_json_map(&trust_file_path());
+		Ok(find_nearest_trust(&map, Path::new(&project)))
+	})
+	.await
 }
 
 /// decision: Some(true) = trust, Some(false) = deny, None = clear the entry.
 #[tauri::command]
-pub fn pi_trust_set(project: String, decision: Option<bool>) -> Result<(), String> {
-	let _guard = TRUST_MUTEX
-		.lock()
-		.map_err(|e| format!("trust lock poisoned: {e}"))?;
-	let mut map = read_json_map(&trust_file_path());
-	match decision {
-		Some(d) => {
-			map.insert(project.clone(), serde_json::json!(d));
+pub async fn pi_trust_set(project: String, decision: Option<bool>) -> Result<(), String> {
+	run_blocking(move || {
+		let _guard = TRUST_MUTEX
+			.lock()
+			.map_err(|e| format!("trust lock poisoned: {e}"))?;
+		let mut map = read_json_map(&trust_file_path());
+		match decision {
+			Some(d) => {
+				map.insert(project.clone(), serde_json::json!(d));
+			}
+			None => {
+				map.remove(&project);
+			}
 		}
-		None => {
-			map.remove(&project);
-		}
-	}
-	write_json_map(&trust_file_path(), &map)
+		write_json_map(&trust_file_path(), &map)
+	})
+	.await
 }
 
 #[tauri::command]
-pub fn pi_trust_default_get() -> Result<String, String> {
-	let map = read_json_map(&settings_file_path());
-	Ok(map
-		.get("defaultProjectTrust")
-		.and_then(|x| x.as_str())
-		.unwrap_or("ask")
-		.to_string())
+pub async fn pi_trust_default_get() -> Result<String, String> {
+	run_blocking(|| {
+		let map = read_json_map(&settings_file_path());
+		Ok(map
+			.get("defaultProjectTrust")
+			.and_then(|x| x.as_str())
+			.unwrap_or("ask")
+			.to_string())
+	})
+	.await
 }
 
 #[tauri::command]
-pub fn pi_trust_default_set(value: String) -> Result<(), String> {
+pub async fn pi_trust_default_set(value: String) -> Result<(), String> {
 	if !["ask", "always", "never"].contains(&value.as_str()) {
 		return Err("invalid trust mode: expected ask/always/never".into());
 	}
-	let path = settings_file_path();
-	let _guard = TRUST_MUTEX
-		.lock()
-		.map_err(|e| format!("trust lock poisoned: {e}"))?;
-	let mut map = read_json_map(&path);
-	map.insert("defaultProjectTrust".into(), serde_json::json!(value));
-	write_json_map(&path, &map)
+	run_blocking(move || {
+		let path = settings_file_path();
+		let _guard = TRUST_MUTEX
+			.lock()
+			.map_err(|e| format!("trust lock poisoned: {e}"))?;
+		let mut map = read_json_map(&path);
+		map.insert("defaultProjectTrust".into(), serde_json::json!(value));
+		write_json_map(&path, &map)
+	})
+	.await
 }
 
 // ===================================================================
@@ -718,36 +788,34 @@ pub fn wait_editor_with_timeout(
 	mut child: Child,
 	timeout: Duration,
 ) -> Result<std::process::ExitStatus, String> {
-	let pid = child.id();
 	let (tx, rx) = std::sync::mpsc::channel();
+	let (kill_tx, kill_rx) = std::sync::mpsc::channel::<()>();
 	thread::spawn(move || {
-		let status = child.wait();
-		let _ = tx.send(status);
+		// Keep `child` owned inside this thread so timeout kills never race
+		// against `wait()` reaping the child and allowing OS PID reuse.
+		loop {
+			if kill_rx.try_recv().is_ok() {
+				kill_process_tree(&mut child);
+				return;
+			}
+			match child.try_wait() {
+				Ok(Some(status)) => {
+					let _ = tx.send(Ok(status));
+					return;
+				}
+				Ok(None) => thread::sleep(Duration::from_millis(100)),
+				Err(e) => {
+					let _ = tx.send(Err(e));
+					return;
+				}
+			}
+		}
 	});
 	match rx.recv_timeout(timeout) {
 		Ok(Ok(status)) => Ok(status),
 		Ok(Err(e)) => Err(format!("failed to wait for editor: {e}")),
 		Err(_) => {
-			#[cfg(windows)]
-			{
-				use super::pi_process::CREATE_NO_WINDOW_KILL;
-				use std::os::windows::process::CommandExt;
-				use std::process::Stdio;
-				let mut taskkill = system_command("taskkill");
-				let _ = taskkill
-					.args(["/PID", &pid.to_string(), "/T", "/F"])
-					.stdin(Stdio::null())
-					.stdout(Stdio::null())
-					.stderr(Stdio::null())
-					.creation_flags(CREATE_NO_WINDOW_KILL)
-					.status();
-			}
-			#[cfg(not(windows))]
-			{
-				let _ = Command::new("/bin/kill")
-					.args(["-9", &pid.to_string()])
-					.status();
-			}
+			let _ = kill_tx.send(());
 			Err(format!(
 				"editor did not close within {}s — aborted (save the draft in the editor and paste it manually)",
 				timeout.as_secs()
@@ -834,6 +902,11 @@ pub async fn pi_open_workspace(app: AppHandle) -> Result<Option<String>, String>
 		tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
 			.await
 			.map_err(|e| e.to_string())?;
+	if let Some(ref fp) = picked {
+		if let Ok(p) = fp.clone().into_path() {
+			authorize_workspace(&p);
+		}
+	}
 	Ok(picked.map(|p| p.to_string()))
 }
 
@@ -849,6 +922,7 @@ pub async fn pi_no_project_dir() -> Result<String, String> {
 
 #[cfg(test)]
 mod workspace_file_tests {
+	use super::super::util::unique_suffix;
 	use super::*;
 
 	#[test]

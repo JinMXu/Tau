@@ -120,11 +120,29 @@ pub(crate) fn automations_path(app: &AppHandle) -> Result<PathBuf, String> {
 		.join("automations.json"))
 }
 
-pub(crate) fn load_file(path: &PathBuf) -> AutomationsFile {
+pub(crate) fn load_file_strict(path: &PathBuf) -> Result<AutomationsFile, String> {
 	match fs::read_to_string(path) {
-		Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-		Err(_) => AutomationsFile::default(),
+		Ok(raw) => {
+			let file: AutomationsFile = serde_json::from_str(&raw).map_err(|e| {
+				format!("failed to parse automations store {}: {e}", path.display())
+			})?;
+			for a in &file.automations {
+				if let Some(ref proj) = a.project {
+					crate::pi::authorize_workspace(std::path::Path::new(proj));
+				}
+			}
+			Ok(file)
+		}
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AutomationsFile::default()),
+		Err(e) => Err(format!(
+			"failed to read automations store {}: {e}",
+			path.display()
+		)),
 	}
+}
+
+pub(crate) fn load_file(path: &PathBuf) -> AutomationsFile {
+	load_file_strict(path).unwrap_or_default()
 }
 
 pub(crate) fn save_file(path: &PathBuf, file: &AutomationsFile) -> Result<(), String> {
@@ -263,10 +281,15 @@ fn upsert_blocking(app: &AppHandle, input: AutomationInput) -> Result<Automation
 		.as_ref()
 		.map(|m| m.trim().to_string())
 		.filter(|m| !m.is_empty());
+	let project = input
+		.project
+		.as_ref()
+		.map(|p| p.trim().to_string())
+		.filter(|p| !p.is_empty());
 
 	let _guard = STORE_LOCK.lock().map_err(|e| e.to_string())?;
 	let path = automations_path(app)?;
-	let mut file = load_file(&path);
+	let mut file = load_file_strict(&path)?;
 	let now = now_ms();
 
 	let automation = match input.id {
@@ -283,7 +306,7 @@ fn upsert_blocking(app: &AppHandle, input: AutomationInput) -> Result<Automation
 			}
 			automation.title = title;
 			automation.prompt = prompt;
-			automation.project = input.project;
+			automation.project = project;
 			automation.schedule = input.schedule.clone();
 			automation.permission_mode = input.permission_mode;
 			automation.model = model;
@@ -304,7 +327,7 @@ fn upsert_blocking(app: &AppHandle, input: AutomationInput) -> Result<Automation
 				id: gen_id("auto"),
 				title,
 				prompt,
-				project: input.project,
+				project,
 				schedule: input.schedule.clone(),
 				enabled: true,
 				permission_mode: input.permission_mode,
@@ -341,7 +364,7 @@ pub async fn automation_delete(app: AppHandle, id: String) -> Result<(), String>
 fn delete_blocking(app: &AppHandle, id: &str) -> Result<(), String> {
 	let _guard = STORE_LOCK.lock().map_err(|e| e.to_string())?;
 	let path = automations_path(app)?;
-	let mut file = load_file(&path);
+	let mut file = load_file_strict(&path)?;
 	if !file.automations.iter().any(|a| a.id == id) {
 		return Err("automation not found".to_string());
 	}
@@ -371,7 +394,7 @@ pub async fn automation_set_enabled(
 fn set_enabled_blocking(app: &AppHandle, id: &str, enabled: bool) -> Result<Automation, String> {
 	let _guard = STORE_LOCK.lock().map_err(|e| e.to_string())?;
 	let path = automations_path(app)?;
-	let mut file = load_file(&path);
+	let mut file = load_file_strict(&path)?;
 	let automation = file
 		.automations
 		.iter_mut()

@@ -33,18 +33,27 @@ fn run_git(project: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn git_branch_state_sync(project: &str) -> Result<GitBranchState, String> {
-	let work_tree = run_git(project, &["rev-parse", "--is-inside-work-tree"]);
-	let is_repository = work_tree
-		.as_deref()
-		.map(|s| s.trim() == "true")
-		.unwrap_or(false);
-	if !is_repository {
+	// Single `status --porcelain=v2 --branch` validates repo membership,
+	// extracts current branch, and counts dirty entries in one subprocess.
+	let Ok(status_out) = run_git(project, &["status", "--porcelain=v2", "--branch"]) else {
 		return Ok(GitBranchState {
 			is_repository: false,
 			branches: vec![],
 			current_branch: None,
 			dirty_file_count: 0,
 		});
+	};
+	let mut current_branch = None;
+	let mut dirty_file_count = 0usize;
+	for line in status_out.lines() {
+		if let Some(head) = line.strip_prefix("# branch.head ") {
+			let head = head.trim();
+			if !head.is_empty() && head != "(detached)" {
+				current_branch = Some(head.to_string());
+			}
+		} else if !line.starts_with('#') && !line.trim().is_empty() {
+			dirty_file_count += 1;
+		}
 	}
 	let branches = run_git(
 		project,
@@ -57,13 +66,6 @@ fn git_branch_state_sync(project: &str) -> Result<GitBranchState, String> {
 			.collect::<Vec<_>>()
 	})
 	.unwrap_or_default();
-	let current_branch = run_git(project, &["branch", "--show-current"])
-		.ok()
-		.map(|s| s.trim().to_string())
-		.filter(|s| !s.is_empty());
-	let dirty_file_count = run_git(project, &["status", "--porcelain=v1"])
-		.map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
-		.unwrap_or(0);
 	Ok(GitBranchState {
 		is_repository: true,
 		branches,

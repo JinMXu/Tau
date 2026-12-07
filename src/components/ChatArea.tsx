@@ -30,7 +30,16 @@ import { MessageList, SubagentLivePanel } from "./MessageList";
 import { MessageScroller } from "./agents/message-scroller";
 import { TodoPanel } from "./TodoPanel";
 import { DiffSidebar, type DiffScope, type RightPanelTab } from "./DiffSidebar";
-import { deriveTurnChanges, extractTodos } from "./chat-rows";
+import { deriveTurnChanges, extractTodos, type TodoItem } from "./chat-rows";
+
+function sameTodos(a: TodoItem[], b: TodoItem[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i].content !== b[i].content || a[i].status !== b[i].status) return false;
+	}
+	return true;
+}
 import { searchMessages } from "./message-utils";
 import { MOD_KEY, MOD_KEY_SEP, isMac } from "../platform";
 import { isNoProjectPath } from "../lib/no-project";
@@ -154,52 +163,89 @@ const SCROLLER_LABELS_ZH = {
 	goToMessage: "跳转到第 {index}/{total} 条消息",
 } as const;
 
-export const ChatArea = memo(function ChatArea({
+const ChatErrorBanner = memo(function ChatErrorBanner() {
+	const error = useChatStore((s) => s.error);
+	if (!error) return null;
+	return (
+		<div className="error-banner" role="alert">
+			{error}
+		</div>
+	);
+});
+
+const ChatHeaderStatusChips = memo(function ChatHeaderStatusChips() {
+	const extensionStatus = useChatStore((s) => s.extensionStatus);
+	if (extensionStatus.length === 0) return null;
+	return (
+		<div className="chat-header-status">
+			{extensionStatus.map((s, i) => (
+				<span key={i} title={s}>
+					{s}
+				</span>
+			))}
+		</div>
+	);
+});
+
+const ChatWidgetsBar = memo(function ChatWidgetsBar({
+	placement,
+}: {
+	placement: "aboveEditor" | "belowEditor";
+}) {
+	const extensionWidgets = useChatStore((s) => s.extensionWidgets);
+	const widgets = useMemo(
+		() => Object.values(extensionWidgets).filter((w) => w.placement === placement),
+		[extensionWidgets, placement],
+	);
+	if (widgets.length === 0) return null;
+	return (
+		<>
+			{widgets.map((w, i) => (
+				<div className={placement === "belowEditor" ? "ext-widget below" : "ext-widget"} key={`${placement}-${i}`}>
+					{w.lines.map((line, j) => (
+						<div className="ext-widget-line" key={j}>
+							{line}
+						</div>
+					))}
+				</div>
+			))}
+		</>
+	);
+});
+
+const ChatComposerRegion = memo(function ChatComposerRegion({
 	t,
-	updateBanner,
+	starterDraft,
+	onStarterConsumed,
 }: {
 	t: MessageCatalog;
-	updateBanner?: ReactNode;
+	starterDraft?: string | null;
+	onStarterConsumed?: () => void;
 }) {
-	const reduce = useReducedMotion() ?? false;
-	const {
-		session,
-		messages,
-		stream,
-		streaming,
-		textStreaming,
-		working,
-		autoRetry,
-		subagentRuns,
-		connected,
-		busy,
-		error,
-		models,
-		model,
-		thinkingLevel,
-		thinkingLevels,
-		permissionMode,
-		sendDuringRun,
-		aborting,
-		composerFocusRequest,
-		showTurnWait,
-		gitState,
-		stats,
-		workspace,
-		workspaces,
-		queuedMessages,
-		queuePaused,
-		editingQueueId,
-		sidebarCollapsed,
-		canGoBack,
-		canGoForward,
-		showContextUsage,
-		modelsLoading,
-		commands,
-		extensionWidgets,
-		extensionStatus,
-		externalDraft,
-	} = useChatStore((s) => s);
+	const connected = useChatStore((s) => s.connected);
+	const streaming = useChatStore((s) => s.streaming);
+	const working = useChatStore((s) => s.working);
+	const busy = useChatStore((s) => s.busy);
+	const models = useChatStore((s) => s.models);
+	const model = useChatStore((s) => s.model);
+	const thinkingLevel = useChatStore((s) => s.thinkingLevel);
+	const thinkingLevels = useChatStore((s) => s.thinkingLevels);
+	const permissionMode = useChatStore((s) => s.permissionMode);
+	const sendDuringRun = useChatStore((s) => s.sendDuringRun);
+	const aborting = useChatStore((s) => s.aborting);
+	const composerFocusRequest = useChatStore((s) => s.composerFocusRequest);
+	const gitState = useChatStore((s) => s.gitState);
+	const workspace = useChatStore((s) => s.workspace);
+	const workspaces = useChatStore((s) => s.workspaces);
+	const queuedMessages = useChatStore((s) => s.queuedMessages);
+	const queuePaused = useChatStore((s) => s.queuePaused);
+	const editingQueueId = useChatStore((s) => s.editingQueueId);
+	const modelsLoading = useChatStore((s) => s.modelsLoading);
+	const commands = useChatStore((s) => s.commands);
+	const showContextUsage = useChatStore((s) => s.showContextUsage);
+	const stats = useChatStore((s) => s.stats);
+	const externalDraft = useChatStore((s) => s.externalDraft);
+
 	const {
 		onModelChange,
 		onThinkingLevelChange,
@@ -208,19 +254,6 @@ export const ChatArea = memo(function ChatArea({
 		onSubmit,
 		onAbort,
 		onCompact,
-		onCopy,
-		onExport,
-		onExportHtml,
-		onRename,
-		onArchive,
-		onDelete,
-		onCompactImages,
-		onReveal,
-		onTree,
-		onSessionInfo,
-		onShare,
-		onImport,
-		onHotkeys,
 		onCheckoutBranch,
 		onCreateBranch,
 		onPickWorkspace,
@@ -232,161 +265,17 @@ export const ChatArea = memo(function ChatArea({
 		onQueueDelete,
 		onQueueReorder,
 		onQueueCancelEdit,
-		onToggleSidebar,
-		onNewTask,
-		onBack,
-		onForward,
 		onExternalDraftConsumed,
 		onCycleThinking,
-		onCopyMessage,
-		onRecallMessage,
-		onForkMessage,
-		onRetryMessage,
-		onCompactSession,
-		openSettings,
 	} = useChatActions();
-	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-	// In-session search (Ctrl+F): hits over all message blocks, one active.
-	const [searchOpen, setSearchOpen] = useState(false);
-	const [searchQuery, setSearchQuery] = useState("");
-	const [activeHit, setActiveHit] = useState(0);
-	const searchInputRef = useRef<HTMLInputElement>(null);
-	// Committed transcript + the in-flight message: every derivation below (and
-	// the rows downstream) has to see the same sequence the user is looking at.
-	const liveMessages = useMemo(
-		() => (stream ? [...messages, stream] : messages),
-		[messages, stream],
-	);
-	const hits = useMemo(
-		() => searchMessages(liveMessages, searchQuery),
-		[liveMessages, searchQuery],
-	);
-	const activeMessageId = useMemo(() => {
-		if (!searchOpen || hits.length === 0) return null;
-		const hit = hits[Math.min(activeHit, hits.length - 1)];
-		return liveMessages[hit.messageIndex]?.id ?? null;
-	}, [searchOpen, hits, activeHit, liveMessages]);
 
-	const stepHit = (delta: number) => {
-		if (hits.length === 0) return;
-		setActiveHit((cur) => (cur + delta + hits.length) % hits.length);
-	};
-
-	const closeSearch = () => {
-		setSearchOpen(false);
-		setSearchQuery("");
-		setActiveHit(0);
-	};
-
-	// Turn-level status anchor (DSH "Deep diving..."): the elapsed clock
-	// counts from when the turn opened — including the pre-first-token wait
-	// — and is retained across the thinking / tool / text phases.
-	const turnActive = showTurnWait || streaming;
-	const [turnStartTime, setTurnStartTime] = useState<number | null>(null);
-	useEffect(() => {
-		if (turnActive) {
-			setTurnStartTime((cur) => cur ?? Date.now());
-		} else {
-			setTurnStartTime(null);
-		}
-	}, [turnActive]);
-
-	// ---- task list + turn changes + diff sidebar (Percho ports) ----
-	// Todos: the latest `todo` tool call in the stream (empty → panel hidden).
-	const todos = useMemo(() => extractTodos(liveMessages), [liveMessages]);
-	// Per-turn file changes: one derivation shared by the turn footer rows,
-	// the quiet header diff chip, and the diff sidebar.
-	const turnChanges = useMemo(() => deriveTurnChanges(liveMessages), [liveMessages]);
-	const diffTotals = useMemo(() => {
-		const files = new Set(turnChanges.flatMap((c) => c.files.map((f) => f.path))).size;
-		const added = turnChanges.reduce((n, c) => n + c.totalAdded, 0);
-		const removed = turnChanges.reduce((n, c) => n + c.totalRemoved, 0);
-		return { files, added, removed };
-	}, [turnChanges]);
-	const [diffOpen, setDiffOpen] = useState(false);
-	const [rightTab, setRightTab] = useState<RightPanelTab>("diff");
-	const [previewFilePath, setPreviewFilePath] = useState<string | null>(null);
-	const [diffScope, setDiffScope] = useState<DiffScope>("all");
-	const effectiveWorkspace = session?.project ?? workspace;
-	// Clear previewed file when switching workspaces so stale paths don't linger.
-	useEffect(() => {
-		setPreviewFilePath(null);
-	}, [effectiveWorkspace]);
-	const noProject = isNoProjectPath(effectiveWorkspace);
-	const labelForProject = useProjectLabeler(t);
-	const toggleRightPanel = useCallback(
-		(target: RightPanelTab) => {
-			if (diffOpen && rightTab === target) {
-				setDiffOpen(false);
-			} else {
-				setRightTab(target);
-				setDiffOpen(true);
-			}
-		},
-		[diffOpen, rightTab],
-	);
-	const scrollerRef = useRef<HTMLElement>(null);
-	const [listWindowing, setListWindowing] = useState(false);
-	// Starter prompt prefill on the welcome screen, layered cleanly with
-	// extension-driven externalDraft without interfering with it.
-	const [starterDraft, setStarterDraft] = useState<string | null>(null);
-	const effectiveExternalDraft = externalDraft ?? starterDraft;
+	const effectiveExternalDraft = externalDraft ?? starterDraft ?? null;
 	const handleExternalDraftConsumed = useCallback(() => {
 		if (externalDraft != null) onExternalDraftConsumed();
-		else setStarterDraft(null);
-	}, [externalDraft, onExternalDraftConsumed]);
-	const projectLabel = useMemo(() => {
-		const dir = session?.project ?? workspace;
-		return dir ? labelForProject(dir) : null;
-	}, [session?.project, workspace, labelForProject]);
-	// Path shown in tooltips: the internal no-project directory is an
-	// implementation detail, not something to advertise.
-	const projectPathTitle = useMemo(() => {
-		const dir = session?.project ?? workspace;
-		return dir && !isNoProjectPath(dir) ? dir : undefined;
-	}, [session?.project, workspace]);
-	// Split once per render instead of twice inline (above/below the composer).
-	const aboveEditorWidgets = useMemo(
-		() => Object.values(extensionWidgets).filter((w) => w.placement === "aboveEditor"),
-		[extensionWidgets],
-	);
-	const belowEditorWidgets = useMemo(
-		() => Object.values(extensionWidgets).filter((w) => w.placement === "belowEditor"),
-		[extensionWidgets],
-	);
+		else onStarterConsumed?.();
+	}, [externalDraft, onExternalDraftConsumed, onStarterConsumed]);
 
-	// Ctrl+F opens/focuses the search bar; capture-phase Escape closes it
-	// before the global Escape-interrupt handler sees the key.
-	useEffect(() => {
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape" && searchOpen) {
-				e.stopPropagation();
-				closeSearch();
-				return;
-			}
-			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-				e.preventDefault();
-				setSearchOpen(true);
-			}
-		};
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [searchOpen]);
-
-	// Focus the input whenever the bar opens.
-	useEffect(() => {
-		if (searchOpen) {
-			searchInputRef.current?.focus();
-		}
-	}, [searchOpen]);
-
-	const handleCopy = async () => {
-		const ok = await onCopy();
-		setCopyState(ok ? "copied" : "failed");
-		setTimeout(() => setCopyState("idle"), 1500);
-	};
-
-	const composerEl = (
+	return (
 		<Composer
 			connected={connected}
 			streaming={streaming}
@@ -435,168 +324,371 @@ export const ChatArea = memo(function ChatArea({
 			t={t}
 		/>
 	);
+});
 
-	if (liveMessages.length === 0) {
-		const starters = [
-			{
-				label: t.chat.starterReview,
-				prompt: t.chat.starterReviewPrompt,
-				icon: ScanSearch,
-			},
-			{
-				label: t.chat.starterArch,
-				prompt: t.chat.starterArchPrompt,
-				icon: Layers,
-			},
-			{
-				label: t.chat.starterFix,
-				prompt: t.chat.starterFixPrompt,
-				icon: Bug,
-			},
-		];
-		const mod = `${MOD_KEY}${MOD_KEY_SEP}`;
-		return (
-			<main className="chat">
-				<header
-					className="welcome-topbar"
-					data-tauri-drag-region={isMac ? "deep" : undefined}
-				>
-					<div className="welcome-topbar-left">
-						{sidebarCollapsed && (
-							<CollapsedActions
-								t={t}
-								busy={busy}
-								canGoBack={canGoBack}
-								canGoForward={canGoForward}
-								onToggleSidebar={onToggleSidebar}
-								onBack={onBack}
-								onForward={onForward}
-								onNewTask={onNewTask}
-							/>
-						)}
-						{projectLabel && (
-							<div
-								className="welcome-workspace-pill"
-								title={projectPathTitle}
-							>
-								<span className="truncate font-medium text-foreground/85">
-									{projectLabel}
-								</span>
-								{gitState?.isRepository && gitState.currentBranch ? (
-									<>
-										<span className="text-muted-foreground/50">·</span>
-										<span className="truncate font-mono text-[11px] text-muted-foreground">
-											{gitState.currentBranch}
-										</span>
-									</>
-								) : null}
-							</div>
-						)}
-					</div>
-					<div className="welcome-topbar-right">
-						{extensionStatus.length > 0 && (
-							<div className="chat-header-status">
-								{extensionStatus.map((s, i) => (
-									<span key={i} title={s}>
-										{s}
+const ChatWelcomeView = memo(function ChatWelcomeView({
+	t,
+	updateBanner,
+}: {
+	t: MessageCatalog;
+	updateBanner?: ReactNode;
+}) {
+	const reduce = useReducedMotion() ?? false;
+	const session = useChatStore((s) => s.session);
+	const workspace = useChatStore((s) => s.workspace);
+	const gitState = useChatStore((s) => s.gitState);
+	const sidebarCollapsed = useChatStore((s) => s.sidebarCollapsed);
+	const busy = useChatStore((s) => s.busy);
+	const canGoBack = useChatStore((s) => s.canGoBack);
+	const canGoForward = useChatStore((s) => s.canGoForward);
+	const connected = useChatStore((s) => s.connected);
+	const { onToggleSidebar, onBack, onForward, onNewTask } = useChatActions();
+	const [starterDraft, setStarterDraft] = useState<string | null>(null);
+	const clearStarter = useCallback(() => setStarterDraft(null), []);
+	const labelForProject = useProjectLabeler(t);
+	const dir = session?.project ?? workspace;
+	const projectLabel = useMemo(
+		() => (dir ? labelForProject(dir) : null),
+		[dir, labelForProject],
+	);
+	const projectPathTitle = dir && !isNoProjectPath(dir) ? dir : undefined;
+
+	const starters = [
+		{
+			label: t.chat.starterReview,
+			prompt: t.chat.starterReviewPrompt,
+			icon: ScanSearch,
+		},
+		{
+			label: t.chat.starterArch,
+			prompt: t.chat.starterArchPrompt,
+			icon: Layers,
+		},
+		{
+			label: t.chat.starterFix,
+			prompt: t.chat.starterFixPrompt,
+			icon: Bug,
+		},
+	];
+	const mod = `${MOD_KEY}${MOD_KEY_SEP}`;
+	return (
+		<main className="chat">
+			<header
+				className="welcome-topbar"
+				data-tauri-drag-region={isMac ? "deep" : undefined}
+			>
+				<div className="welcome-topbar-left">
+					{sidebarCollapsed && (
+						<CollapsedActions
+							t={t}
+							busy={busy}
+							canGoBack={canGoBack}
+							canGoForward={canGoForward}
+							onToggleSidebar={onToggleSidebar}
+							onBack={onBack}
+							onForward={onForward}
+							onNewTask={onNewTask}
+						/>
+					)}
+					{projectLabel && (
+						<div className="welcome-workspace-pill" title={projectPathTitle}>
+							<span className="truncate font-medium text-foreground/85">
+								{projectLabel}
+							</span>
+							{gitState?.isRepository && gitState.currentBranch ? (
+								<>
+									<span className="text-muted-foreground/50">·</span>
+									<span className="truncate font-mono text-[11px] text-muted-foreground">
+										{gitState.currentBranch}
 									</span>
-								))}
-							</div>
-						)}
-						<ConnectionPill connected={connected} label={t.app.connected} />
-					</div>
-				</header>
-				{updateBanner}
-				{error && (
-					<div className="error-banner" role="alert">
-						{error}
-					</div>
-				)}
-				<div className="chat-scroll welcome">
-					<motion.div
-						className="empty-chat"
-						initial={reduce ? false : { opacity: 0, y: 8 }}
-						animate={{ opacity: 1, y: 0 }}
-						transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
-					>
-						<div className="welcome-hero">
-							<div className="welcome-emblem" aria-hidden="true">
-								<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-									<circle
-										cx="16"
-										cy="16"
-										r="12"
-										stroke="rgba(255,255,255,0.28)"
-										strokeWidth="1.2"
-									/>
-									<path
-										d="M16 4 A12 12 0 0 1 26.8 11"
-										stroke="#FFFFFF"
-										strokeWidth="1.8"
-										strokeLinecap="round"
-									/>
-									<path
-										d="M9.5 11.5 H22.5 M15.5 11.5 V20.5 C15.5 23.2 17.5 24.5 20.5 24.5 C23.2 24.5 25.4 22.6 26.2 18"
-										stroke="#FFFFFF"
-										strokeWidth="2.5"
-										strokeLinecap="round"
-										strokeLinejoin="round"
-									/>
-									<circle cx="26.2" cy="13.5" r="2.4" fill="#FFFFFF" />
-								</svg>
-							</div>
-							<h1 className="empty-chat-greeting">{greeting(t)}</h1>
-							<p className="welcome-tagline">{t.chat.welcomeTagline}</p>
+								</>
+							) : null}
 						</div>
-
-						{composerEl}
-
-						<div className="welcome-starter-grid">
-							{starters.map((s) => {
-								const Icon = s.icon;
-								return (
-									<button
-										key={s.label}
-										type="button"
-										className="group/starter welcome-starter-card"
-										disabled={!connected && !workspace}
-										onClick={() => setStarterDraft(s.prompt)}
-									>
-										<div className="flex items-center justify-between gap-2">
-											<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary group-hover/starter:text-primary-foreground">
-												<Icon className="size-3.5" />
-											</span>
-											<ArrowUpRight className="size-3.5 text-muted-foreground/40 transition-all group-hover/starter:translate-x-0.5 group-hover/starter:-translate-y-0.5 group-hover/starter:text-foreground/70" />
-										</div>
-										<span className="mt-2.5 block text-[13px] font-medium text-foreground">
-											{s.label}
-										</span>
-										<span className="mt-1 line-clamp-2 block text-[11.5px] leading-relaxed text-muted-foreground">
-											{s.prompt}
-										</span>
-									</button>
-								);
-							})}
-						</div>
-
-						<div className="welcome-hotkeys" aria-hidden="true">
-							<span>
-								<kbd>{mod}K</kbd> {t.app.search}
-							</span>
-							<span className="welcome-hotkeys-dot">·</span>
-							<span>
-								<kbd>{mod}N</kbd> {t.sidebar.newTask}
-							</span>
-							<span className="welcome-hotkeys-dot">·</span>
-							<span>
-								<kbd>{mod}B</kbd> {t.sidebar.collapse}
-							</span>
-						</div>
-					</motion.div>
+					)}
 				</div>
-			</main>
-		);
+				<div className="welcome-topbar-right">
+					<ChatHeaderStatusChips />
+					<ConnectionPill connected={connected} label={t.app.connected} />
+				</div>
+			</header>
+			{updateBanner}
+			<ChatErrorBanner />
+			<div className="chat-scroll welcome">
+				<motion.div
+					className="empty-chat"
+					initial={reduce ? false : { opacity: 0, y: 8 }}
+					animate={{ opacity: 1, y: 0 }}
+					transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
+				>
+					<div className="welcome-hero">
+						<div className="welcome-emblem" aria-hidden="true">
+							<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+								<circle
+									cx="16"
+									cy="16"
+									r="12"
+									stroke="rgba(255,255,255,0.28)"
+									strokeWidth="1.2"
+								/>
+								<path
+									d="M16 4 A12 12 0 0 1 26.8 11"
+									stroke="#FFFFFF"
+									strokeWidth="1.8"
+									strokeLinecap="round"
+								/>
+								<path
+									d="M9.5 11.5 H22.5 M15.5 11.5 V20.5 C15.5 23.2 17.5 24.5 20.5 24.5 C23.2 24.5 25.4 22.6 26.2 18"
+									stroke="#FFFFFF"
+									strokeWidth="2.5"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+								/>
+								<circle cx="26.2" cy="13.5" r="2.4" fill="#FFFFFF" />
+							</svg>
+						</div>
+						<h1 className="empty-chat-greeting">{greeting(t)}</h1>
+						<p className="welcome-tagline">{t.chat.welcomeTagline}</p>
+					</div>
+
+					<ChatComposerRegion
+						t={t}
+						starterDraft={starterDraft}
+						onStarterConsumed={clearStarter}
+					/>
+
+					<div className="welcome-starter-grid">
+						{starters.map((s) => {
+							const Icon = s.icon;
+							return (
+								<button
+									key={s.label}
+									type="button"
+									className="group/starter welcome-starter-card"
+									disabled={!connected && !workspace}
+									onClick={() => setStarterDraft(s.prompt)}
+								>
+									<div className="flex items-center justify-between gap-2">
+										<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary group-hover/starter:text-primary-foreground">
+											<Icon className="size-3.5" />
+										</span>
+										<ArrowUpRight className="size-3.5 text-muted-foreground/40 transition-all group-hover/starter:translate-x-0.5 group-hover/starter:-translate-y-0.5 group-hover/starter:text-foreground/70" />
+									</div>
+									<span className="mt-2.5 block text-[13px] font-medium text-foreground">
+										{s.label}
+									</span>
+									<span className="mt-1 line-clamp-2 block text-[11.5px] leading-relaxed text-muted-foreground">
+										{s.prompt}
+									</span>
+								</button>
+							);
+						})}
+					</div>
+
+					<div className="welcome-hotkeys" aria-hidden="true">
+						<span>
+							<kbd>{mod}K</kbd> {t.app.search}
+						</span>
+						<span className="welcome-hotkeys-dot">·</span>
+						<span>
+							<kbd>{mod}N</kbd> {t.sidebar.newTask}
+						</span>
+						<span className="welcome-hotkeys-dot">·</span>
+						<span>
+							<kbd>{mod}B</kbd> {t.sidebar.collapse}
+						</span>
+					</div>
+				</motion.div>
+			</div>
+		</main>
+	);
+});
+
+const ChatActiveView = memo(function ChatActiveView({
+	t,
+	updateBanner,
+}: {
+	t: MessageCatalog;
+	updateBanner?: ReactNode;
+}) {
+	const session = useChatStore((s) => s.session);
+	const messages = useChatStore((s) => s.messages);
+	const stream = useChatStore((s) => s.stream);
+	const streaming = useChatStore((s) => s.streaming);
+	const textStreaming = useChatStore((s) => s.textStreaming);
+	const working = useChatStore((s) => s.working);
+	const autoRetry = useChatStore((s) => s.autoRetry);
+	const subagentRuns = useChatStore((s) => s.subagentRuns);
+	const connected = useChatStore((s) => s.connected);
+	const busy = useChatStore((s) => s.busy);
+	const showTurnWait = useChatStore((s) => s.showTurnWait);
+	const gitState = useChatStore((s) => s.gitState);
+	const workspace = useChatStore((s) => s.workspace);
+	const sidebarCollapsed = useChatStore((s) => s.sidebarCollapsed);
+	const canGoBack = useChatStore((s) => s.canGoBack);
+	const canGoForward = useChatStore((s) => s.canGoForward);
+
+	const {
+		onCompact,
+		onCopy,
+		onExport,
+		onExportHtml,
+		onRename,
+		onArchive,
+		onDelete,
+		onCompactImages,
+		onReveal,
+		onTree,
+		onSessionInfo,
+		onShare,
+		onImport,
+		onHotkeys,
+		onToggleSidebar,
+		onNewTask,
+		onBack,
+		onForward,
+		onCopyMessage,
+		onRecallMessage,
+		onForkMessage,
+		onRetryMessage,
+		onCompactSession,
+		openSettings,
+	} = useChatActions();
+
+	const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [searchQuery, setSearchQuery] = useState("");
+	const [activeHit, setActiveHit] = useState(0);
+	const searchInputRef = useRef<HTMLInputElement>(null);
+
+	const liveMessages = useMemo(
+		() => (stream ? [...messages, stream] : messages),
+		[messages, stream],
+	);
+	const hits = useMemo(
+		() => (searchOpen ? searchMessages(liveMessages, searchQuery) : []),
+		[searchOpen, liveMessages, searchQuery],
+	);
+	const activeMessageId = useMemo(() => {
+		if (!searchOpen || hits.length === 0) return null;
+		const hit = hits[Math.min(activeHit, hits.length - 1)];
+		return liveMessages[hit.messageIndex]?.id ?? null;
+	}, [searchOpen, hits, activeHit, liveMessages]);
+
+	const stepHit = (delta: number) => {
+		if (hits.length === 0) return;
+		setActiveHit((cur) => (cur + delta + hits.length) % hits.length);
+	};
+
+	const closeSearch = () => {
+		setSearchOpen(false);
+		setSearchQuery("");
+		setActiveHit(0);
+	};
+
+	const turnActive = showTurnWait || streaming;
+	const [turnStartTime, setTurnStartTime] = useState<number | null>(null);
+	useEffect(() => {
+		if (turnActive) {
+			setTurnStartTime((cur) => cur ?? Date.now());
+		} else {
+			setTurnStartTime(null);
+		}
+	}, [turnActive]);
+
+	const committedTodos = useMemo(() => extractTodos(messages), [messages]);
+	const streamHasTool = Boolean(stream?.blocks.some((b) => b.kind === "tool" && !b.result));
+	const rawTodos = useMemo(
+		() => (streamHasTool ? extractTodos(liveMessages) : committedTodos),
+		[streamHasTool, liveMessages, committedTodos],
+	);
+	const todosRef = useRef<TodoItem[]>(rawTodos);
+	if (!sameTodos(todosRef.current, rawTodos)) {
+		todosRef.current = rawTodos;
 	}
+	const todos = todosRef.current;
+
+	const committedTurnChanges = useMemo(() => deriveTurnChanges(messages), [messages]);
+	const streamHasEditTool = Boolean(
+		stream?.blocks.some(
+			(b) => b.kind === "tool" && !b.result && /edit|write|apply|patch/i.test(b.name),
+		),
+	);
+	const turnChanges = useMemo(
+		() => (streamHasEditTool ? deriveTurnChanges(liveMessages) : committedTurnChanges),
+		[streamHasEditTool, liveMessages, committedTurnChanges],
+	);
+	const diffTotals = useMemo(() => {
+		const files = new Set(turnChanges.flatMap((c) => c.files.map((f) => f.path))).size;
+		const added = turnChanges.reduce((n, c) => n + c.totalAdded, 0);
+		const removed = turnChanges.reduce((n, c) => n + c.totalRemoved, 0);
+		return { files, added, removed };
+	}, [turnChanges]);
+	const [diffOpen, setDiffOpen] = useState(false);
+	const [rightTab, setRightTab] = useState<RightPanelTab>("diff");
+	const [previewFilePath, setPreviewFilePath] = useState<string | null>(null);
+	const [diffScope, setDiffScope] = useState<DiffScope>("all");
+	const effectiveWorkspace = session?.project ?? workspace;
+	useEffect(() => {
+		setPreviewFilePath(null);
+	}, [effectiveWorkspace]);
+	const noProject = isNoProjectPath(effectiveWorkspace);
+	const labelForProject = useProjectLabeler(t);
+	const toggleRightPanel = useCallback(
+		(target: RightPanelTab) => {
+			if (diffOpen && rightTab === target) {
+				setDiffOpen(false);
+			} else {
+				setRightTab(target);
+				setDiffOpen(true);
+			}
+		},
+		[diffOpen, rightTab],
+	);
+	const scrollerRef = useRef<HTMLElement>(null);
+	const [listWindowing, setListWindowing] = useState(false);
+	const openDiffPanel = useCallback(() => {
+		setRightTab("diff");
+		setDiffOpen(true);
+	}, []);
+	const closeDiffPanel = useCallback(() => setDiffOpen(false), []);
+	const projectLabel = useMemo(() => {
+		const dir = session?.project ?? workspace;
+		return dir ? labelForProject(dir) : null;
+	}, [session?.project, workspace, labelForProject]);
+	const projectPathTitle = useMemo(() => {
+		const dir = session?.project ?? workspace;
+		return dir && !isNoProjectPath(dir) ? dir : undefined;
+	}, [session?.project, workspace]);
+
+	// Ctrl+F opens/focuses the search bar; capture-phase Escape closes it
+	// before the global Escape-interrupt handler sees the key.
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape" && searchOpen) {
+				e.stopPropagation();
+				closeSearch();
+				return;
+			}
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+				e.preventDefault();
+				setSearchOpen(true);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [searchOpen]);
+
+	useEffect(() => {
+		if (searchOpen) {
+			searchInputRef.current?.focus();
+		}
+	}, [searchOpen]);
+
+	const handleCopy = async () => {
+		const ok = await onCopy();
+		setCopyState(ok ? "copied" : "failed");
+		setTimeout(() => setCopyState("idle"), 1500);
+	};
 
 	return (
 		<main className="chat">
@@ -633,15 +725,7 @@ export const ChatArea = memo(function ChatArea({
 					)}
 				</div>
 				<div className="chat-header-right">
-					{extensionStatus.length > 0 && (
-						<div className="chat-header-status">
-							{extensionStatus.map((s, i) => (
-								<span key={i} title={s}>
-									{s}
-								</span>
-							))}
-						</div>
-					)}
+					<ChatHeaderStatusChips />
 					{diffTotals.files > 0 && (
 						<Tooltip content={t.diff.title} side="bottom">
 							<button
@@ -756,11 +840,7 @@ export const ChatArea = memo(function ChatArea({
 
 			{updateBanner}
 
-			{error && (
-					<div className="error-banner" role="alert">
-						{error}
-					</div>
-				)}
+			<ChatErrorBanner />
 
 			{searchOpen && (
 				<div className="session-search-bar">
@@ -841,16 +921,14 @@ export const ChatArea = memo(function ChatArea({
 							searchActiveMessageId={activeMessageId}
 							turnStartTime={turnStartTime}
 							turnChanges={turnChanges}
-							onOpenDiff={() => {
-								setRightTab("diff");
-								setDiffOpen(true);
-							}}
+							onOpenDiff={openDiffPanel}
 							onCopyMessage={onCopyMessage}
 							onRecallMessage={onRecallMessage}
 							onForkMessage={onForkMessage}
 							onRetryMessage={onRetryMessage}
 							onCompact={onCompactSession}
 							onOpenSettings={openSettings}
+							workspace={effectiveWorkspace}
 							scrollerRef={scrollerRef}
 							externalScrollControl
 							onWindowingChange={setListWindowing}
@@ -858,27 +936,9 @@ export const ChatArea = memo(function ChatArea({
 						{subagentRuns.length > 0 && <SubagentLivePanel runs={subagentRuns} t={t} />}
 					</MessageScroller>
 					<TodoPanel todos={todos} agentActive={working} t={t} />
-					{aboveEditorWidgets.map((w, i) => (
-						<div className="ext-widget" key={`above-${i}`}>
-							{w.lines.map((line, j) => (
-								<div className="ext-widget-line" key={j}>
-									{line}
-								</div>
-							))}
-						</div>
-					))}
-
-					{composerEl}
-
-					{belowEditorWidgets.map((w, i) => (
-						<div className="ext-widget below" key={`below-${i}`}>
-							{w.lines.map((line, j) => (
-								<div className="ext-widget-line" key={j}>
-									{line}
-								</div>
-							))}
-						</div>
-					))}
+					<ChatWidgetsBar placement="aboveEditor" />
+					<ChatComposerRegion t={t} />
+					<ChatWidgetsBar placement="belowEditor" />
 				</div>
 				<DiffSidebar
 					open={diffOpen}
@@ -890,11 +950,26 @@ export const ChatArea = memo(function ChatArea({
 					turns={turnChanges}
 					scope={diffScope}
 					onScopeChange={setDiffScope}
-					onClose={() => setDiffOpen(false)}
+					onClose={closeDiffPanel}
 					branch={gitState?.isRepository ? (gitState.currentBranch ?? null) : null}
 					t={t}
 				/>
 			</div>
 		</main>
+	);
+});
+
+export const ChatArea = memo(function ChatArea({
+	t,
+	updateBanner,
+}: {
+	t: MessageCatalog;
+	updateBanner?: ReactNode;
+}) {
+	const isEmpty = useChatStore((s) => s.messages.length === 0 && s.stream === null);
+	return isEmpty ? (
+		<ChatWelcomeView t={t} updateBanner={updateBanner} />
+	) : (
+		<ChatActiveView t={t} updateBanner={updateBanner} />
 	);
 });

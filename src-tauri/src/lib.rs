@@ -217,13 +217,13 @@ fn watch_fullscreen_transitions(win: &tauri::WebviewWindow, app: &tauri::AppHand
 	// whole app lifetime; NSNotificationCenter removes the observation as
 	// soon as the returned token is deallocated.
 	let will_enter: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		unsafe { make_observer(NSWindowWillEnterFullScreenNotification, "will-enter") };
+		make_observer(NSWindowWillEnterFullScreenNotification, "will-enter");
 	let did_enter: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		unsafe { make_observer(NSWindowDidEnterFullScreenNotification, "enter") };
+		make_observer(NSWindowDidEnterFullScreenNotification, "enter");
 	let will_exit: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		unsafe { make_observer(NSWindowWillExitFullScreenNotification, "will-exit") };
+		make_observer(NSWindowWillExitFullScreenNotification, "will-exit");
 	let did_exit: Retained<ProtocolObject<dyn NSObjectProtocol>> =
-		unsafe { make_observer(NSWindowDidExitFullScreenNotification, "exit") };
+		make_observer(NSWindowDidExitFullScreenNotification, "exit");
 	Box::leak(Box::new((
 		will_enter, did_enter, will_exit, did_exit, ns_window,
 	)));
@@ -406,41 +406,35 @@ pub fn run() {
 			update::spawn_startup_check(app.handle().clone());
 			runtime_log::log_info(app.handle(), "app started");
 			let _ = build_menu(app.handle(), "zh");
-			// Heartbeat: a hard-killed process leaves no exit trace; the last
-			// heartbeat timestamp narrows the crash moment to a 15s window.
-			{
-				let handle = app.handle().clone();
-				std::thread::spawn(move || {
-					let mut tick = 0u32;
-					loop {
-						std::thread::sleep(std::time::Duration::from_secs(15));
-						tick += 1;
-						runtime_log::log_info(&handle, &format!("heartbeat #{tick}"));
-					}
-				});
-			}
-			// Main-thread liveness probe. The background heartbeat above keeps
-			// ticking even when the UI thread is wedged (seen in WER AppHang
-			// reports: heartbeats ran right up to the hang), so it cannot tell
-			// a frozen main thread apart from a live one. This schedules a
-			// closure onto the main thread every 15s and logs the dispatch
-			// delay: when the UI freezes, the probe lines stop (or show a huge
-			// delay) while the background heartbeat continues — and whatever
-			// was logged just before the freeze is the suspect.
-			{
-				let handle = app.handle().clone();
-				std::thread::spawn(move || loop {
-					let scheduled = std::time::Instant::now();
-					let h = handle.clone();
-					let _ = handle.run_on_main_thread(move || {
-						let delay = scheduled.elapsed().as_millis();
-						runtime_log::log_info(
-							&h,
-							&format!("main-thread alive (dispatch delay {delay}ms)"),
-						);
+			// Diagnostic heartbeat & main-thread liveness probes: gated behind
+			// TAU_DIAG_HEARTBEAT=1 so idle background timer wakeups stay near zero.
+			if runtime_log::diag_heartbeat_enabled() {
+				{
+					let handle = app.handle().clone();
+					std::thread::spawn(move || {
+						let mut tick = 0u32;
+						loop {
+							std::thread::sleep(std::time::Duration::from_secs(15));
+							tick += 1;
+							runtime_log::log_info(&handle, &format!("heartbeat #{tick}"));
+						}
 					});
-					std::thread::sleep(std::time::Duration::from_secs(15));
-				});
+				}
+				{
+					let handle = app.handle().clone();
+					std::thread::spawn(move || loop {
+						let scheduled = std::time::Instant::now();
+						let h = handle.clone();
+						let _ = handle.run_on_main_thread(move || {
+							let delay = scheduled.elapsed().as_millis();
+							runtime_log::log_info(
+								&h,
+								&format!("main-thread alive (dispatch delay {delay}ms)"),
+							);
+						});
+						std::thread::sleep(std::time::Duration::from_secs(15));
+					});
+				}
 			}
 			if let Some(win) = app.get_webview_window("main") {
 				// macOS: overlay title bar — no native title bar, just the
@@ -452,8 +446,8 @@ pub fn run() {
 				{
 					let _ = win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
 				}
-				let _ = win.show();
 				window_state::restore(&win);
+				let _ = win.show();
 				window_state::attach(&win);
 				// macOS: align the native traffic lights with the title bar
 				// content (wry can't move them vertically). Fullscreen toggles
@@ -468,30 +462,31 @@ pub fn run() {
 					watch_fullscreen_transitions(&win, app.handle());
 					let win_for_events = win.clone();
 					let inner = app.state::<crate::pi::PiState>().handle();
-					win.on_window_event(move |event| {
-						if let tauri::WindowEvent::Destroyed = event {
-							crate::pi::kill_window_process_inner(&inner, "main");
-						}
-						if let tauri::WindowEvent::Resized(_) = event {
-							use std::sync::atomic::{AtomicU64, Ordering};
-							use std::time::{SystemTime, UNIX_EPOCH};
-							static LAST_RESIZE: AtomicU64 = AtomicU64::new(0);
-							let stamp = SystemTime::now()
-								.duration_since(UNIX_EPOCH)
-								.map(|d| d.as_millis() as u64)
-								.unwrap_or(0);
-							LAST_RESIZE.store(stamp, Ordering::SeqCst);
-							let w = win_for_events.clone();
-							std::thread::spawn(move || {
-								std::thread::sleep(std::time::Duration::from_millis(300));
-								// A newer resize superseded this one; it owns the
-								// re-align once the burst settles.
-								if LAST_RESIZE.load(Ordering::SeqCst) != stamp {
-									return;
+					let (resize_tx, resize_rx) = std::sync::mpsc::sync_channel::<()>(1);
+					{
+						let w = win_for_events;
+						std::thread::spawn(move || {
+							while resize_rx.recv().is_ok() {
+								loop {
+									std::thread::sleep(std::time::Duration::from_millis(300));
+									if resize_rx.try_recv().is_err() {
+										break;
+									}
 								}
 								let w2 = w.clone();
 								let _ = w.run_on_main_thread(move || align_traffic_lights(&w2));
+							}
+						});
+					}
+					win.on_window_event(move |event| {
+						if let tauri::WindowEvent::Destroyed = event {
+							let inner = inner.clone();
+							std::thread::spawn(move || {
+								crate::pi::kill_window_process_inner(&inner, "main");
 							});
+						}
+						if let tauri::WindowEvent::Resized(_) = event {
+							let _ = resize_tx.try_send(());
 						}
 					});
 				}
@@ -503,22 +498,23 @@ pub fn run() {
 					let app_handle = app.handle().clone();
 					win.on_window_event(move |event| {
 						if let tauri::WindowEvent::Destroyed = event {
-							// This runs on the main thread and blocks until the
-							// child tree dies — log the timing so a teardown
-							// stall is visible in tau.log.
-							let t0 = std::time::Instant::now();
-							crate::runtime_log::log_info(
-								&app_handle,
-								"killing pi (main destroyed)",
-							);
-							crate::pi::kill_window_process_inner(&inner, "main");
-							crate::runtime_log::log_info(
-								&app_handle,
-								&format!(
-									"pi killed in {}ms (main destroyed)",
-									t0.elapsed().as_millis()
-								),
-							);
+							let inner = inner.clone();
+							let app_handle = app_handle.clone();
+							std::thread::spawn(move || {
+								let t0 = std::time::Instant::now();
+								crate::runtime_log::log_info(
+									&app_handle,
+									"killing pi (main destroyed)",
+								);
+								crate::pi::kill_window_process_inner(&inner, "main");
+								crate::runtime_log::log_info(
+									&app_handle,
+									&format!(
+										"pi killed in {}ms (main destroyed)",
+										t0.elapsed().as_millis()
+									),
+								);
+							});
 						}
 					});
 				}

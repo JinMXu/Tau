@@ -42,97 +42,16 @@ pub struct PiParsedMessage {
 	pub(crate) error_message: Option<String>,
 }
 
-fn is_leap_year(y: i64) -> bool {
-	(y % 4 == 0 && y % 100 != 0) || y % 400 == 0
-}
-
 pub(crate) fn parse_iso_ms(s: &str) -> Option<u64> {
-	// Accept "2026-08-10T06:31:02.384Z" style timestamps.
+	// Accept RFC 3339 ("2026-08-10T06:31:02.384Z", "+08:00") and compact
+	// "+0530" timezone offsets; reject pre-epoch timestamps.
 	let s = s.trim();
-	let s = s.strip_suffix('Z').unwrap_or(s);
-	let (date, time) = s.split_once('T')?;
-	let mut dp = date.split('-');
-	let y: i64 = dp.next()?.parse().ok()?;
-	// Reject pre-epoch years: a negative `secs` below would wrap through
-	// `as u64` into a garbage huge epoch value.
-	if y < 1970 {
-		return None;
-	}
-	let mo: i64 = dp.next()?.parse().ok()?;
-	let d: i64 = dp.next()?.parse().ok()?;
-	if !(1..=12).contains(&mo) {
-		return None;
-	}
-	// Real per-month day counts (leap-aware) so "Feb 30" style dates fail.
-	let leap = is_leap_year(y);
-	let days_in_month = [
-		31,
-		if leap { 29 } else { 28 },
-		31,
-		30,
-		31,
-		30,
-		31,
-		31,
-		30,
-		31,
-		30,
-		31,
-	];
-	if !(1..=days_in_month[(mo - 1) as usize]).contains(&d) {
-		return None;
-	}
-	// Optional timezone offset ("+08:00" / "-02:30" / "+0530") — split it off
-	// BEFORE the h:m:s split, because the offset itself contains ':'. A bare
-	// strip_suffix('Z') used to silently mis-parse offset timestamps, shifting
-	// cross-file ordering and per-day usage stats by hours.
-	let (time, offset_secs) = match time.find(['+', '-']) {
-		Some(pos) => {
-			let (t, off) = time.split_at(pos);
-			let sign = if off.starts_with('-') { -1 } else { 1 };
-			let digits = off.trim_start_matches(['+', '-']);
-			// Both "+08:00" and "+0530" spellings occur in the wild.
-			let (oh, om): (i64, i64) = match digits.split_once(':') {
-				Some((h, m)) => (h.parse().ok()?, m.parse().ok()?),
-				None if digits.len() == 4 => (digits[..2].parse().ok()?, digits[2..].parse().ok()?),
-				_ => return None,
-			};
-			if oh > 23 || om > 59 {
-				return None;
-			}
-			(t, sign * (oh * 3600 + om * 60))
-		}
-		None => (time, 0),
-	};
-	let mut tp = time.split(':');
-	let h: i64 = tp.next()?.parse().ok()?;
-	let mi: i64 = tp.next()?.parse().ok()?;
-	let sec_part = tp.next()?;
-	let sec: i64 = sec_part.split('.').next()?.parse().ok()?;
-	if !(0..=23).contains(&h) || !(0..=59).contains(&mi) || !(0..=60).contains(&sec) {
-		return None;
-	}
-	// Days since the (proleptic Gregorian) year 0; the leap-day offset for
-	// dates after February is folded into the day-of-year value below.
-	let mut day_of_year =
-		[0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][(mo - 1) as usize] + (d - 1);
-	if leap && mo > 2 {
-		day_of_year += 1;
-	}
-	// Days since the (proleptic Gregorian) year 0. The day count uses
-	// `y - 1`: `y*365 + y/4 - y/100 + y/400` also counts year y's own leap
-	// day, i.e. it resolves to Jan 1 of year y+1 — every parsed timestamp
-	// would come out ~365 days too large. The leap-day offset for dates
-	// after February in year y is folded into day_of_year above.
-	let y0 = y - 1;
-	let days = y0 * 365 + y0 / 4 - y0 / 100 + y0 / 400 + day_of_year;
-	let secs = days * 86400 + h * 3600 + mi * 60 + sec - offset_secs;
-	if secs < 0 {
-		// An offset can pull a 1970-01-01 timestamp before the epoch.
-		return None;
-	}
-	// Sub-second precision is irrelevant here; epoch in ms.
-	Some((secs as u64).saturating_mul(1000))
+	let dt = chrono::DateTime::parse_from_rfc3339(s)
+		.or_else(|_| chrono::DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%z"))
+		.or_else(|_| chrono::DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%z"))
+		.ok()?;
+	let secs = u64::try_from(dt.timestamp()).ok()?;
+	Some(secs.saturating_mul(1000))
 }
 
 /// Maximum size of a single JSONL line we are willing to hold in memory.
@@ -592,17 +511,9 @@ pub(crate) fn read_session_messages(path: &Path) -> Result<Vec<PiParsedMessage>,
 					entry_id: None,
 					blocks: vec![PiParsedBlock {
 						kind: "tool".into(),
-						text: if text.len() > 8000 {
-							format!(
-								"{}…",
-								&text[..text
-									.char_indices()
-									.nth(8000)
-									.map(|(i, _)| i)
-									.unwrap_or(text.len())]
-							)
-						} else {
-							text
+						text: match text.char_indices().nth(8000) {
+							Some((cut, _)) => format!("{}…", &text[..cut]),
+							None => text,
 						},
 						name: Some(name.to_string()),
 						image: None,

@@ -1,13 +1,13 @@
 use super::session_ops::{cap_strings, slim_get_tree_payload};
 use super::session_store::{canonical_or, default_session_dir, require_session_path};
-use super::util::run_blocking;
+use super::util::{kill_process_tree, lock_recover, paths_equal_ci, run_blocking};
 
 use std::collections::HashMap;
 use std::{
-	io::{BufRead, BufReader, Write},
+	io::{BufReader, Write},
 	path::{Path, PathBuf},
 	process::{Child, ChildStdin, Command, Stdio},
-	sync::atomic::{AtomicBool, Ordering},
+	sync::atomic::{AtomicBool, AtomicU64, Ordering},
 	sync::{Arc, Mutex},
 	thread,
 	time::{Duration, Instant},
@@ -53,8 +53,11 @@ impl PiState {
 	}
 }
 
+static PROCESS_GEN: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Default)]
 pub(crate) struct PiProcess {
+	pub gen: u64,
 	pub child: Option<Child>,
 	pub stdin: Option<ChildStdin>,
 	/// When set, this session channel is multiplexed inside the single warm
@@ -268,11 +271,6 @@ pub(crate) fn pi_command(info: &PiBinaryInfo) -> Command {
 /// window the crashes were reported in. Lines beyond the cap are dropped
 /// (the UI degrades gracefully; the process survives).
 pub const MAX_EVENT_LINE: usize = 64 * 1024 * 1024;
-
-/// CREATE_NO_WINDOW for spawns that don't go through `no_console_window`
-/// (windows-only; kept next to its use sites for readability).
-#[cfg(windows)]
-pub const CREATE_NO_WINDOW_KILL: u32 = 0x08000000;
 
 /// Env for the SDK session host (resources/agent-sidecar/session-host.mjs),
 /// assembled from the same launch options the old CLI flags carried. Pure so
@@ -698,13 +696,8 @@ impl PiProcess {
 			// pi_start on the same channel key may have installed a fresh
 			// process while we were reaping, and removing the entry could
 			// clobber it.
-			if is_current {
-				if let Some(p) = guard.get_mut(&key_thread) {
-					if p.child.is_none() {
-						p.session_file = None;
-						p.workspace = None;
-					}
-				}
+			if is_current && guard.get(&key_thread).is_some_and(|p| p.child.is_none()) {
+				guard.remove(&key_thread);
 			}
 			drop(guard);
 			// Reap the child OUTSIDE the lock (wait() blocks): dropping the
@@ -742,7 +735,7 @@ impl PiProcess {
 		let last_stderr_thread = Arc::clone(&last_stderr);
 		thread::spawn(move || {
 			let reader = BufReader::new(stderr);
-			for line in reader.lines() {
+			for line in LimitedLines::new(reader, MAX_EVENT_LINE) {
 				let line = match line {
 					Ok(line) => line,
 					Err(_) => break,
@@ -779,30 +772,7 @@ impl PiProcess {
 			crate::sidecar::daemon_session_stop(&[key]);
 		}
 		if let Some(mut child) = self.child.take() {
-			// When spawned via `cmd /C`, killing only the cmd process would orphan
-			// the node child, so kill the whole process tree on Windows.
-			#[cfg(windows)]
-			{
-				use super::util::system_command;
-				use std::os::windows::process::CommandExt;
-				let mut taskkill = system_command("taskkill");
-				let _ = taskkill
-					.args(["/PID", &child.id().to_string(), "/T", "/F"])
-					.stdin(Stdio::null())
-					.stdout(Stdio::null())
-					.stderr(Stdio::null())
-					.creation_flags(CREATE_NO_WINDOW_KILL)
-					.status();
-			}
-			// Unix: the child was spawned with its own process group, so a
-			// negative pid signals the whole tree — `child.kill()` alone would
-			// orphan tool children (npm installs, dev servers, …).
-			#[cfg(unix)]
-			unsafe {
-				let _ = libc::kill(-(child.id() as i32), libc::SIGKILL);
-			}
-			let _ = child.kill();
-			let _ = child.wait();
+			kill_process_tree(&mut child);
 		}
 		self.workspace = None;
 		self.session_file = None;
@@ -816,23 +786,18 @@ impl PiProcess {
 pub fn lock_state(
 	map: &Mutex<HashMap<String, PiProcess>>,
 ) -> std::sync::MutexGuard<'_, HashMap<String, PiProcess>> {
-	map.lock().unwrap_or_else(|e| e.into_inner())
+	lock_recover(map)
 }
 
 /// Whether `path` is the session file of a running pi process in ANY window.
-/// Paths are compared canonicalized on both sides: the stored session file is
-/// the raw string the frontend sent, while callers pass canonicalized paths
-/// (Windows canonicalize adds a `\\?\` prefix, so a raw-vs-canonical string
-/// comparison would silently never match).
+/// Stored `session_file` paths are canonicalized at insertion time so this check
+/// needs zero filesystem syscalls under the mutex.
 pub(crate) fn is_running_session(state: &PiState, path: &Path) -> bool {
 	let full = canonical_or(path);
-	// Recover from a poisoned lock (lock_state) instead of failing open: a
-	// poisoned mutex here must NOT read as "not running" — that would let
-	// archive/delete/compact proceed against a session pi is still appending.
 	lock_state(&state.inner).values().any(|p| {
 		p.session_file
 			.as_deref()
-			.is_some_and(|s| canonical_or(s) == full)
+			.is_some_and(|sf| paths_equal_ci(sf, &full, cfg!(windows)))
 	})
 }
 
@@ -844,12 +809,8 @@ pub(crate) fn clear_daemon_channels(
 ) {
 	let mut map = lock_state(inner);
 	for key in keys {
-		if let Some(p) = map.get_mut(key) {
-			if p.daemon_key.is_some() {
-				p.daemon_key = None;
-				p.session_file = None;
-				p.workspace = None;
-			}
+		if map.get(key).is_some_and(|p| p.daemon_key.is_some()) {
+			map.remove(key);
 		}
 	}
 }
@@ -1070,6 +1031,7 @@ pub fn pi_start_inner(
 	if !Path::new(workspace).is_dir() {
 		return Err(format!("workspace is not a directory: {workspace}"));
 	}
+	super::misc_cmds::authorize_workspace(Path::new(workspace));
 	// Pre-flight the launch command and throw it away. Every deterministic
 	// spawn failure (a missing runtime piece, a bad argument) surfaces here,
 	// BEFORE the previous process is killed below: a configuration error must
@@ -1090,40 +1052,29 @@ pub fn pi_start_inner(
 	)?;
 	let label = window.label().to_string();
 	let key = channel_key(&label, chan);
-	// Conflict check + detach this channel's previous process (if any) while
-	// holding the lock — but only the detach; the actual kill happens after
-	// the lock is released (kill() waits for the child to exit, which would
-	// otherwise block every other window's RPC commands).
+	let my_gen = PROCESS_GEN.fetch_add(1, Ordering::Relaxed);
 	let old: Option<PiProcess> = {
 		let mut map = lock_state(inner);
-		// One pi process per session file: reject a second channel (in any
-		// window) opening the same JSONL (concurrent appends would corrupt
-		// it). Compare canonicalized paths so alternate spellings (symlinks,
-		// `..`, Windows `\\?\` prefixes) can't bypass the guard.
+		// One pi process per session file: reject another channel opening the
+		// same JSONL (exclude `&key` so restarting the current channel works).
 		if let Some(sf) = session_file.as_deref() {
 			let full = canonical_or(Path::new(sf));
-			if map.values().any(|p| {
-				p.session_file
-					.as_deref()
-					.is_some_and(|s| canonical_or(s) == full)
-			}) {
+			if map
+				.iter()
+				.any(|(k, p)| k != &key && p.session_file.as_deref() == Some(full.as_path()))
+			{
 				return Err("session is already open in another window".into());
 			}
 		}
-		// Detach only THIS channel's previous process and reserve the session
-		// slot in the SAME critical section as the check above. Other channels
-		// of this window are left untouched so their runs continue in the
-		// background. Without the reservation a second channel could pass the
-		// check after we release the lock but before spawn() registers the
-		// child below, and both would append to the file.
 		let old = map.remove(&key);
-		if let Some(sf) = session_file.as_deref() {
-			let placeholder = PiProcess {
-				session_file: Some(canonical_or(Path::new(sf))),
-				..Default::default()
-			};
-			map.insert(key.clone(), placeholder);
-		}
+		let placeholder = PiProcess {
+			gen: my_gen,
+			session_file: session_file
+				.as_deref()
+				.map(|sf| canonical_or(Path::new(sf))),
+			..Default::default()
+		};
+		map.insert(key.clone(), placeholder);
 		old
 	};
 	if let Some(mut old) = old {
@@ -1143,11 +1094,10 @@ pub fn pi_start_inner(
 				.unwrap_or_else(|| "default".into()),
 		),
 	);
-	// Start OUTSIDE the process-map lock so startup (cold daemon boot or
-	// child spawn) never stalls other windows' pi_send / pi_status / pi_stop.
-	// The session-file reservation taken in the critical section above is what
-	// keeps two channels off the same JSONL.
-	let mut fresh = PiProcess::default();
+	let mut fresh = PiProcess {
+		gen: my_gen,
+		..Default::default()
+	};
 	let started = if daemon_mode {
 		let extension_paths: Vec<String> = crate::sidecar::tau_extension_paths()
 			.map(|(ext, _)| vec![ext.to_string_lossy().into_owned()])
@@ -1170,35 +1120,45 @@ pub fn pi_start_inner(
 			window: Box::new(window.clone()),
 			chan_id: chan.to_string(),
 		};
-		crate::sidecar::daemon_session_start(&key, route, params).map(|_| {
+		crate::sidecar::daemon_session_start(&key, route, params).map(|payload| {
 			fresh.daemon_key = Some(key.clone());
 			fresh.workspace = Some(PathBuf::from(workspace));
-			fresh.session_file = session_file.map(PathBuf::from);
+			let actual_sf = payload
+				.get("sessionFile")
+				.and_then(|v| v.as_str())
+				.map(|s| canonical_or(Path::new(s)))
+				.or_else(|| session_file.as_deref().map(|s| canonical_or(Path::new(s))));
+			fresh.session_file = actual_sf;
 			fresh.chan_id = chan.to_string();
 		})
 	} else {
-		fresh.spawn(
-			&info,
-			workspace,
-			session_file.as_deref(),
-			fork_of.as_deref(),
-			session_name.as_deref(),
-			system_prompt.as_deref(),
-			append_system_prompt.as_deref(),
-			tools.as_deref(),
-			excluded_tools.as_deref(),
-			models.as_deref(),
-			inner.clone(),
-			key.clone(),
-			chan.to_string(),
-			window,
-		)
+		fresh
+			.spawn(
+				&info,
+				workspace,
+				session_file.as_deref(),
+				fork_of.as_deref(),
+				session_name.as_deref(),
+				system_prompt.as_deref(),
+				append_system_prompt.as_deref(),
+				tools.as_deref(),
+				excluded_tools.as_deref(),
+				models.as_deref(),
+				inner.clone(),
+				key.clone(),
+				chan.to_string(),
+				window,
+			)
+			.map(|()| {
+				fresh.session_file = fresh.session_file.take().map(|s| canonical_or(&s));
+			})
 	};
 	if let Err(e) = started {
-		// Drop the placeholder so a failed start can't shadow later conflict
-		// checks (its session_file would look "already open").
 		let mut map = lock_state(inner);
-		if map.get(&key).is_some_and(|p| !p.is_live()) {
+		if map
+			.get(&key)
+			.is_some_and(|p| p.gen == my_gen && !p.is_live())
+		{
 			map.remove(&key);
 		}
 		return Err(e);
@@ -1206,7 +1166,13 @@ pub fn pi_start_inner(
 	let mut to_install = Some(fresh);
 	{
 		let mut map = lock_state(inner);
-		if map.get(&key).is_none_or(|p| !p.is_live()) {
+		// Only replace our own reservation; if pi_stop or WindowEvent::Destroyed
+		// removed it (or a newer pi_start took over), tear down `fresh` instead
+		// of resurrecting an orphaned channel.
+		if map
+			.get(&key)
+			.is_some_and(|p| p.gen == my_gen && !p.is_live())
+		{
 			if let Some(p) = to_install.take() {
 				map.insert(key.clone(), p);
 			}
@@ -1219,7 +1185,7 @@ pub fn pi_start_inner(
 }
 
 #[tauri::command]
-pub fn pi_stop(
+pub async fn pi_stop(
 	window: WebviewWindow,
 	state: State<'_, PiState>,
 	chan: Option<String>,
@@ -1240,8 +1206,11 @@ pub fn pi_stop(
 			}
 		}
 	};
-	stop_processes(procs);
-	Ok(())
+	run_blocking(move || {
+		stop_processes(procs);
+		Ok(())
+	})
+	.await
 }
 
 /// JSON-RPC command types the GUI is allowed to forward to pi. Anything else
@@ -1297,6 +1266,31 @@ pub async fn pi_send(
 		.to_string();
 	if !ALLOWED_RPC_TYPES.contains(&kind.as_str()) {
 		return Err(format!("unknown pi command type: {kind}"));
+	}
+	if kind == "switch_session" {
+		let sp = command
+			.get("sessionPath")
+			.and_then(|x| x.as_str())
+			.ok_or_else(|| "switch_session requires sessionPath".to_string())?;
+		let canon = require_session_path(Path::new(sp))?;
+		// Update occupancy under the lock if the channel is live.
+		let label = window.label().to_string();
+		let key = match chan.as_deref() {
+			Some(c) => channel_key(&label, c),
+			None => String::new(),
+		};
+		if !key.is_empty() {
+			let mut map = lock_state(&state.inner);
+			if map
+				.iter()
+				.any(|(k, p)| k != &key && p.session_file.as_deref() == Some(canon.as_path()))
+			{
+				return Err("session is already open in another window".into());
+			}
+			if let Some(p) = map.get_mut(&key) {
+				p.session_file = Some(canon);
+			}
+		}
 	}
 	let label = window.label().to_string();
 	// Resolve the target channel's key. Explicit channel when given (the

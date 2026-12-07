@@ -52,9 +52,11 @@ jobs:
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          APP_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [ "$TAG" != "$APP_VERSION" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match app version ${APP_VERSION} — bump the version in src-tauri/tauri.conf.json (and package.json/Cargo.toml) before tagging."
+          CONF_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          CARGO_VERSION=$(node -e "const s=require('fs').readFileSync('src-tauri/Cargo.toml','utf8'); const m=s.match(/\[package\][\s\S]*?^version\s*=\s*\"([^\"]+)\"/m); console.log(m?.[1] ?? '')")
+          if [ "$TAG" != "$CONF_VERSION" ] || [ "$TAG" != "$PKG_VERSION" ] || [ "$TAG" != "$CARGO_VERSION" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} mismatches versions (tauri.conf.json=${CONF_VERSION}, package.json=${PKG_VERSION}, Cargo.toml=${CARGO_VERSION})."
             exit 1
           fi
 
@@ -82,5 +84,21 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Tau ${{ github.ref_name }}"
           releaseBody: "下载对应平台的安装包覆盖安装即可。应用内「设置 → 关于 → 检查更新」也会提示此新版本。"
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
+
+  publish:
+    name: Publish release & SHA256SUMS
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate SHA256SUMS and publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets
+          gh release download "${{ github.ref_name }}" --dir release-assets --clobber
+          rm -f release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum * > ../SHA256SUMS.txt)
+          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --clobber
+          gh release edit "${{ github.ref_name }}" --draft=false

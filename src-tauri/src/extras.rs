@@ -82,7 +82,10 @@ mod tests {
 			r#"{"providers":{"ollama":{"baseUrl":"http://localhost:11434/v1","models":[{"id":"llama3.1:8b"}]}}}"#,
 		)
 		.unwrap();
-		let _ = pi_auth_set_key("anthropic".into(), "sk-ant-test".into());
+		let _ = tauri::async_runtime::block_on(pi_auth_set_key(
+			"anthropic".into(),
+			"sk-ant-test".into(),
+		));
 
 		let providers = tauri::async_runtime::block_on(pi_providers()).unwrap();
 		let by_id: std::collections::HashMap<&str, (bool, bool)> = providers
@@ -128,7 +131,7 @@ mod tests {
 			}),
 		))
 		.unwrap();
-		let list = pi_custom_providers().unwrap();
+		let list = tauri::async_runtime::block_on(pi_custom_providers()).unwrap();
 		assert_eq!(list.len(), 2);
 		assert!(list.iter().any(|p| p.id == "volcengine"));
 
@@ -142,7 +145,7 @@ mod tests {
 			}),
 		))
 		.unwrap();
-		let list = pi_custom_providers().unwrap();
+		let list = tauri::async_runtime::block_on(pi_custom_providers()).unwrap();
 		assert_eq!(list.len(), 2);
 		let v = list.iter().find(|p| p.id == "volcengine").unwrap();
 		assert_eq!(v.config["models"][0]["id"], "deepseek-v3-1-250821");
@@ -150,8 +153,8 @@ mod tests {
 		assert_eq!(other.config["baseUrl"], "https://proxy.example.com");
 
 		// Remove only the target entry.
-		pi_remove_custom_provider("volcengine".into()).unwrap();
-		let list = pi_custom_providers().unwrap();
+		tauri::async_runtime::block_on(pi_remove_custom_provider("volcengine".into())).unwrap();
+		let list = tauri::async_runtime::block_on(pi_custom_providers()).unwrap();
 		assert_eq!(list.len(), 1);
 		assert_eq!(list[0].id, "proxy-note");
 
@@ -208,13 +211,13 @@ mod tests {
 
 		// A valid upsert works.
 		upsert("ok-id", good()).unwrap();
-		let list = pi_custom_providers().unwrap();
+		let list = tauri::async_runtime::block_on(pi_custom_providers()).unwrap();
 		assert_eq!(list.len(), 1);
 		assert_eq!(list[0].id, "ok-id");
 
 		// Malformed models.json: read and write both refuse, nothing clobbered.
 		std::fs::write(dir.join("models.json"), "{not json").unwrap();
-		assert!(pi_custom_providers().is_err());
+		assert!(tauri::async_runtime::block_on(pi_custom_providers()).is_err());
 		assert!(upsert("ok-id", good()).is_err());
 		assert_eq!(
 			std::fs::read_to_string(dir.join("models.json")).unwrap(),
@@ -287,17 +290,23 @@ mod tests {
 		std::fs::create_dir_all(&dir).unwrap();
 		std::env::set_var("PI_AGENT_DIR", &dir);
 
-		let _ = pi_auth_set_key("anthropic".into(), "sk-ant-test".into());
-		let _ = pi_auth_set_key("openai".into(), "sk-openai-test".into());
-		let statuses = pi_auth_status().unwrap();
+		let _ = tauri::async_runtime::block_on(pi_auth_set_key(
+			"anthropic".into(),
+			"sk-ant-test".into(),
+		));
+		let _ = tauri::async_runtime::block_on(pi_auth_set_key(
+			"openai".into(),
+			"sk-openai-test".into(),
+		));
+		let statuses = tauri::async_runtime::block_on(pi_auth_status()).unwrap();
 		assert_eq!(statuses.len(), 2);
 		assert!(statuses
 			.iter()
 			.any(|s| s.provider == "anthropic" && s.has_key));
 		assert!(statuses.iter().any(|s| s.provider == "openai" && s.has_key));
 
-		let _ = pi_auth_remove("anthropic".into());
-		let statuses = pi_auth_status().unwrap();
+		let _ = tauri::async_runtime::block_on(pi_auth_remove("anthropic".into()));
+		let statuses = tauri::async_runtime::block_on(pi_auth_status()).unwrap();
 		assert_eq!(statuses.len(), 1);
 		assert_eq!(statuses[0].provider, "openai");
 
@@ -431,7 +440,8 @@ mod tests {
 		)
 		.unwrap();
 
-		pi_mcp_set_disabled("gui-test-toggle".into(), true, None).unwrap();
+		tauri::async_runtime::block_on(pi_mcp_set_disabled("gui-test-toggle".into(), true, None))
+			.unwrap();
 		let raw: serde_json::Value =
 			serde_json::from_str(&std::fs::read_to_string(agent.dir.join("mcp.json")).unwrap())
 				.unwrap();
@@ -448,7 +458,8 @@ mod tests {
 			serde_json::json!("npx")
 		);
 
-		pi_mcp_set_disabled("gui-test-toggle".into(), false, None).unwrap();
+		tauri::async_runtime::block_on(pi_mcp_set_disabled("gui-test-toggle".into(), false, None))
+			.unwrap();
 		let raw: serde_json::Value =
 			serde_json::from_str(&std::fs::read_to_string(agent.dir.join("mcp.json")).unwrap())
 				.unwrap();
@@ -464,7 +475,12 @@ mod tests {
 		);
 
 		// Unknown server is an error, not a silently created file.
-		assert!(pi_mcp_set_disabled("gui-test-missing".into(), true, None).is_err());
+		assert!(tauri::async_runtime::block_on(pi_mcp_set_disabled(
+			"gui-test-missing".into(),
+			true,
+			None,
+		))
+		.is_err());
 	}
 
 	#[test]
@@ -474,12 +490,12 @@ mod tests {
 		std::fs::create_dir_all(&project).unwrap();
 		let project = project.to_string_lossy().into_owned();
 
-		pi_mcp_upsert_server(
+		tauri::async_runtime::block_on(pi_mcp_upsert_server(
 			"project".into(),
 			Some(project.clone()),
 			"gui-test-http".into(),
 			serde_json::json!({"url": "https://example.com/mcp", "headers": {"X": "y"}}),
-		)
+		))
 		.unwrap();
 		let servers = merged_mcp_servers(Some(&project)).unwrap();
 		let entry = servers.iter().find(|s| s.name == "gui-test-http").unwrap();
@@ -487,11 +503,11 @@ mod tests {
 		assert_eq!(entry.source, "pi-project");
 		assert!(entry.editable);
 
-		pi_mcp_remove_server(
+		tauri::async_runtime::block_on(pi_mcp_remove_server(
 			"project".into(),
 			Some(project.clone()),
 			"gui-test-http".into(),
-		)
+		))
 		.unwrap();
 		assert!(!merged_mcp_servers(Some(&project))
 			.unwrap()
@@ -499,12 +515,12 @@ mod tests {
 			.any(|s| s.name == "gui-test-http"));
 
 		// A config without command/url/socket is rejected.
-		assert!(pi_mcp_upsert_server(
+		assert!(tauri::async_runtime::block_on(pi_mcp_upsert_server(
 			"global".into(),
 			None,
 			"gui-test-bad".into(),
 			serde_json::json!({"args": []}),
-		)
+		))
 		.is_err());
 	}
 
@@ -590,24 +606,27 @@ mod tests {
 		.unwrap();
 
 		// Validation: bad provider id, missing model id, non-positive limits.
-		assert!(
-			pi_provider_model_upsert("Bad Id".into(), serde_json::json!({"id": "m"}),).is_err()
-		);
-		assert!(
-			pi_provider_model_upsert("anthropic".into(), serde_json::json!({"name": "no id"}),)
-				.is_err()
-		);
-		assert!(pi_provider_model_upsert(
+		assert!(tauri::async_runtime::block_on(pi_provider_model_upsert(
+			"Bad Id".into(),
+			serde_json::json!({"id": "m"}),
+		))
+		.is_err());
+		assert!(tauri::async_runtime::block_on(pi_provider_model_upsert(
+			"anthropic".into(),
+			serde_json::json!({"name": "no id"}),
+		))
+		.is_err());
+		assert!(tauri::async_runtime::block_on(pi_provider_model_upsert(
 			"anthropic".into(),
 			serde_json::json!({"id": "m", "contextWindow": 0}),
-		)
+		))
 		.is_err());
 
 		// Upsert creates the models array; the other entry keys survive.
-		pi_provider_model_upsert(
+		tauri::async_runtime::block_on(pi_provider_model_upsert(
 			"anthropic".into(),
 			serde_json::json!({"id": "my-model", "contextWindow": 100000, "maxTokens": 4000}),
-		)
+		))
 		.unwrap();
 		let doc = read_models_doc().unwrap();
 		let entry = &doc["providers"]["anthropic"];
@@ -617,10 +636,10 @@ mod tests {
 		assert_eq!(entry["models"][0]["id"], "my-model");
 
 		// Same id replaces in place, array stays length 1.
-		pi_provider_model_upsert(
+		tauri::async_runtime::block_on(pi_provider_model_upsert(
 			"anthropic".into(),
 			serde_json::json!({"id": "my-model", "contextWindow": 200000, "maxTokens": 8000}),
-		)
+		))
 		.unwrap();
 		let doc = read_models_doc().unwrap();
 		let models = doc["providers"]["anthropic"]["models"].as_array().unwrap();
@@ -628,11 +647,11 @@ mod tests {
 		assert_eq!(models[0]["contextWindow"], 200000);
 
 		// Override upsert adds modelOverrides without touching models.
-		pi_provider_model_override_upsert(
+		tauri::async_runtime::block_on(pi_provider_model_override_upsert(
 			"anthropic".into(),
 			"my-model".into(),
 			serde_json::json!({"reasoning": true}),
-		)
+		))
 		.unwrap();
 		let doc = read_models_doc().unwrap();
 		let entry = &doc["providers"]["anthropic"];
@@ -640,11 +659,11 @@ mod tests {
 		assert_eq!(entry["models"].as_array().unwrap().len(), 1);
 
 		// Empty patch object is a remove; the emptied modelOverrides key goes too.
-		pi_provider_model_override_upsert(
+		tauri::async_runtime::block_on(pi_provider_model_override_upsert(
 			"anthropic".into(),
 			"my-model".into(),
 			serde_json::json!({}),
-		)
+		))
 		.unwrap();
 		let doc = read_models_doc().unwrap();
 		assert!(doc["providers"]["anthropic"]
@@ -654,26 +673,39 @@ mod tests {
 
 		// Removing the last model drops the models key; the entry stays
 		// because apiKey/baseUrl/compat remain.
-		pi_provider_model_remove("anthropic".into(), "my-model".into()).unwrap();
+		tauri::async_runtime::block_on(pi_provider_model_remove(
+			"anthropic".into(),
+			"my-model".into(),
+		))
+		.unwrap();
 		let doc = read_models_doc().unwrap();
 		let entry = &doc["providers"]["anthropic"];
 		assert!(entry.get("models").is_none());
 		assert_eq!(entry["apiKey"], "sk-x");
 
 		// An entry holding only that model is removed entirely.
-		pi_provider_model_upsert("fresh".into(), serde_json::json!({"id": "m1"})).unwrap();
-		pi_provider_model_remove("fresh".into(), "m1".into()).unwrap();
+		tauri::async_runtime::block_on(pi_provider_model_upsert(
+			"fresh".into(),
+			serde_json::json!({"id": "m1"}),
+		))
+		.unwrap();
+		tauri::async_runtime::block_on(pi_provider_model_remove("fresh".into(), "m1".into()))
+			.unwrap();
 		let doc = read_models_doc().unwrap();
 		assert!(doc["providers"].get("fresh").is_none());
 
 		// Same cleanup for an override-only entry.
-		pi_provider_model_override_upsert(
+		tauri::async_runtime::block_on(pi_provider_model_override_upsert(
 			"solo".into(),
 			"m".into(),
 			serde_json::json!({"name": "X"}),
-		)
+		))
 		.unwrap();
-		pi_provider_model_override_remove("solo".into(), "m".into()).unwrap();
+		tauri::async_runtime::block_on(pi_provider_model_override_remove(
+			"solo".into(),
+			"m".into(),
+		))
+		.unwrap();
 		let doc = read_models_doc().unwrap();
 		assert!(doc["providers"].get("solo").is_none());
 		// The untouched provider from the start is still intact.

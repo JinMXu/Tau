@@ -119,13 +119,26 @@ function describeAutomationError(response) {
 	return parts.join(" ");
 }
 
+function spawnDetached(cmd, args, onError) {
+	try {
+		const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+		child.on("error", (err) => {
+			if (onError) onError(err);
+		});
+		child.unref();
+		return true;
+	} catch (err) {
+		if (onError) onError(err);
+		return false;
+	}
+}
+
 /// Open `target` in a desktop editor and return a human-readable outcome.
 /// VS Code when installed (resolved to its real exe — `code` is a .cmd shim
 /// that either flashes a console or needs windowsHide, which would hide the
-/// window), otherwise Notepad, otherwise Explorer's default handler. Editor
-/// spawns deliberately do NOT pass windowsHide: it makes Windows GUI apps
-/// start with a hidden window (STARTF_USESHOWWINDOW/SW_HIDE) — the process
-/// runs but nothing appears, which is worse than failing.
+/// window), otherwise Notepad / macOS `open`, otherwise Explorer's default
+/// handler. Every `spawn` attaches an `error` listener so a missing binary
+/// (e.g. `code` absent from macOS GUI PATH) can never crash the shared daemon.
 function openInEditor(target) {
 	if (!existsSync(target)) {
 		return `not found: ${target}`;
@@ -141,7 +154,9 @@ function openInEditor(target) {
 				if (shim) {
 					const codeExe = join(dirname(dirname(shim.trim())), "Code.exe");
 					if (existsSync(codeExe)) {
-						spawn(codeExe, [target], { stdio: "ignore", detached: true }).unref();
+						spawnDetached(codeExe, [target], () => {
+							spawnDetached("notepad.exe", [target]);
+						});
 						return `opening ${target} in VS Code`;
 					}
 				}
@@ -149,10 +164,18 @@ function openInEditor(target) {
 		} catch {
 			// fall through to Notepad
 		}
-		spawn("notepad.exe", [target], { stdio: "ignore", detached: true }).unref();
+		spawnDetached("notepad.exe", [target]);
 		return `opening ${target} in Notepad`;
 	}
-	spawn("code", [target], { stdio: "ignore", detached: true }).unref();
+	if (process.platform === "darwin") {
+		spawnDetached("code", [target], () => {
+			spawnDetached("open", [target]);
+		});
+		return `opening ${target} in editor`;
+	}
+	spawnDetached("code", [target], () => {
+		spawnDetached("xdg-open", [target]);
+	});
 	return `opening ${target} in editor`;
 }
 

@@ -28,7 +28,9 @@ import {
   AgentCode,
   type AgentCodeLanguage,
 } from "@/components/agents/agent-code";
+import { IconSwap } from "@/components/agents/icon-swap";
 import { ActionSwapRollText } from "@/components/motion/action-swap-roll";
+import { Loader } from "@/components/motion/loader";
 import { AgentDisclosure } from "@/components/agents/agent-disclosure";
 import { SPRING_PRESS, SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
@@ -295,15 +297,14 @@ export function ToolResult({
         className={cn(
           "group flex w-full items-center gap-2 rounded-md text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           compact
-            ? "min-h-7 px-1 py-0.5 hover:bg-muted/45"
+            ? "min-h-7 px-1.5 py-0.5 hover:bg-foreground/[0.04]"
             : "min-h-9 py-1",
         )}
       >
         <span
           aria-hidden="true"
           className={cn(
-            "grid shrink-0 place-items-center",
-            compact ? "size-3.5" : "size-4",
+            "grid size-4 shrink-0 place-items-center",
             running
               ? "text-primary"
               : status === "error"
@@ -311,24 +312,26 @@ export function ToolResult({
                 : "text-muted-foreground/75",
           )}
         >
-          {compact && running ? (
-            <LoaderCircle className={cn("size-3.5", !reduce && "animate-spin")} />
-          ) : (
-            (icon ?? <KindIcon kind={kind} />)
-          )}
+          <IconSwap id={compact && running ? "running" : status}>
+            {compact && running ? (
+              <Loader variant="spinner" size={13} speed={1.1} className="text-primary" />
+            ) : (
+              (icon ?? <KindIcon kind={kind} />)
+            )}
+          </IconSwap>
         </span>
         {compact ? (
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span className="shrink-0 font-medium text-foreground/80">
+          <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+            <span className="shrink-0 font-medium text-foreground/90">
               {tool}
             </span>
             {title ? (
-              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate rounded-full bg-muted/75 px-2.5 py-0.5 font-mono text-[11.5px] leading-4 text-muted-foreground">
                 {title}
               </span>
             ) : null}
             {meta ? (
-              <span className="shrink-0 text-[11px] text-muted-foreground/60">
+              <span className="shrink-0 text-[11px] text-muted-foreground/70">
                 {meta}
               </span>
             ) : null}
@@ -388,7 +391,7 @@ export function ToolResult({
         aria-labelledby={triggerId}
         open={currentOpen}
       >
-        <div className={compact ? "pl-5 pt-1 pb-1" : "pl-6 pt-1.5"}>
+        <div className={compact ? "pl-6 pt-1 pb-1.5" : "pl-6 pt-1.5"}>
           <div className="overflow-hidden rounded-xl border border-border/75 bg-[var(--tool-bg)]">
           <div
             ref={viewportRef}

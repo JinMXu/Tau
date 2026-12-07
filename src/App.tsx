@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -54,32 +54,77 @@ import {
 import { AnimatedToastStack } from "./components/motion/animated-toast-stack";
 import { TooltipProvider } from "./components/motion/tooltip";
 import { ChatArea } from "./components/ChatArea";
-import { ApiKeyDialog } from "./components/ApiKeyDialog";
-import { ConfirmDialog } from "./components/ConfirmDialog";
-import { RenameDialog } from "./components/RenameDialog";
 import { TitleBar } from "./components/TitleBar";
-import { SearchOverlay } from "./components/SearchOverlay";
-import { SettingsPanel } from "./components/SettingsPanel";
-import { ArchivedPreview } from "./components/ArchivedPreview";
 import { chatMessageToMarkdown, retryTextFor } from "./components/message-utils";
-import { ExtensionDialog, type ExtensionRequest } from "./components/ExtensionDialog";
-import { TreePanel, type PiTreeData } from "./components/TreePanel";
-import { SessionInfoDialog } from "./components/SessionInfoDialog";
-import { HotkeysDialog } from "./components/HotkeysDialog";
-import { ScopedModelsDialog } from "./components/ScopedModelsDialog";
-import { CompactDialog } from "./components/CompactDialog";
-import { ShareDialog } from "./components/ShareDialog";
-import { LlamaDialog } from "./components/LlamaDialog";
-import { CreateProjectDialog } from "./components/CreateProjectDialog";
-import { AutomationsPanel } from "./components/AutomationsPanel";
-import { AutomationConfirmDialog } from "./components/AutomationConfirmDialog";
+import type { ExtensionRequest } from "./components/ExtensionDialog";
+import type { PiTreeData } from "./components/TreePanel";
 import { UpdateBanner } from "./components/UpdateBanner";
 import type { ModelEntry } from "./components/Composer";
+
+const ApiKeyDialog = lazy(() =>
+	import("./components/ApiKeyDialog").then((m) => ({ default: m.ApiKeyDialog })),
+);
+const ArchivedPreview = lazy(() =>
+	import("./components/ArchivedPreview").then((m) => ({ default: m.ArchivedPreview })),
+);
+const AutomationConfirmDialog = lazy(() =>
+	import("./components/AutomationConfirmDialog").then((m) => ({
+		default: m.AutomationConfirmDialog,
+	})),
+);
+const AutomationsPanel = lazy(() =>
+	import("./components/AutomationsPanel").then((m) => ({ default: m.AutomationsPanel })),
+);
+const CompactDialog = lazy(() =>
+	import("./components/CompactDialog").then((m) => ({ default: m.CompactDialog })),
+);
+const ConfirmDialog = lazy(() =>
+	import("./components/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })),
+);
+const CreateProjectDialog = lazy(() =>
+	import("./components/CreateProjectDialog").then((m) => ({ default: m.CreateProjectDialog })),
+);
+const ExtensionDialog = lazy(() =>
+	import("./components/ExtensionDialog").then((m) => ({ default: m.ExtensionDialog })),
+);
+const HotkeysDialog = lazy(() =>
+	import("./components/HotkeysDialog").then((m) => ({ default: m.HotkeysDialog })),
+);
+const LlamaDialog = lazy(() =>
+	import("./components/LlamaDialog").then((m) => ({ default: m.LlamaDialog })),
+);
+const RenameDialog = lazy(() =>
+	import("./components/RenameDialog").then((m) => ({ default: m.RenameDialog })),
+);
+const ScopedModelsDialog = lazy(() =>
+	import("./components/ScopedModelsDialog").then((m) => ({ default: m.ScopedModelsDialog })),
+);
+const SearchOverlay = lazy(() =>
+	import("./components/SearchOverlay").then((m) => ({ default: m.SearchOverlay })),
+);
+const SessionInfoDialog = lazy(() =>
+	import("./components/SessionInfoDialog").then((m) => ({ default: m.SessionInfoDialog })),
+);
+const SettingsPanel = lazy(() =>
+	import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
+);
+const ShareDialog = lazy(() =>
+	import("./components/ShareDialog").then((m) => ({ default: m.ShareDialog })),
+);
+const TreePanel = lazy(() =>
+	import("./components/TreePanel").then((m) => ({ default: m.TreePanel })),
+);
 // Tailwind entry: layered tailwind + preflight + App.css + shadcn token
 // bridge for the beUI components. See beui.css for the layer ordering.
 import "./beui.css";
 import { isWin, sameSessionPath } from "./platform";
-import { RESPONSE_TIMEOUTS, STORAGE_KEYS } from "./app-constants";
+import { STORAGE_KEYS } from "./app-constants";
+import {
+	dispatchRpcCommand,
+	rejectPendingForChannel,
+	subscribePiWindowEvents,
+	type PendingRpcEntry,
+} from "./runtime/pi-runtime";
 import { isNoProjectPath, loadNoProjectDir, noProjectDirCached } from "./lib/no-project";
 import { collectProjectWorkspaces } from "./lib/projects";
 import { PROJECTS_SECTION_KEY, TASKS_KEY } from "./lib/sidebar-groups";
@@ -152,11 +197,10 @@ export default function App() {
 	const [archived, setArchived] = useState<PiArchivedSession[]>([]);
 	const [selectedSessionPath, setSelectedSessionPath] = useState<string | null>(null);
 	const {
-		messages,
+		getTranscript,
 		setMessages,
-		stream,
 		pendingDeltaRef,
-		deltaGenRef,
+		discardPendingDelta,
 		clearPendingDeltas,
 		scheduleDeltaFlush,
 		patchStream,
@@ -165,6 +209,37 @@ export default function App() {
 		clearStream,
 		clearTranscript,
 	} = useStreamTranscript();
+	const pendingBashRef = useRef<{ messageId: number; delta: string } | null>(null);
+	const bashRafRef = useRef<number>(0);
+	const flushBashDelta = useCallback(() => {
+		bashRafRef.current = 0;
+		const pending = pendingBashRef.current;
+		if (!pending) return;
+		pendingBashRef.current = null;
+		setMessages((prev) => {
+			const idx = prev.findIndex((m) => m.id === pending.messageId);
+			if (idx < 0) return prev;
+			const next = [...prev];
+			const m = next[idx];
+			next[idx] = {
+				...m,
+				blocks: [
+					{
+						kind: "tool",
+						name: "bash",
+						args: (m.blocks[0]?.kind === "tool" ? m.blocks[0].args : "") + pending.delta,
+						result: true,
+					},
+				],
+			};
+			return next;
+		});
+	}, [setMessages]);
+	useEffect(() => {
+		return () => {
+			if (bashRafRef.current) cancelAnimationFrame(bashRafRef.current);
+		};
+	}, []);
 	const [streaming, setStreaming] = useState(false);
 	// Assistant TEXT streaming (percho streaming.text): true from text_start
 	// until message_end / settle. Distinct from `streaming`, which is already
@@ -439,7 +514,7 @@ export default function App() {
 		setSendDuringRun,
 	});
 
-	const pendingRef = useRef(new Map<string, (v: unknown) => void>());
+	const pendingRef = useRef(new Map<string, PendingRpcEntry>());
 	const sessionPathRef = useRef<string | null>(null);
 	const isNewSessionRef = useRef(false);
 
@@ -449,6 +524,7 @@ export default function App() {
 	// Latest connect target requested while another connect was in flight;
 	// re-run after the in-flight attempt settles so the click isn't dropped.
 	const connectPendingRef = useRef<ConnectOpts | null>(null);
+	const connectRef = useRef<((opts?: ConnectOpts) => Promise<boolean>) | null>(null);
 	// Cooldown/failure tracking for the auto-connect effect so a broken pi
 	// binary doesn't produce a reconnect loop.
 	const autoConnectStateRef = useRef({ failures: 0 });
@@ -564,14 +640,19 @@ export default function App() {
 		};
 	}, [refreshAutomations, refreshSessions]);
 
+	const gitReqSeqRef = useRef(0);
 	const refreshGit = useCallback(async (dir: string | null) => {
+		const seq = ++gitReqSeqRef.current;
 		if (!dir) {
 			setGitState(null);
 			return;
 		}
 		try {
-			setGitState(await gitBranchState(dir));
+			const state = await gitBranchState(dir);
+			if (seq !== gitReqSeqRef.current) return;
+			setGitState(state);
 		} catch {
+			if (seq !== gitReqSeqRef.current) return;
 			setGitState(null);
 		}
 	}, []);
@@ -649,37 +730,16 @@ export default function App() {
 	// ---- pi event handling ----
 
 	const handleResponse = useCallback(
-		async (
+		(
 			command: Record<string, unknown>,
 			opts?: { id?: string; chan?: string },
-		): Promise<PiEvent> => {
-			// A caller-provided id lets `bash` stream events be correlated with
-			// the originating command (bash_execution_update carries the id).
-			const id = opts?.id ?? `gui-${nextId++}`;
-			const timeoutMs = RESPONSE_TIMEOUTS[String(command.type)] ?? 60000;
-			// Always target a channel explicitly: the backend's no-chan fallback
-			// only works when the window has exactly one live channel, and fails
-			// with "pi is not running" the moment a second session channel exists.
-			const chan = opts?.chan ?? chanRef.current;
-			const event = await new Promise<PiEvent>((resolve, reject) => {
-				const timer = setTimeout(() => {
-					if (pendingRef.current.delete(id)) reject(new Error("timeout waiting for pi response"));
-				}, timeoutMs);
-				pendingRef.current.set(id, ((e: PiEvent) => {
-					clearTimeout(timer);
-					resolve(e);
-				}) as (v: unknown) => void);
-				send(command, id, chan).catch((e) => {
-					clearTimeout(timer);
-					pendingRef.current.delete(id);
-					reject(e);
-				});
-			});
-			if (!event.success) {
-				throw new Error(event.error ?? "pi command failed");
-			}
-			return event;
-		},
+		): Promise<PiEvent> =>
+			dispatchRpcCommand({
+				pending: pendingRef.current,
+				id: opts?.id ?? `gui-${nextId++}`,
+				command,
+				chan: opts?.chan ?? chanRef.current,
+			}),
 		[],
 	);
 
@@ -958,9 +1018,9 @@ export default function App() {
 			if (event.type === "response") {
 				const id = event.id;
 				if (id && pendingRef.current.has(id)) {
-					const resolve = pendingRef.current.get(id)!;
+					const pending = pendingRef.current.get(id)!;
 					pendingRef.current.delete(id);
-					resolve(event);
+					pending.resolve(event);
 				}
 				return;
 			}
@@ -1096,31 +1156,23 @@ export default function App() {
 				return;
 			}
 			if (event.type === "bash_execution_update") {
-				// Stream direct `bash` command output into the open bash card.
-				// Background channels have no open card; skip.
+				// Stream direct `bash` command output into the open bash card,
+				// coalesced per animation frame so high-volume stdout never
+				// saturates store updates.
 				if (!isCurrent) return;
 				const id = event.id;
 				const delta = (event.delta as string | undefined) ?? "";
-				if (id && activeBashRef.current?.id === id) {
+				if (id && delta && activeBashRef.current?.id === id) {
 					const messageId = activeBashRef.current.messageId;
-					setMessages((prev) => {
-						const idx = prev.findIndex((m) => m.id === messageId);
-						if (idx < 0) return prev;
-						const next = [...prev];
-						const m = next[idx];
-						next[idx] = {
-							...m,
-							blocks: [
-								{
-									kind: "tool",
-									name: "bash",
-									args: (m.blocks[0]?.kind === "tool" ? m.blocks[0].args : "") + delta,
-									result: true,
-								},
-							],
-						};
-						return next;
-					});
+					if (pendingBashRef.current && pendingBashRef.current.messageId === messageId) {
+						pendingBashRef.current.delta += delta;
+					} else {
+						if (pendingBashRef.current) flushBashDelta();
+						pendingBashRef.current = { messageId, delta };
+					}
+					if (!bashRafRef.current) {
+						bashRafRef.current = requestAnimationFrame(flushBashDelta);
+					}
 				}
 				return;
 			}
@@ -1130,6 +1182,11 @@ export default function App() {
 				// background channels are dropped — re-attaching rebuilds the
 				// transcript from the session file instead.
 				if (!isCurrent) return;
+				if (bashRafRef.current) {
+					cancelAnimationFrame(bashRafRef.current);
+					bashRafRef.current = 0;
+				}
+				pendingBashRef.current = null;
 				clearPendingDeltas();
 				// New content is arriving — the retry run (or a steer sent
 				// during the backoff window) is producing output, so the
@@ -1277,14 +1334,9 @@ export default function App() {
 						break;
 					case "text_end":
 						// content is the authoritative full text; drop buffered
-						// text deltas so they can't append on top of it. The
-						// generation bump also voids any batch that was already
-						// handed to startTransition (it would otherwise commit
-						// after this write and duplicate the tail).
-						pendingDeltaRef.current = pendingDeltaRef.current
-							? { ...pendingDeltaRef.current, text: undefined }
-							: null;
-						deltaGenRef.current += 1;
+						// text deltas so they can't append on top of it without
+						// discarding unrelated thinking/tool deltas in the queue.
+						discardPendingDelta("text");
 						patchStream((m) => {
 							const blocks = [...m.blocks];
 							const last = blocks[blocks.length - 1];
@@ -1333,13 +1385,9 @@ export default function App() {
 						break;
 					case "toolcall_end": {
 						// The full arguments replace the streamed ones; drop
-						// buffered tool deltas first (generation bump: an
-						// already-scheduled transition batch must not land on
-						// top of the authoritative args either).
-						pendingDeltaRef.current = pendingDeltaRef.current
-							? { ...pendingDeltaRef.current, tool: undefined }
-							: null;
-						deltaGenRef.current += 1;
+						// buffered tool deltas without discarding unrelated
+						// text/thinking deltas in the same transition batch.
+						discardPendingDelta("tool");
 						const toolCall = ame.toolCall as { name?: string; arguments?: unknown } | undefined;
 						patchStream((m) => {
 							const blocks = [...m.blocks];
@@ -1384,8 +1432,8 @@ export default function App() {
 					event.type === "agent_end" &&
 					(event as { willRetry?: boolean }).willRetry === true;
 				if (!willRetry) setChanWorking(chan, false);
-				setTextStreaming(false);
 				if (isCurrent) {
+					setTextStreaming(false);
 					clearPendingDeltas();
 					commitStream((m) => ({ ...m, streaming: false }));
 					// Defensive sweep: a run that died without its message_end
@@ -1486,8 +1534,9 @@ export default function App() {
 		refreshStats,
 		toast,
 		clearPendingDeltas,
+		discardPendingDelta,
+		flushBashDelta,
 		scheduleDeltaFlush,
-		deltaGenRef,
 		pendingDeltaRef,
 		setMessages,
 		setChanWorking,
@@ -1505,74 +1554,61 @@ useEffect(() => {
 }, [handleEvent]);
 
 useEffect(() => {
-	const unlisteners: Promise<() => void>[] = [];
-	(async () => {
-		unlisteners.push(
-			listen<{ chan?: string; ev?: PiEvent }>("pi://event", (e) => {
-				// The backend wraps every pi event in a { chan, ev } envelope
-				// so concurrent sessions can be routed by channel.
-				const payload = e.payload;
-				if (payload && typeof payload === "object" && payload.chan && payload.ev) {
-					handleEventRef.current(payload.ev, payload.chan);
+	const unsubscribe = subscribePiWindowEvents({
+		onEvent: (ev, chan) => handleEventRef.current(ev, chan),
+		onStderr: (line) => console.warn("[pi stderr]", line),
+		onExit: (c) => {
+			const entry = c ? channelsRef.current.get(c) : undefined;
+			rejectPendingForChannel(pendingRef.current, c);
+			if (c) {
+				channelsRef.current.delete(c);
+				syncWorkingPaths();
+			}
+			if (!c || c === chanRef.current) {
+				// The displayed channel (or a legacy untagged exit) died.
+				chanRef.current = null;
+				setActiveChan(null);
+				setConnected(false);
+				setStreaming(false);
+				setTextStreaming(false);
+				setWorking(false);
+				setAutoRetry(null);
+				turnStartRef.current = null;
+				firstTokenRef.current = null;
+				msgGenStartRef.current = null;
+				totalGenTimeRef.current = 0;
+				prevOutputTokensRef.current = 0;
+				ttftHistoryRef.current = [];
+				setPendingSession(null);
+				// A short-lived pi (exits seconds after spawn) counts as an
+				// auto-connect failure so the exponential backoff actually
+				// engages; otherwise connect success resets the counter and
+				// every retry fires immediately — a measured 270 spawns in
+				// 15 minutes.
+				const aliveMs = Date.now() - piLastSpawnAtRef.current;
+				if (aliveMs < 15000) {
+					autoConnectStateRef.current.failures = Math.min(
+						autoConnectStateRef.current.failures + 1,
+						10,
+					);
 				}
-			}),
-			listen<{ chan?: string; line?: string }>("pi://stderr", (e) => {
-				const line = e.payload?.line;
-				// No UI surface for stderr anymore; keep the diagnostics reachable
-				// via devtools instead of a banner over the composer.
-				if (typeof line === "string") console.warn("[pi stderr]", line);
-			}),
-			listen<{ chan?: string }>("pi://exit", (e) => {
-				const c = e.payload?.chan ?? null;
-				const entry = c ? channelsRef.current.get(c) : undefined;
-				if (c) {
-					channelsRef.current.delete(c);
-					syncWorkingPaths();
-				}
-				if (!c || c === chanRef.current) {
-					// The displayed channel (or a legacy untagged exit) died.
-					chanRef.current = null;
-					setActiveChan(null);
-					setConnected(false);
-					setStreaming(false);
-					setTextStreaming(false);
-					setWorking(false);
-					setAutoRetry(null);
-					turnStartRef.current = null;
-					firstTokenRef.current = null;
-					msgGenStartRef.current = null;
-					totalGenTimeRef.current = 0;
-					prevOutputTokensRef.current = 0;
-					ttftHistoryRef.current = [];
-					setPendingSession(null);
-					// A short-lived pi (exits seconds after spawn) counts as an
-					// auto-connect failure so the exponential backoff actually
-					// engages; otherwise connect success resets the counter and
-					// every retry fires immediately — a measured 270 spawns in
-					// 15 minutes.
-					const aliveMs = Date.now() - piLastSpawnAtRef.current;
-					if (aliveMs < 15000) {
-						autoConnectStateRef.current.failures = Math.min(
-							autoConnectStateRef.current.failures + 1,
-							10,
-						);
-					}
-					void invoke("log_frontend", {
-						message: `[exit] pi died after ${aliveMs}ms (failures=${autoConnectStateRef.current.failures})`,
-					}).catch(() => {});
-					// The backend only emits this on real crashes (deliberate
-					// stops are flagged), so surface it; the auto-connect effect
-					// below will try to resume the session.
-					toastRef.current(tRef.current.app.piExited);
-				} else if (entry?.working) {
-					// A background session crashed mid-run: the user is not
-					// looking at it, but they should know it died.
-					toastRef.current(tRef.current.app.piExited);
-				}
-				// A background IDLE channel exiting (evicted to stay under the
-				// concurrency cap) exits silently — nothing was lost.
-			}),
-		);
+				void invoke("log_frontend", {
+					message: `[exit] pi died after ${aliveMs}ms (failures=${autoConnectStateRef.current.failures})`,
+				}).catch(() => {});
+				// The backend only emits this on real crashes (deliberate
+				// stops are flagged), so surface it; the auto-connect effect
+				// below will try to resume the session.
+				toastRef.current(tRef.current.app.piExited);
+			} else if (entry?.working) {
+				// A background session crashed mid-run: the user is not
+				// looking at it, but they should know it died.
+				toastRef.current(tRef.current.app.piExited);
+			}
+			// A background IDLE channel exiting (evicted to stay under the
+			// concurrency cap) exits silently — nothing was lost.
+		},
+	});
+	void (async () => {
 		try {
 			await binaryInfo();
 			setBinError(null);
@@ -1592,9 +1628,7 @@ useEffect(() => {
 			/* not running */
 		}
 	})();
-	return () => {
-		unlisteners.forEach((p) => p.then((fn) => fn()));
-	};
+	return unsubscribe;
 	// Mount-once: see the handleEventRef note above.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 }, []);
@@ -1622,10 +1656,21 @@ useEffect(() => {
 	// Poll the pi-subagents extension's on-disk run status while the session
 	// has activity (working, or a run seen recently). Idle sessions cost
 	// nothing: no interval is armed until something is happening.
+	const hasSubagentRunsRef = useRef(false);
+	hasSubagentRunsRef.current = subagentRuns.length > 0;
+	const hasActiveSubagent = subagentRuns.some(
+		(r) =>
+			r.state === "running" ||
+			r.state === "pending" ||
+			r.state === "queued" ||
+			r.steps.some((s) => s.status === "running" || s.status === "pending"),
+	);
 	useEffect(() => {
 		const path = selectedSessionPath;
-		if (!path || (!working && subagentRuns.length === 0)) {
-			if (subagentRuns.length !== 0) setSubagentRuns([]);
+		if (!path || (!working && !hasActiveSubagent)) {
+			if (!path && hasSubagentRunsRef.current) {
+				setSubagentRuns([]);
+			}
 			return;
 		}
 		let cancelled = false;
@@ -1642,14 +1687,10 @@ useEffect(() => {
 			cancelled = true;
 			clearInterval(id);
 		};
-	}, [working, selectedSessionPath, subagentRuns.length]);
+	}, [working, selectedSessionPath, hasActiveSubagent]);
 
 	// ---- connection ----
-	// Latest-transcript mirror for identity-preserving history reloads.
-	const messagesRef = useRef<ChatMessage[]>([]);
-	useEffect(() => {
-		messagesRef.current = messages;
-	}, [messages]);
+	// (`messagesRef` is maintained directly inside `useStreamTranscript`.)
 
 	/** Content signature for identity matching across transcript rebuilds:
 	 *  role + the head of the first substantial text/thinking block. Streamed
@@ -1674,7 +1715,7 @@ useEffect(() => {
 	 * signature for streamed messages that never carried one.
 	 */
 	const reuseRenderedMessages = useCallback((loaded: ChatMessage[]): ChatMessage[] => {
-		const prev = messagesRef.current;
+		const prev = chatStore.getState().messages;
 		if (prev.length === 0) return loaded;
 		const byEntry = new Map<string, ChatMessage>();
 		const bySig = new Map<string, ChatMessage>();
@@ -1700,10 +1741,13 @@ useEffect(() => {
 		});
 	}, []);
 
+	const loadHistorySeqRef = useRef(0);
 	const loadHistory = useCallback(
 		async (path: string) => {
+			const seq = ++loadHistorySeqRef.current;
 			try {
 				const parsed = await readSession(path);
+				if (seq !== loadHistorySeqRef.current) return;
 				const items: ChatMessage[] = [];
 				// Tool results in the session file don't carry the tool name, so
 				// match them to the tool calls of the preceding assistant message,
@@ -1770,6 +1814,7 @@ useEffect(() => {
 				clearStream();
 				setMessages(reuseRenderedMessages(items));
 			} catch {
+				if (seq !== loadHistorySeqRef.current) return;
 				// A session file that fails to parse (truncated JSONL, IO error)
 				// must not read as "this session has no messages" — surface it.
 				clearTranscript();
@@ -1895,6 +1940,14 @@ useEffect(() => {
 							return true;
 						}
 					}
+					// Concurrency cap: make room by stopping idle background
+					// channels first; refuse before mutating selection/storage
+					// so rejecting the switch leaves the current UI state intact.
+					const prevChanBeforeCap = chanRef.current;
+					if (!(await enforceChannelCapacity(prevChanBeforeCap))) {
+						toast(tRef.current.app.concurrentLimit);
+						return false;
+					}
 					if (sessionFile) setPendingSession(null);
 					navEpochRef.current += 1;
 					const prevSessionPath = sessionPathRef.current;
@@ -1905,13 +1958,6 @@ useEffect(() => {
 						localStorage.setItem(STORAGE_KEYS.lastSession, sessionFile);
 					} else {
 						localStorage.removeItem(STORAGE_KEYS.lastSession);
-					}
-					// Concurrency cap: make room by stopping idle background
-					// channels first; refuse only when everything is busy.
-					const prevChanBeforeCap = chanRef.current;
-					if (!(await enforceChannelCapacity(prevChanBeforeCap))) {
-						toast(tRef.current.app.concurrentLimit);
-						return false;
 					}
 					// Switch-away lifecycle: an idle previous channel is stopped
 					// (its transcript lives in the JSONL; nothing to preserve).
@@ -1993,7 +2039,9 @@ useEffect(() => {
 					// answer rendered again"). loadHistory reuses the rendered
 					// message identities instead (reuseRenderedMessages).
 					const sameSessionResume =
-						effectiveSession !== null && effectiveSession === prevSessionPath;
+						effectiveSession !== null &&
+						prevSessionPath !== null &&
+						sameSessionPath(effectiveSession, prevSessionPath);
 					if (!sameSessionResume) {
 						clearTranscript();
 					}
@@ -2017,10 +2065,19 @@ useEffect(() => {
 				} catch (e) {
 					const msg = String(e);
 					// Drop the dead channel entry so it can't be re-attached or
-					// counted against the concurrency cap later.
+					// counted against the concurrency cap later, and clear active
+					// pointers if this attempt is still the current channel.
 					if (spawnedChan) {
 						channelsRef.current.delete(spawnedChan);
 						syncWorkingPaths();
+						if (chanRef.current === spawnedChan) {
+							chanRef.current = null;
+							setActiveChan(null);
+							setConnected(false);
+							setStreaming(false);
+							setTextStreaming(false);
+							setWorking(false);
+						}
 					}
 					if (msg.includes("workspace is not a directory:") && attemptedWs) {
 						// Persisted workspace (or a stale session's project dir) was
@@ -2062,7 +2119,7 @@ useEffect(() => {
 					const pending = connectPendingRef.current;
 					connectPendingRef.current = null;
 					if (pending) {
-						void connect(pending);
+						void connectRef.current?.(pending);
 					}
 				}
 			}
@@ -2087,6 +2144,8 @@ useEffect(() => {
 			setQueuePausedFor,
 		],
 	);
+
+	connectRef.current = connect;
 
 	// Back/forward: move through the session navigation history (connect
 	// directly so the move itself is never recorded as a new entry).
@@ -2573,14 +2632,13 @@ useEffect(() => {
 
 	/** Committed transcript + the in-flight message: what the user sees (copy /
 	 *  export paths read this, everything else keeps the two apart). */
-	const transcript = useMemo(() => (stream ? [...messages, stream] : messages), [messages, stream]);
 	const exportSession = useCallback(
 		async (format: "markdown" | "jsonl") => {
 			const path = sessionPathRef.current;
 			if (!path) return;
 			const markdown =
 				format === "markdown"
-					? transcript.map(chatMessageToMarkdown).filter(Boolean).join("\n\n")
+					? getTranscript().map(chatMessageToMarkdown).filter(Boolean).join("\n\n")
 					: null;
 			try {
 				const result = await exportChat(path, markdown, format);
@@ -2593,10 +2651,7 @@ useEffect(() => {
 				setError(String(e));
 			}
 		},
-		// `transcript` (not `messages`): the in-flight streaming message is part
-		// of the export/copy surface, and a stale closure used to export or copy
-		// without it.
-		[transcript, t, toast],
+		[getTranscript, t, toast],
 	);
 
 	const exportSessionHtml = useCallback(async () => {
@@ -2884,6 +2939,11 @@ useEffect(() => {
 	}, []);
 
 	const abortWatchdogRef = useRef<number>(0);
+	useEffect(() => {
+		return () => {
+			window.clearTimeout(abortWatchdogRef.current);
+		};
+	}, []);
 
 	const abort = useCallback(async () => {
 		const c = chanRef.current;
@@ -2913,7 +2973,13 @@ useEffect(() => {
 		const epoch = runEpochRef.current;
 		window.clearTimeout(abortWatchdogRef.current);
 		abortWatchdogRef.current = window.setTimeout(() => {
-			if (runEpochRef.current !== epoch || (!workingRef.current && !streamingRef.current)) return;
+			if (
+				runEpochRef.current !== epoch ||
+				chanRef.current !== c ||
+				(!workingRef.current && !streamingRef.current)
+			) {
+				return;
+			}
 			void (async () => {
 				const resume = sessionPathRef.current;
 				try {
@@ -2947,7 +3013,7 @@ useEffect(() => {
 	);
 
 	const copyConversation = useCallback(async (): Promise<boolean> => {
-		const md = transcript.map(chatMessageToMarkdown).filter(Boolean).join("\n\n");
+		const md = getTranscript().map(chatMessageToMarkdown).filter(Boolean).join("\n\n");
 		if (!md) return false;
 		try {
 			await navigator.clipboard.writeText(md);
@@ -2955,7 +3021,7 @@ useEffect(() => {
 		} catch {
 			return false;
 		}
-	}, [transcript]);
+	}, [getTranscript]);
 
 	const copyMessage = useCallback((text: string) => {
 		// The MessageActions button already writes to the clipboard
@@ -3007,7 +3073,7 @@ useEffect(() => {
 			// The error card sits on the FAILED message (assistant that errored
 			// mid-turn, or the user message whose send failed); the text to
 			// resend is the user message that opened the turn.
-			const text = retryTextFor(messagesRef.current, msg);
+			const text = retryTextFor(chatStore.getState().messages, msg);
 			if (!text) return;
 			await submit(text, [], "normal");
 		},
@@ -3066,6 +3132,28 @@ useEffect(() => {
 	// exist plus the connect/disconnect/refresh primitives, and were ~340 lines of
 	// near-identical confirm-then-act-then-refresh callbacks interleaved with the
 	// streaming machinery.
+	const stopChannelsForPaths = useCallback(
+		async (paths: string[]) => {
+			if (paths.length === 0) return;
+			const toStop: string[] = [];
+			for (const [c, entry] of channelsRef.current.entries()) {
+				if (entry.sessionFile && paths.some((p) => sameSessionPath(entry.sessionFile!, p))) {
+					toStop.push(c);
+				}
+			}
+			for (const c of toStop) {
+				channelsRef.current.delete(c);
+				try {
+					await stop(c);
+				} catch {
+					/* already stopped */
+				}
+			}
+			if (toStop.length > 0) syncWorkingPaths();
+		},
+		[syncWorkingPaths],
+	);
+
 	const {
 		archiveCurrent,
 		archiveSessionByPath,
@@ -3087,6 +3175,7 @@ useEffect(() => {
 		sessions,
 		archived,
 		sessionPathRef,
+		stopChannelsForPaths,
 		disconnect,
 		connect,
 		refreshSessions,
@@ -3189,6 +3278,12 @@ useEffect(() => {
 				if (sessionFile) {
 					sessionPathRef.current = sessionFile;
 					setSelectedSessionPath(sessionFile);
+					localStorage.setItem(STORAGE_KEYS.lastSession, sessionFile);
+					const forkedChan = chanRef.current ? channelsRef.current.get(chanRef.current) : null;
+					if (forkedChan) {
+						forkedChan.sessionFile = sessionFile;
+						syncWorkingPaths();
+					}
 					await loadHistory(sessionFile);
 				}
 				toast(t.chat.forked);
@@ -3196,7 +3291,7 @@ useEffect(() => {
 				setError(String(e));
 			}
 		},
-		[handleResponse, refreshSessions, loadHistory, toast, t, clearTranscript],
+		[handleResponse, refreshSessions, loadHistory, toast, t, clearTranscript, syncWorkingPaths],
 	);
 
 	// 消息分叉（轮次末尾 assistant）：pi 的 fork RPC 固定 position:"before"、
@@ -3577,8 +3672,6 @@ useEffect(() => {
 	useLayoutEffect(() => {
 		chatStore.setState({
 			session: selectedSession,
-			messages,
-			stream,
 			streaming,
 			textStreaming,
 			working,
@@ -3615,8 +3708,6 @@ useEffect(() => {
 		});
 	}, [
 		selectedSession,
-		messages,
-		stream,
 		streaming,
 		textStreaming,
 		working,
@@ -3804,7 +3895,8 @@ useEffect(() => {
 					</ChatActionsContext.Provider>
 				</div>
 				{settingsOpen && (
-					<SettingsPanel
+					<Suspense fallback={null}>
+						<SettingsPanel
 						t={t}
 						settings={settings}
 						onChange={setSettings}
@@ -3839,143 +3931,162 @@ useEffect(() => {
 						projects={settingsProjects}
 						onCustomProvidersChanged={handleCustomProvidersChanged}
 					/>
+					</Suspense>
 				)}
 			</AnimatedSidebarProvider>
 
-			<SearchOverlay
-				t={t}
-				open={searchOpen}
-				onClose={() => setSearchOpen(false)}
-				onSelect={handleSearchSelect}
-				sessions={sidebarSessions}
-				onNewTask={handleNewTask}
-				onOpenSettings={openSettings}
-				onToggleSidebar={toggleSidebar}
-				onOpenAutomations={openAutomations}
-				onOpenArchived={() => openSettings("archived")}
-				onOpenWorkspace={() => void pickWorkspace()}
-			/>
+			<Suspense fallback={null}>
+				{searchOpen && (
+					<SearchOverlay
+						t={t}
+						open={searchOpen}
+						onClose={() => setSearchOpen(false)}
+						onSelect={handleSearchSelect}
+						sessions={sidebarSessions}
+						onNewTask={handleNewTask}
+						onOpenSettings={openSettings}
+						onToggleSidebar={toggleSidebar}
+						onOpenAutomations={openAutomations}
+						onOpenArchived={() => openSettings("archived")}
+						onOpenWorkspace={() => void pickWorkspace()}
+					/>
+				)}
 
-			{extensionRequest?.method === "create_automation" && extensionRequest.draft ? (
-				<AutomationConfirmDialog
-					key={extensionRequest.id}
-					id={extensionRequest.id}
-					input={extensionRequest.draft}
-					onConfirm={createAutomationFromAgent}
-					onRespond={handleExtensionRespond}
-					t={t}
-				/>
-			) : (
-				<ExtensionDialog
-					request={extensionRequest}
-					onRespond={handleExtensionRespond}
-					t={t}
-				/>
-			)}
+				{extensionRequest?.method === "create_automation" && extensionRequest.draft ? (
+					<AutomationConfirmDialog
+						key={extensionRequest.id}
+						id={extensionRequest.id}
+						input={extensionRequest.draft}
+						onConfirm={createAutomationFromAgent}
+						onRespond={handleExtensionRespond}
+						t={t}
+					/>
+				) : extensionRequest ? (
+					<ExtensionDialog
+						request={extensionRequest}
+						onRespond={handleExtensionRespond}
+						t={t}
+					/>
+				) : null}
 
-			{confirmState && (
-				<ConfirmDialog state={confirmState} t={t} onClose={() => setConfirmState(null)} />
-			)}
+				{confirmState && (
+					<ConfirmDialog state={confirmState} t={t} onClose={() => setConfirmState(null)} />
+				)}
 
-			{renameState && (
-				<RenameDialog
-					state={renameState}
-					t={t}
-					onClose={() => setRenameState(null)}
-					onConfirm={(name) => {
-						const project = renameState.project;
-						setRenameState(null);
-						if (project) setProjectName(project, name);
-						else void renameSession(name);
-					}}
-				/>
-			)}
+				{renameState && (
+					<RenameDialog
+						state={renameState}
+						t={t}
+						onClose={() => setRenameState(null)}
+						onConfirm={(name) => {
+							const project = renameState.project;
+							setRenameState(null);
+							if (project) setProjectName(project, name);
+							else void renameSession(name);
+						}}
+					/>
+				)}
 
-			{createProjectOpen && (
-				<CreateProjectDialog
-					t={t}
-					onClose={closeCreateProject}
-					onCreate={handleCreateProject}
-				/>
-			)}
+				{createProjectOpen && (
+					<CreateProjectDialog
+						t={t}
+						onClose={closeCreateProject}
+						onCreate={handleCreateProject}
+					/>
+				)}
 
-			{automationsOpen && (
-				<AutomationsPanel
-					t={t}
-					lang={settings.language}
-					projects={workspaces}
-					models={models}
-					onClose={closeAutomations}
-					onOpenSession={openSessionByPath}
-					confirm={(state) => setConfirmState(state)}
-				/>
-			)}
+				{automationsOpen && (
+					<AutomationsPanel
+						t={t}
+						lang={settings.language}
+						projects={workspaces}
+						models={models}
+						onClose={closeAutomations}
+						onOpenSession={openSessionByPath}
+						confirm={(state) => setConfirmState(state)}
+					/>
+				)}
 
-			{apiKeyDialog && (
-				<ApiKeyDialog
-					provider={apiKeyDialog.provider}
-					t={t}
-					onSave={handleApiKeySave}
-					onCancel={handleApiKeyCancel}
-				/>
-			)}
+				{apiKeyDialog && (
+					<ApiKeyDialog
+						provider={apiKeyDialog.provider}
+						t={t}
+						onSave={handleApiKeySave}
+						onCancel={handleApiKeyCancel}
+					/>
+				)}
 
-			{archivedPreview && (
-				<ArchivedPreview
-					title={archivedPreview.title}
-					messages={archivedPreview.messages}
-					t={t}
-					onClose={() => setArchivedPreview(null)}
-					onExport={exportArchivedPreview}
-				/>
-			)}
+				{archivedPreview && (
+					<ArchivedPreview
+						title={archivedPreview.title}
+						messages={archivedPreview.messages}
+						t={t}
+						onClose={() => setArchivedPreview(null)}
+						onExport={exportArchivedPreview}
+					/>
+				)}
 
-			<TreePanel
-				open={treeOpen}
-				data={treeData}
-				t={t}
-				onClose={() => setTreeOpen(false)}
-				onFork={async (entryId) => {
-					setTreeOpen(false);
-					await handleForkFromMessage(entryId);
-				}}
-			/>
+				{treeOpen && (
+					<TreePanel
+						open={treeOpen}
+						data={treeData}
+						t={t}
+						onClose={() => setTreeOpen(false)}
+						onFork={async (entryId) => {
+							setTreeOpen(false);
+							await handleForkFromMessage(entryId);
+						}}
+					/>
+				)}
 
-			<SessionInfoDialog
-				open={sessionInfoOpen}
-				data={sessionInfoData}
-				t={t}
-				onClose={() => setSessionInfoOpen(false)}
-			/>
+				{sessionInfoOpen && (
+					<SessionInfoDialog
+						open={sessionInfoOpen}
+						data={sessionInfoData}
+						t={t}
+						onClose={() => setSessionInfoOpen(false)}
+					/>
+				)}
 
-			<HotkeysDialog open={hotkeysOpen} t={t} onClose={() => setHotkeysOpen(false)} />
+				{hotkeysOpen && (
+					<HotkeysDialog open={hotkeysOpen} t={t} onClose={() => setHotkeysOpen(false)} />
+				)}
 
-			<ScopedModelsDialog
-				open={scopedModelsOpen}
-				models={settings.scopedModels}
-				t={t}
-				onClose={() => setScopedModelsOpen(false)}
-				onSave={(patterns) => setSettings((prev) => ({ ...prev, scopedModels: patterns }))}
-			/>
+				{scopedModelsOpen && (
+					<ScopedModelsDialog
+						open={scopedModelsOpen}
+						models={settings.scopedModels}
+						t={t}
+						onClose={() => setScopedModelsOpen(false)}
+						onSave={(patterns) => setSettings((prev) => ({ ...prev, scopedModels: patterns }))}
+					/>
+				)}
 
-			<CompactDialog
-				open={compactOpen}
-				t={t}
-				onClose={() => setCompactOpen(false)}
-				onConfirm={(instructions) => {
-					setCompactOpen(false);
-					void compact(instructions || undefined);
-				}}
-			/>
+				{compactOpen && (
+					<CompactDialog
+						open={compactOpen}
+						t={t}
+						onClose={() => setCompactOpen(false)}
+						onConfirm={(instructions) => {
+							setCompactOpen(false);
+							void compact(instructions || undefined);
+						}}
+					/>
+				)}
 
-			<ShareDialog url={shareUrl} t={t} onClose={() => setShareUrl(null)} />
+				{shareUrl && (
+					<ShareDialog url={shareUrl} t={t} onClose={() => setShareUrl(null)} />
+				)}
 
-			<LlamaDialog
-				open={llamaOpen}
-				url={settings.llamaServerUrl}
-				t={t}
-				onClose={() => setLlamaOpen(false)}
-			/>
+				{llamaOpen && (
+					<LlamaDialog
+						open={llamaOpen}
+						url={settings.llamaServerUrl}
+						t={t}
+						onClose={() => setLlamaOpen(false)}
+					/>
+				)}
+			</Suspense>
 
 			{/* aria-live so a toast is announced rather than only shown: these
 			    carry the app's failure and limit messages. beui's stack renders

@@ -60,6 +60,16 @@ fn in_flight_automation_ids() -> HashSet<String> {
 	with_in_flight(|m| m.values().map(|h| h.automation_id.clone()).collect())
 }
 
+struct InFlightGuard(String);
+
+impl Drop for InFlightGuard {
+	fn drop(&mut self) {
+		with_in_flight(|m| {
+			m.remove(&self.0);
+		});
+	}
+}
+
 /// Ask a running automation session to stop (records finalize as interrupted).
 pub(crate) fn stop_run(run_id: &str) {
 	with_in_flight(|m| {
@@ -88,22 +98,17 @@ pub fn start_scheduler(app: AppHandle) {
 	if let Ok(mut guard) = super::RUNNER_TX.lock() {
 		*guard = Some(tx);
 	}
-	let pi_state = app.state::<PiState>().handle();
-	std::thread::spawn(move || scheduler_loop(app, pi_state, rx));
+	std::thread::spawn(move || scheduler_loop(app, rx));
 }
 
-fn scheduler_loop(
-	app: AppHandle,
-	pi_state: Arc<Mutex<HashMap<String, PiProcess>>>,
-	rx: mpsc::Receiver<super::RunnerMsg>,
-) {
+fn scheduler_loop(app: AppHandle, rx: mpsc::Receiver<super::RunnerMsg>) {
 	let Ok(store_path) = super::automations_path(&app) else {
 		return;
 	};
 	init_store(&app, &store_path);
 
 	loop {
-		sweep(&app, &pi_state, &store_path);
+		sweep(&app, &store_path);
 		let wake = compute_wake(&store_path);
 		match rx.recv_timeout(wake) {
 			Ok(super::RunnerMsg::Reload) => {}
@@ -181,20 +186,38 @@ fn init_store(app: &AppHandle, store_path: &PathBuf) {
 }
 
 /// Start automations whose slot has come due, bounded by the concurrency cap.
-fn sweep(
-	app: &AppHandle,
-	_pi_state: &Arc<Mutex<HashMap<String, PiProcess>>>,
-	store_path: &PathBuf,
-) {
+fn sweep(app: &AppHandle, store_path: &PathBuf) {
 	let now = super::now_ms();
-	let busy = in_flight_count();
 	let running_ids = in_flight_automation_ids();
-	if busy >= super::max_concurrent() {
+	if running_ids.len() >= super::max_concurrent() {
 		return;
 	}
-	let due: Vec<Automation> = {
+	let (due, skipped) = {
 		let _guard = super::STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-		super::load_file(store_path)
+		let Ok(mut file) = super::load_file_strict(store_path) else {
+			return;
+		};
+		let mut skipped_any = false;
+		// Respect MissedPolicy::Skip across OS sleep/wake when overdue by >60s.
+		for a in file.automations.iter_mut() {
+			if a.enabled
+				&& a.missed == super::MissedPolicy::Skip
+				&& a.max_runs.is_none_or(|max| a.run_count < max)
+				&& !running_ids.contains(&a.id)
+				&& a.next_run_at
+					.is_some_and(|t| now.saturating_sub(t) > 60_000)
+			{
+				a.next_run_at = super::compute_next_run(&a.schedule, now, now);
+				if a.next_run_at.is_none() {
+					a.enabled = false;
+				}
+				skipped_any = true;
+			}
+		}
+		if skipped_any {
+			super::save_file(store_path, &file).ok();
+		}
+		let due: Vec<Automation> = file
 			.automations
 			.into_iter()
 			.filter(|a| {
@@ -203,9 +226,13 @@ fn sweep(
 					&& !running_ids.contains(&a.id)
 					&& a.next_run_at.is_some_and(|t| t <= now)
 			})
-			.take(super::max_concurrent() - busy)
-			.collect()
+			.take(super::max_concurrent().saturating_sub(in_flight_count()))
+			.collect();
+		(due, skipped_any)
 	};
+	if skipped {
+		super::broadcast_changed(app);
+	}
 	for automation in due {
 		let _ = start_run(app.clone(), automation, false);
 	}
@@ -220,7 +247,11 @@ fn compute_wake(store_path: &PathBuf) -> Duration {
 		super::load_file(store_path)
 			.automations
 			.into_iter()
-			.filter(|a| a.enabled && !running_ids.contains(&a.id))
+			.filter(|a| {
+				a.enabled
+					&& a.max_runs.is_none_or(|max| a.run_count < max)
+					&& !running_ids.contains(&a.id)
+			})
 			.filter_map(|a| a.next_run_at)
 			.min()
 	};
@@ -253,17 +284,17 @@ pub(crate) fn start_run(
 	automation: Automation,
 	is_manual: bool,
 ) -> Result<String, String> {
-	if in_flight_automation_ids().contains(&automation.id) {
-		return Err("automationAlreadyRunning".to_string());
-	}
-	if in_flight_count() >= super::max_concurrent() {
-		return Err("automationBusy".to_string());
-	}
 	let now = super::now_ms();
 	let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
 	let run_id = format!("run_{now}_{seq}");
 	let (msg_tx, msg_rx) = mpsc::channel::<RunMsg>();
 	with_in_flight(|m| {
+		if m.values().any(|h| h.automation_id == automation.id) {
+			return Err("automationAlreadyRunning".to_string());
+		}
+		if m.len() >= super::max_concurrent() {
+			return Err("automationBusy".to_string());
+		}
 		m.insert(
 			run_id.clone(),
 			InFlight {
@@ -271,7 +302,8 @@ pub(crate) fn start_run(
 				stop_tx: msg_tx.clone(),
 			},
 		);
-	});
+		Ok(())
+	})?;
 
 	let run = AutomationRun {
 		id: run_id.clone(),
@@ -288,7 +320,15 @@ pub(crate) fn start_run(
 	{
 		let _guard = super::STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 		let store_path = super::automations_path(&app)?;
-		let mut file = super::load_file(&store_path);
+		let mut file = match super::load_file_strict(&store_path) {
+			Ok(f) => f,
+			Err(e) => {
+				with_in_flight(|m| {
+					m.remove(&run_id);
+				});
+				return Err(e);
+			}
+		};
 		file.runs.push(run.clone());
 		super::trim_runs(&mut file);
 		if let Err(e) = super::save_file(&store_path, &file) {
@@ -330,6 +370,7 @@ fn run_session(
 	msg_tx: mpsc::Sender<RunMsg>,
 	msg_rx: mpsc::Receiver<RunMsg>,
 ) {
+	let _in_flight_guard = InFlightGuard(run_id.clone());
 	let finish = |status: &str, error: Option<String>, summary: Option<String>, denied: u32| {
 		finalize_run(
 			&app,
@@ -448,7 +489,14 @@ fn run_session(
 		super::broadcast_run(&app, &snapshot);
 	}
 
-	// Configure the session, then deliver the prompt.
+	// Configure the session, then deliver the prompt — checking for early stop
+	// first so deleting/stopping during cold startup never fires an LLM turn.
+	while let Ok(msg) = msg_rx.try_recv() {
+		if matches!(msg, RunMsg::Stop) {
+			finish("interrupted", Some("用户停止".into()), None, 0);
+			return;
+		}
+	}
 	let configure: Vec<serde_json::Value> = {
 		let mut cmds = vec![
 			json!({ "type": "set_permission_mode", "mode": automation.permission_mode }),
@@ -491,16 +539,17 @@ fn run_session(
 	let mut denied: u32 = 0;
 
 	let outcome = loop {
-		match msg_rx.recv_timeout(TICK) {
+		let now_inst = Instant::now();
+		if now_inst >= deadline {
+			break RunOutcome::Failed("运行超时".into());
+		}
+		let wait = deadline.saturating_duration_since(now_inst).min(TICK);
+		match msg_rx.recv_timeout(wait) {
 			Ok(RunMsg::Stop) => break RunOutcome::Interrupted("用户停止".into()),
 			Err(mpsc::RecvTimeoutError::Disconnected) => {
 				break RunOutcome::Interrupted("运行通道关闭".into());
 			}
-			Err(mpsc::RecvTimeoutError::Timeout) => {
-				if Instant::now() >= deadline {
-					break RunOutcome::Failed("运行超时".into());
-				}
-			}
+			Err(mpsc::RecvTimeoutError::Timeout) => {}
 			Ok(RunMsg::Push(crate::sidecar::DaemonPush::Stderr)) => {}
 			Ok(RunMsg::Push(crate::sidecar::DaemonPush::Exit)) => {
 				break RunOutcome::Failed("会话运行时退出".into());
@@ -512,7 +561,10 @@ fn run_session(
 				match payload.get("type").and_then(|v| v.as_str()) {
 					Some("extension_ui_request") => {
 						let method = payload.get("method").and_then(|v| v.as_str()).unwrap_or("");
-						if method == "notify" {
+						if matches!(
+							method,
+							"notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"
+						) {
 							continue;
 						}
 						let request_id = payload
@@ -668,21 +720,24 @@ fn finalize_run(
 	});
 
 	let now = super::now_ms();
-	let final_run = update_run(store_path, run_id, |r| {
-		r.ended_at = Some(now);
-		r.status = status.to_string();
-		r.error = error.clone();
-		r.summary = summary.clone();
-		r.denied_prompts = denied;
-	});
-	let _guard = super::STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-	let mut file = super::load_file(store_path);
-	if let Some(automation) = file.automations.iter_mut().find(|a| a.id == automation.id) {
-		apply_run_completion(automation, status, now, is_manual);
-	}
-	super::trim_runs(&mut file);
-	super::save_file(store_path, &file).ok();
-	drop(_guard);
+	let final_run = {
+		let _guard = super::STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		let mut file = super::load_file_strict(store_path).unwrap_or_default();
+		let final_run = file.runs.iter_mut().find(|r| r.id == run_id).map(|r| {
+			r.ended_at = Some(now);
+			r.status = status.to_string();
+			r.error = error.clone();
+			r.summary = summary.clone();
+			r.denied_prompts = denied;
+			r.clone()
+		});
+		if let Some(automation) = file.automations.iter_mut().find(|a| a.id == automation.id) {
+			apply_run_completion(automation, status, now, is_manual);
+		}
+		super::trim_runs(&mut file);
+		super::save_file(store_path, &file).ok();
+		final_run
+	};
 	// Wake the scheduler: the finished run may have produced a nearer slot.
 	super::send_runner(super::RunnerMsg::Reload);
 	if let Some(run) = final_run {

@@ -150,118 +150,6 @@
 	mask-image: linear-gradient(to bottom, transparent, #000 20%, #000 80%, transparent);
 }
 
-/* --- live preview ticker锛堢Щ妞嶈嚜 Percho PreviewTicker锛?--- */
-
-.preview-ticker {
-	position: relative;
-	width: 100%;
-	height: 24px;
-	overflow: hidden;
-	color: var(--text-3);
-	font-size: 13px;
-}
-
-.preview-ticker-empty {
-	min-height: 24px;
-}
-
-.preview-row-host {
-	position: absolute;
-	inset: 0;
-	display: flex;
-	align-items: center;
-}
-
-.preview-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	min-width: 0;
-	min-height: 14px;
-	line-height: 14px;
-	white-space: nowrap;
-}
-
-.preview-name {
-	flex: none;
-	font-family: var(--font-mono);
-	font-size: 13px;
-	line-height: 14px;
-	font-weight: 600;
-	color: var(--status-run);
-}
-
-/* --- streaming marquee锛坱ail-follow锛?--- */
-
-.marquee-viewport {
-	min-width: 0;
-	flex: 1;
-	overflow: hidden;
-	white-space: nowrap;
-	mask-image: linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
-}
-
-.marquee-track {
-	min-width: 0;
-}
-
-.marquee-track.w-max {
-	width: max-content;
-}
-
-.marquee-text {
-	display: block;
-}
-
-.marquee-text.truncate {
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-/* --- 娲诲姩鍒囨崲涓婃粦鍔ㄧ敾锛堟椂闀块渶涓?PreviewTicker 鐨?ANIMATION_MS 鍚屾锛?--- */
-
-.preview-slide-in {
-	animation: preview-slide-in 0.32s ease-out;
-}
-
-.preview-slide-out {
-	animation: preview-slide-out 0.28s ease-in forwards;
-}
-
-@keyframes preview-slide-in {
-	from {
-		transform: translateY(100%) scale(0.97);
-		opacity: 0;
-		filter: blur(1.5px);
-	}
-	to {
-		transform: translateY(0) scale(1);
-		opacity: 1;
-		filter: blur(0);
-	}
-}
-
-@keyframes preview-slide-out {
-	from {
-		transform: translateY(0) scale(1);
-		opacity: 1;
-		filter: blur(0);
-	}
-	to {
-		transform: translateY(-100%) scale(0.97);
-		opacity: 0;
-		filter: blur(1.5px);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.preview-slide-in,
-	.preview-slide-out {
-		animation: none;
-	}
-}
-
 /* dots: one per call, running dot breathes */
 
 .meta-dots {
@@ -622,14 +510,6 @@
  * win. Replaces the previous Streamdown typography section.
  * ----------------------------------------------------------------------- */
 
-:root {
-	--shimmer-highlight: rgba(24, 24, 27, 0.9);
-}
-
-html[data-theme="dark"] {
-	--shimmer-highlight: rgba(255, 255, 255, 0.95);
-}
-
 .markdown-body {
 	--link-color: var(--status-run);
 	/* the library's rounded-* utilities consume --ms-radius (undefined by
@@ -641,13 +521,6 @@ html[data-theme="dark"] {
 	--stream-update-fade-duration: 8ms;
 	--markdown-quote-border: var(--border-2);
 	--markdown-quote-text: var(--text-2);
-}
-
-.sweep-target {
-	background-image: linear-gradient(90deg, currentColor, currentColor);
-	-webkit-background-clip: text;
-	background-clip: text;
-	-webkit-text-fill-color: transparent;
 }
 
 /* markstream-react 瑙嗚瑕嗗啓锛氱粍浠舵牱寮忓潎涓?:where() 闆朵紭鍏堢骇锛屾澶勮鍒欏繀瑕嗙洊锛涘榻愬師 react-markdown 璁捐 */

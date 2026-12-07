@@ -17,7 +17,7 @@
 //     {"push": "pi_stderr", "key": "<window>\u0001<chan>", "line": "..."}
 //     {"push": "pi_exit",   "key": "<window>\u0001<chan>", "reason": "..."}
 
-import { readFileSync } from "node:fs";
+import { promises as fsPromises } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
 	createSessionController,
@@ -86,7 +86,23 @@ function modelRuntime() {
 }
 
 const oauthFlows = new Map();
+const OAUTH_FLOW_TTL_MS = 15 * 60 * 1000;
 let nextFlowId = 1;
+
+function pruneOAuthFlows() {
+	const cutoff = Date.now() - OAUTH_FLOW_TTL_MS;
+	for (const [id, flow] of oauthFlows) {
+		if (flow.createdAt < cutoff) {
+			try {
+				flow.controller.abort();
+				flow.promptReject?.(new Error("OAuth flow expired"));
+			} catch {
+				// ignore
+			}
+			oauthFlows.delete(id);
+		}
+	}
+}
 
 function oauthFlow(params) {
 	const flow = oauthFlows.get(String(params?.flowId ?? ""));
@@ -97,10 +113,12 @@ function oauthFlow(params) {
 async function handleOAuth(method, params) {
 	switch (method) {
 		case "oauth.begin": {
+			pruneOAuthFlows();
 			const providerId = String(params?.providerId ?? "");
 			if (!providerId) throw new Error("params.providerId is required");
 			const flowId = String(nextFlowId++);
 			const flow = {
+				createdAt: Date.now(),
 				controller: new AbortController(),
 				phase: "running",
 				event: null,
@@ -195,6 +213,17 @@ async function handleOAuth(method, params) {
 
 // --- Multiplexed session channels --------------------------------------------
 const channels = new Map();
+const channelOps = new Map();
+
+function serializeChannelOp(key, fn) {
+	const prev = channelOps.get(key) ?? Promise.resolve();
+	const next = prev.then(fn, fn);
+	const settled = next.finally(() => {
+		if (channelOps.get(key) === settled) channelOps.delete(key);
+	});
+	channelOps.set(key, settled);
+	return next;
+}
 
 async function stopChannel(key) {
 	const existing = channels.get(key);
@@ -211,44 +240,45 @@ async function handleSession(method, params) {
 			if (!key) throw new Error("params.key is required");
 			const workspace = String(params?.workspace ?? "");
 			if (!workspace) throw new Error("params.workspace is required");
-			// Replace any stale channel on the same key before creating the new runtime.
-			if (channels.has(key)) {
-				await stopChannel(key);
-			}
-			const controller = await createSessionController(
-				sdk,
-				{
-					cwd: workspace,
-					sessionDir: params?.sessionDir || undefined,
-					sessionFile: params?.sessionFile || undefined,
-					forkOf: params?.forkOf || undefined,
-					sessionName: params?.sessionName || undefined,
-					systemPrompt: params?.systemPrompt || undefined,
-					appendSystemPrompt: params?.appendSystemPrompt || undefined,
-					tools: params?.tools ?? null,
-					excludedTools: params?.excludedTools ?? [],
-					models: params?.models || undefined,
-					extensionPaths: params?.extensionPaths ?? [],
-					offlineMode: params?.offlineMode,
-				},
-				{
-					emitEvent: (ev) => transport.writeJson({ push: "pi_event", key, ev }),
-					emitStderr: (line) => transport.writeJson({ push: "pi_stderr", key, line }),
-					waitForBackpressure: () => transport.waitForBackpressure(),
-					onShutdownRequested: async () => {
-						if (channels.get(key) === controller) {
-							channels.delete(key);
-							await controller.dispose();
-							transport.writeJson({ push: "pi_exit", key, reason: "shutdown_requested" });
-						}
+			return serializeChannelOp(key, async () => {
+				if (channels.has(key)) {
+					await stopChannel(key);
+				}
+				const controller = await createSessionController(
+					sdk,
+					{
+						cwd: workspace,
+						sessionDir: params?.sessionDir || undefined,
+						sessionFile: params?.sessionFile || undefined,
+						forkOf: params?.forkOf || undefined,
+						sessionName: params?.sessionName || undefined,
+						systemPrompt: params?.systemPrompt || undefined,
+						appendSystemPrompt: params?.appendSystemPrompt || undefined,
+						tools: params?.tools ?? null,
+						excludedTools: params?.excludedTools ?? [],
+						models: params?.models || undefined,
+						extensionPaths: params?.extensionPaths ?? [],
+						offlineMode: params?.offlineMode,
 					},
-				},
-			);
-			channels.set(key, controller);
-			return {
-				started: true,
-				sessionFile: controller.sessionFile ?? null,
-			};
+					{
+						emitEvent: (ev) => transport.writeJson({ push: "pi_event", key, ev }),
+						emitStderr: (line) => transport.writeJson({ push: "pi_stderr", key, line }),
+						waitForBackpressure: () => transport.waitForBackpressure(),
+						onShutdownRequested: async () => {
+							if (channels.get(key) === controller) {
+								channels.delete(key);
+								await controller.dispose();
+								transport.writeJson({ push: "pi_exit", key, reason: "shutdown_requested" });
+							}
+						},
+					},
+				);
+				channels.set(key, controller);
+				return {
+					started: true,
+					sessionFile: controller.sessionFile ?? null,
+				};
+			});
 		}
 		case "session.send": {
 			const key = String(params?.key ?? "");
@@ -267,7 +297,7 @@ async function handleSession(method, params) {
 					: [];
 			let stopped = 0;
 			for (const key of keys) {
-				if (await stopChannel(key)) stopped += 1;
+				if (await serializeChannelOp(key, () => stopChannel(key))) stopped += 1;
 			}
 			return { stopped };
 		}
@@ -320,7 +350,11 @@ async function handle(method, params) {
 		case "session.parse": {
 			const path = String(params?.path ?? "");
 			if (!path) throw new Error("params.path is required");
-			const content = readFileSync(path, "utf8");
+			const st = await fsPromises.stat(path);
+			if (st.size > 64 * 1024 * 1024) {
+				throw new Error("session file exceeds 64 MiB parse limit");
+			}
+			const content = await fsPromises.readFile(path, "utf8");
 			const entries = pi.parseSessionEntries(content);
 			const header = entries.find((e) => e.type === "session") ?? null;
 			return {

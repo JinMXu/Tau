@@ -184,6 +184,7 @@ export function MessageScroller({
   const followingRef = useRef(followOutput);
   const programmaticScrollRef = useRef(false);
   const scrollTimerRef = useRef<number | undefined>(undefined);
+  const scrollCleanupRef = useRef<(() => void) | null>(null);
   const frameRef = useRef<number | undefined>(undefined);
   const railFrameRef = useRef<number | undefined>(undefined);
   const railIdRef = useRef(new WeakMap<HTMLElement, string>());
@@ -280,6 +281,17 @@ export function MessageScroller({
     );
     const userMessages = allMessages.filter((m) => m.dataset.from === "user");
     const railSources = userMessages.length >= 2 ? userMessages : allMessages;
+    // Precompute each node's following assistant message in a single O(M) reverse pass.
+    const nextAssistantByEl = new Map<HTMLElement, HTMLElement>();
+    let nextAssistant: HTMLElement | undefined;
+    for (let i = allMessages.length - 1; i >= 0; i--) {
+      const el = allMessages[i];
+      if (el.dataset.from === "user") {
+        if (nextAssistant) nextAssistantByEl.set(el, nextAssistant);
+      } else if (el.dataset.from === "assistant") {
+        nextAssistant = el;
+      }
+    }
     const targets = new Map<string, HTMLElement>();
     const nextItems = railSources.map((message, index) => {
       let id = railIdRef.current.get(message);
@@ -290,13 +302,8 @@ export function MessageScroller({
       }
       targets.set(id, message);
       const sender = message.dataset.from ?? "conversation";
-      const posInAll = allMessages.indexOf(message);
       const assistantResponse =
-        sender === "user" && posInAll >= 0
-          ? allMessages
-              .slice(posInAll + 1)
-              .find((candidate) => candidate.dataset.from === "assistant")
-          : undefined;
+        sender === "user" ? nextAssistantByEl.get(message) : undefined;
       const preview = getMessagePreview(
         message,
         tRef.current("preview"),
@@ -358,12 +365,26 @@ export function MessageScroller({
 
   const releaseAfterScroll = useCallback(
     (viewport: HTMLElement, behavior: ScrollBehavior) => {
-      if (scrollTimerRef.current) window.clearTimeout(scrollTimerRef.current);
+      scrollCleanupRef.current?.();
       const release = () => {
         programmaticScrollRef.current = false;
         viewport.removeEventListener("scrollend", release);
-        if (scrollTimerRef.current) window.clearTimeout(scrollTimerRef.current);
+        if (scrollTimerRef.current !== undefined) {
+          window.clearTimeout(scrollTimerRef.current);
+          scrollTimerRef.current = undefined;
+        }
+        if (scrollCleanupRef.current === cleanup) {
+          scrollCleanupRef.current = null;
+        }
       };
+      const cleanup = () => {
+        viewport.removeEventListener("scrollend", release);
+        if (scrollTimerRef.current !== undefined) {
+          window.clearTimeout(scrollTimerRef.current);
+          scrollTimerRef.current = undefined;
+        }
+      };
+      scrollCleanupRef.current = cleanup;
       if (behavior !== "smooth") {
         scrollTimerRef.current = window.setTimeout(release, 0);
         return;
@@ -374,6 +395,8 @@ export function MessageScroller({
     },
     [],
   );
+
+  useEffect(() => () => scrollCleanupRef.current?.(), []);
 
   const scrollToEnd = useCallback(
     (behavior: ScrollBehavior) => {

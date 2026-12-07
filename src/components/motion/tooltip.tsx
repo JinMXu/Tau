@@ -175,7 +175,7 @@ function TooltipRoot({
     if (!anchorRef) return;
     const element = anchorRef.current ?? null;
     if (element !== external) setExternal(element);
-  });
+  }, [anchorRef, external]);
 
   // Everything the event listeners read, current without re-binding them.
   const latest = useRef({ open, delay, closeDelay, disabled, empty, onOpenChange, controlled: false });

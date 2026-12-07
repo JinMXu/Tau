@@ -9,8 +9,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::auth::pi_agent_dir;
 use crate::pi;
+
+const MAX_SKILL_ENTRIES: usize = 512;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,21 +92,9 @@ fn package_cwd() -> Result<PathBuf, String> {
 	std::env::current_dir().map_err(|e| format!("failed to resolve cwd: {e}"))
 }
 
-/// Runs a blocking closure on the dedicated blocking thread pool so the UI
-/// thread is never frozen while the sidecar round-trip is in flight.
-async fn run_blocking<T, F>(f: F) -> Result<T, String>
-where
-	T: Send + 'static,
-	F: FnOnce() -> Result<T, String> + Send + 'static,
-{
-	tauri::async_runtime::spawn_blocking(f)
-		.await
-		.map_err(|e| format!("background task failed: {e}"))?
-}
-
 #[tauri::command]
 pub async fn pi_packages() -> Result<Vec<PiPackageEntry>, String> {
-	let result = run_blocking(|| {
+	let result = pi::run_blocking(|| {
 		let cwd = package_cwd()?;
 		crate::sidecar::package_list(&cwd)
 	})
@@ -122,7 +111,7 @@ pub async fn pi_package_install(source: String) -> Result<(), String> {
 	if source.is_empty() {
 		return Err("package source must not be empty".into());
 	}
-	run_blocking(move || {
+	pi::run_blocking(move || {
 		let cwd = package_cwd()?;
 		crate::sidecar::package_install(&cwd, &source, false)?;
 		Ok(())
@@ -136,7 +125,7 @@ pub async fn pi_package_remove(source: String) -> Result<(), String> {
 	if source.is_empty() {
 		return Err("package source must not be empty".into());
 	}
-	run_blocking(move || {
+	pi::run_blocking(move || {
 		let cwd = package_cwd()?;
 		if !crate::sidecar::package_remove(&cwd, &source, false)? {
 			return Err(format!("No matching package found for {source}"));
@@ -151,15 +140,18 @@ pub(super) fn scan_skill_dir(dir: &Path, location: &str, out: &mut Vec<PiSkillEn
 }
 
 fn scan_skill_dir_at(dir: &Path, location: &str, out: &mut Vec<PiSkillEntry>, depth: usize) {
-	// Depth cap + no symlink following (`file_type` doesn't traverse links)
-	// so a cycle inside an installed package can't recurse forever.
-	if depth > 6 {
+	// Depth + total entry budget and no symlink following (`file_type` doesn't
+	// traverse links) so cycles or huge package trees cannot stall the scan.
+	if depth > 6 || out.len() >= MAX_SKILL_ENTRIES {
 		return;
 	}
 	let Ok(entries) = fs::read_dir(dir) else {
 		return;
 	};
 	for entry in entries.flatten() {
+		if out.len() >= MAX_SKILL_ENTRIES {
+			break;
+		}
 		let path = entry.path();
 		let Ok(ft) = entry.file_type() else { continue };
 		if ft.is_dir() {
@@ -212,9 +204,9 @@ pub async fn pi_installed_skills(
 	packages: Vec<PiPackageEntry>,
 	workspace: Option<String>,
 ) -> Result<Vec<PiSkillEntry>, String> {
-	run_blocking(move || {
+	pi::run_blocking(move || {
 		let mut out: Vec<PiSkillEntry> = Vec::new();
-		let agent_dir = pi_agent_dir();
+		let agent_dir = pi::agent_dir();
 		scan_skill_dir(&agent_dir.join("skills"), "user", &mut out);
 		if let Some(home) = pi::home_dir() {
 			scan_skill_dir(&home.join(".agents").join("skills"), "user", &mut out);
@@ -258,7 +250,13 @@ pub async fn pi_move_session(
 	}
 	let canonical =
 		fs::canonicalize(&new_project).map_err(|e| format!("invalid target directory: {e}"))?;
-	run_blocking(move || {
+	if !canonical.is_dir() {
+		return Err(format!("not a directory: {new_project}"));
+	}
+	let clean_cwd = pi::strip_verbatim_prefix(&canonical)
+		.to_string_lossy()
+		.into_owned();
+	pi::run_blocking(move || {
 		let file = fs::File::open(&path).map_err(|e| format!("failed to read session: {e}"))?;
 		let mut reader = BufReader::new(file);
 		let tmp = path.with_extension(format!("jsonl.{}.tmp", pi::unique_suffix()));
@@ -287,7 +285,13 @@ pub async fn pi_move_session(
 						let m = sink
 							.read_until(b'\n', &mut buf)
 							.map_err(|e| format!("failed to read session: {e}"))?;
-						if m == 0 || buf.last() == Some(&b'\n') {
+						if m == 0 {
+							break;
+						}
+						writer
+							.write_all(&buf)
+							.map_err(|e| format!("failed to write session: {e}"))?;
+						if buf.last() == Some(&b'\n') {
 							break;
 						}
 					}
@@ -303,8 +307,7 @@ pub async fn pi_move_session(
 				match serde_json::from_slice::<serde_json::Value>(line) {
 					Ok(mut v) => {
 						if v.get("type").and_then(|x| x.as_str()) == Some("session") {
-							v["cwd"] =
-								serde_json::Value::String(canonical.to_string_lossy().into_owned());
+							v["cwd"] = serde_json::Value::String(clean_cwd.clone());
 							changed = true;
 						}
 						writer
@@ -331,7 +334,10 @@ pub async fn pi_move_session(
 			writer
 				.flush()
 				.map_err(|e| format!("failed to write session: {e}"))?;
-			fs::rename(&tmp, path).map_err(|e| format!("failed to persist session: {e}"))?;
+			// Drop both handles before rename: Windows refuses to overwrite an open file.
+			drop(writer);
+			drop(reader);
+			fs::rename(&tmp, &path).map_err(|e| format!("failed to persist session: {e}"))?;
 			Ok(())
 		})();
 		if write_result.is_err() {

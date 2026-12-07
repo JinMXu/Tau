@@ -139,7 +139,8 @@ export class SessionHostClient {
 	constructor(child, dirs) {
 		this.child = child;
 		this.dirs = dirs;
-		this._decoder = new StringDecoder("utf8");
+		this._stdoutDecoder = new StringDecoder("utf8");
+		this._stderrDecoder = new StringDecoder("utf8");
 		this._buffer = "";
 		this._pending = new Map();
 		this._responses = new Map();
@@ -159,7 +160,7 @@ export class SessionHostClient {
 			this._stdoutEnded = true;
 		});
 		child.stderr.on("data", (chunk) => {
-			this._stderrTail = `${this._stderrTail}${this._decoder.write(chunk)}`.slice(
+			this._stderrTail = `${this._stderrTail}${this._stderrDecoder.write(chunk)}`.slice(
 				-STDERR_TAIL_CHARS,
 			);
 		});
@@ -366,7 +367,7 @@ export class SessionHostClient {
 	}
 
 	_onStdout(chunk) {
-		this._buffer += this._decoder.write(chunk);
+		this._buffer += this._stdoutDecoder.write(chunk);
 		while (true) {
 			const newline = this._buffer.indexOf("\n");
 			if (newline === -1) return;

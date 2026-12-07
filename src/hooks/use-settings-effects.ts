@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { llamaSetKey, send } from "../pi";
 import { isMac } from "../platform";
@@ -81,11 +81,37 @@ export function useSettingsEffects({
 		settings.chatFontFamily,
 	]);
 
-	// Debounced persistence so editing prompt text doesn't serialize on every keystroke.
+	// Debounced persistence so editing prompt text doesn't serialize on every keystroke,
+	// with a synchronous flush on window close/unmount so recent changes aren't lost.
+	const latestSettingsRef = useRef(settings);
+	latestSettingsRef.current = settings;
+	const dirtySettingsRef = useRef(false);
+	const didSettingsMountRef = useRef(false);
 	useEffect(() => {
-		const id = window.setTimeout(() => saveSettings(settings), 250);
+		if (!didSettingsMountRef.current) {
+			didSettingsMountRef.current = true;
+			return;
+		}
+		dirtySettingsRef.current = true;
+		const id = window.setTimeout(() => {
+			dirtySettingsRef.current = false;
+			saveSettings(latestSettingsRef.current);
+		}, 250);
 		return () => window.clearTimeout(id);
 	}, [settings]);
+	useEffect(() => {
+		const flush = () => {
+			if (dirtySettingsRef.current) {
+				dirtySettingsRef.current = false;
+				saveSettings(latestSettingsRef.current);
+			}
+		};
+		window.addEventListener("beforeunload", flush);
+		return () => {
+			window.removeEventListener("beforeunload", flush);
+			flush();
+		};
+	}, []);
 
 	// One-time migration: move legacy llamaApiKey out of localStorage to backend store.
 	useEffect(() => {
@@ -105,8 +131,13 @@ export function useSettingsEffects({
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- migration runs once on mount
 	}, []);
 
-	// Sync default send mode setting to the live composer toggle.
+	// Sync default send mode setting to the live composer toggle only when it changes.
+	const didSendModeMountRef = useRef(false);
 	useEffect(() => {
+		if (!didSendModeMountRef.current) {
+			didSendModeMountRef.current = true;
+			return;
+		}
 		setSendDuringRun(settings.sendDuringRunMode === "queue" ? "followUp" : "steer");
 	}, [settings.sendDuringRunMode, setSendDuringRun]);
 

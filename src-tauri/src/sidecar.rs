@@ -18,19 +18,20 @@
 //!   push      {"push":"pi_event"|"pi_stderr"|"pi_exit","key":"...","ev"|"line"|"reason":...}
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::Value;
 use tauri::{Emitter, Manager};
 
 use crate::pi::{
-	no_console_window, slim_event_payload, vendored_layout, vendored_runtime_dirs, MAX_EVENT_LINE,
+	kill_process_tree, no_console_window, slim_event_payload, vendored_layout,
+	vendored_runtime_dirs, MAX_EVENT_LINE,
 };
 use crate::pi_session::LimitedLines;
 
@@ -48,7 +49,7 @@ const SESSION_START_TIMEOUT: Duration = Duration::from_secs(60);
 const PACKAGE_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, String>>>;
-type DaemonExitHook = Box<dyn Fn(Vec<String>) + Send + Sync>;
+type DaemonExitHook = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 
 /// Where pushes for one daemon channel go: the window that started the
 /// session (existing behaviour), or a headless sink (automation runs) that
@@ -79,7 +80,7 @@ pub(crate) enum DaemonPush {
 
 struct Conn {
 	child: Child,
-	stdin: ChildStdin,
+	stdin: Arc<Mutex<ChildStdin>>,
 	pending: Arc<Mutex<PendingMap>>,
 	next_id: AtomicU64,
 	/// Set by the reader thread once stdout closes (daemon exited).
@@ -89,6 +90,15 @@ struct Conn {
 static CONN: Mutex<Option<Conn>> = Mutex::new(None);
 static ROUTES: Mutex<Option<HashMap<String, DaemonRoute>>> = Mutex::new(None);
 static EXIT_HOOK: Mutex<Option<DaemonExitHook>> = Mutex::new(None);
+static PUSH_TX: LazyLock<mpsc::SyncSender<(Value, usize)>> = LazyLock::new(|| {
+	let (tx, rx) = mpsc::sync_channel::<(Value, usize)>(512);
+	std::thread::spawn(move || {
+		while let Ok((msg, line_len)) = rx.recv() {
+			handle_push_frame(&msg, line_len);
+		}
+	});
+	tx
+});
 
 /// Lock that survives a poisoned mutex (a panicking reader thread must not
 /// take the whole sidecar module down with it).
@@ -121,14 +131,15 @@ fn drain_routes() -> Vec<(String, DaemonRoute)> {
 /// unexpectedly (either an individual `pi_exit` push or a full daemon crash)
 /// so `PiState` can clear their session-file occupancy immediately.
 pub(crate) fn set_daemon_exit_hook(hook: impl Fn(Vec<String>) + Send + Sync + 'static) {
-	*lock(&EXIT_HOOK) = Some(Box::new(hook));
+	*lock(&EXIT_HOOK) = Some(Arc::new(hook));
 }
 
 fn notify_exit_hook(keys: Vec<String>) {
 	if keys.is_empty() {
 		return;
 	}
-	if let Some(hook) = lock(&EXIT_HOOK).as_ref() {
+	let hook = lock(&EXIT_HOOK).clone();
+	if let Some(hook) = hook {
 		hook(keys);
 	}
 }
@@ -276,7 +287,7 @@ fn spawn_conn() -> Result<Conn, String> {
 	let stderr = child.stderr.take();
 	let conn = Conn {
 		child,
-		stdin,
+		stdin: Arc::new(Mutex::new(stdin)),
 		pending: Arc::new(Mutex::new(HashMap::new())),
 		next_id: AtomicU64::new(1),
 		dead: Arc::new(Mutex::new(None)),
@@ -289,7 +300,7 @@ fn spawn_conn() -> Result<Conn, String> {
 		let stderr_tail_reader = Arc::clone(&stderr_tail);
 		std::thread::spawn(move || {
 			let reader = BufReader::new(stderr);
-			for line in reader.lines() {
+			for line in LimitedLines::new(reader, MAX_EVENT_LINE) {
 				let Ok(line) = line else { break };
 				if !line.trim().is_empty() {
 					let mut buf = lock(&stderr_tail_reader);
@@ -305,6 +316,7 @@ fn spawn_conn() -> Result<Conn, String> {
 	let pending = conn.pending.clone();
 	let dead = conn.dead.clone();
 	let stderr_tail_stdout = Arc::clone(&stderr_tail);
+	let push_tx = PUSH_TX.clone();
 	std::thread::spawn(move || {
 		let reader = BufReader::new(stdout);
 		for line in LimitedLines::new(reader, MAX_EVENT_LINE) {
@@ -317,7 +329,11 @@ fn spawn_conn() -> Result<Conn, String> {
 				continue;
 			};
 			if msg.get("push").is_some() {
-				handle_push_frame(&msg, line_len);
+				// Dispatch on a dedicated worker thread so slow webview emit_to
+				// or headless sinks never stall RPC replies on the reader thread.
+				if push_tx.try_send((msg.clone(), line_len)).is_err() {
+					let _ = push_tx.send((msg, line_len));
+				}
 				continue;
 			}
 			let Some(id) = msg.get("id").and_then(|v| v.as_u64()) else {
@@ -385,87 +401,74 @@ fn spawn_conn() -> Result<Conn, String> {
 	Ok(conn)
 }
 
-fn kill_child_tree(child: &mut Child) {
-	#[cfg(windows)]
-	{
-		use crate::pi::CREATE_NO_WINDOW_KILL;
-		use std::os::windows::process::CommandExt;
-		let mut taskkill = Command::new(
-			std::env::var_os("SystemRoot")
-				.map(PathBuf::from)
-				.unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-				.join("System32")
-				.join("taskkill.exe"),
-		);
-		let _ = taskkill
-			.args(["/PID", &child.id().to_string(), "/T", "/F"])
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.creation_flags(CREATE_NO_WINDOW_KILL)
-			.status();
-	}
-	#[cfg(unix)]
-	unsafe {
-		let _ = libc::kill(-(child.id() as i32), libc::SIGKILL);
-	}
-	let _ = child.kill();
-	let _ = child.wait();
-}
-
-/// One JSONL round-trip. Respawns the daemon transparently on first use or
-/// after a crash.
-fn call(method: &str, params: Value) -> Result<Value, String> {
-	call_with_timeout(method, params, CALL_TIMEOUT)
-}
-
 fn call_with_timeout(method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-	let mut guard = lock(&CONN);
-	let needs_spawn = match guard.as_mut() {
-		Some(conn) => {
-			let dead = lock(&conn.dead).is_some();
-			if dead {
-				kill_child_tree(&mut conn.child);
+	let mut dead_child: Option<Child> = None;
+	let (id, stdin, pending, dead_flag, rx) = {
+		let mut guard = lock(&CONN);
+		let needs_spawn = match guard.as_ref() {
+			Some(conn) => lock(&conn.dead).is_some(),
+			None => true,
+		};
+		if needs_spawn {
+			if let Some(old) = guard.take() {
+				dead_child = Some(old.child);
 			}
-			dead
 		}
-		None => true,
+		if guard.is_none() {
+			// Kill dead process outside CONN lock if any, before spawning fresh.
+			if let Some(mut child) = dead_child.take() {
+				drop(guard);
+				kill_process_tree(&mut child);
+				guard = lock(&CONN);
+			}
+			if guard.is_none() {
+				*guard = Some(spawn_conn()?);
+			}
+		}
+		let conn = guard.as_ref().expect("conn present");
+		let id = conn.next_id.fetch_add(1, Ordering::SeqCst);
+		let (tx, rx) = mpsc::sync_channel(1);
+		lock(&conn.pending).insert(id, tx);
+		(
+			id,
+			Arc::clone(&conn.stdin),
+			Arc::clone(&conn.pending),
+			Arc::clone(&conn.dead),
+			rx,
+		)
 	};
-	if needs_spawn {
-		*guard = Some(spawn_conn()?);
+	if let Some(mut child) = dead_child {
+		kill_process_tree(&mut child);
 	}
-	let conn = guard.as_mut().expect("just spawned");
-	let id = conn.next_id.fetch_add(1, Ordering::SeqCst);
-	let (tx, rx) = mpsc::sync_channel(1);
-	lock(&conn.pending).insert(id, tx);
 	let line = serde_json::json!({ "id": id, "method": method, "params": params }).to_string();
-	let write_result = (|| -> std::io::Result<()> {
-		writeln!(conn.stdin, "{line}")?;
-		conn.stdin.flush()
-	})()
+	let write_result = {
+		let mut stdin_guard = lock(&stdin);
+		(|| -> std::io::Result<()> {
+			writeln!(stdin_guard, "{line}")?;
+			stdin_guard.flush()
+		})()
+	}
 	.map_err(|e| {
-		lock(&conn.pending).remove(&id);
+		lock(&pending).remove(&id);
 		format!("sidecar write failed: {e}")
 	});
 	if let Err(e) = write_result {
-		// Mark dead so the next call respawns a fresh process.
-		*lock(&conn.dead) = Some(e.clone());
+		*lock(&dead_flag) = Some(e.clone());
 		return Err(e);
 	}
-	// Drop the connection lock while waiting so concurrent callers can queue
-	// their own requests instead of serializing behind this one.
-	drop(guard);
 	match rx.recv_timeout(timeout) {
 		Ok(reply) => reply,
 		Err(_) => {
-			// Timeout: clean up only our own pending entry — the reader may
-			// still deliver a late reply for it.
-			if let Some(conn) = lock(&CONN).as_ref() {
-				lock(&conn.pending).remove(&id);
-			}
+			// Clean up from THIS connection's pending map only — never re-lock
+			// CONN and accidentally delete an id on a respawned daemon.
+			lock(&pending).remove(&id);
 			Err("sidecar call timed out".to_string())
 		}
 	}
+}
+
+fn call(method: &str, params: Value) -> Result<Value, String> {
+	call_with_timeout(method, params, CALL_TIMEOUT)
 }
 
 /// Start a multiplexed pi AgentSession channel inside the warm Agent Daemon.
@@ -643,7 +646,7 @@ pub(crate) fn shutdown() {
 	let _ = drain_routes();
 	if let Some(mut conn) = lock(&CONN).take() {
 		drop(conn.stdin);
-		kill_child_tree(&mut conn.child);
+		kill_process_tree(&mut conn.child);
 	}
 }
 

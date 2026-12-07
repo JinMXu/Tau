@@ -307,3 +307,33 @@ textarea {
 	display: none;
 }
 
+@keyframes beui-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.beui-spin {
+	animation: beui-spin 1s linear infinite;
+	will-change: transform;
+}
+
+@keyframes beui-text-shimmer {
+	from {
+		background-position: 200% 0;
+	}
+	to {
+		background-position: -200% 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.beui-spin,
+	.beui-text-shimmer {
+		animation: none !important;
+	}
+}
+

@@ -66,6 +66,7 @@ export function AISidebar({
   defaultExpandedIds = [],
   renderIcon,
   renderMeta,
+  renderQuickAction,
   renderMenu,
   animateLayout = true,
   ariaLabel,
@@ -526,6 +527,7 @@ export function AISidebar({
               }}
               renderIcon={renderIcon}
               renderMeta={renderMeta}
+              renderQuickAction={renderQuickAction}
               renderMenu={renderMenu}
               rowClassName={rowClassName}
               menuClassName={menuClassName}

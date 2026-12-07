@@ -17,7 +17,7 @@
    candidates in class strings it didn't associate with the module graph
    (group-data variants in Sidebar.tsx) even though the CLI build picked them
    up. "../" is the project root relative to this file (src + index.html). */
-@source "../";
+@source "./";
 @source "../index.html";
 
 @import "tailwindcss/theme.css" layer(theme);

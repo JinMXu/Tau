@@ -7,12 +7,9 @@ import { CenterMorphModal, CenterMorphModalContent } from "./motion/center-morph
 /**
  * Shared dialog shell for every overlay in the app.
  *
- * The surface and its animation come from beui's CenterMorphModal: the panel
- * unfolds from its center via a clip-path while the backdrop fades. The
- * `.extension-dialog` class (plus any per-dialog `className`) keeps owning the
- * visual contract — width, background, border, padding — with one exception:
- * the corner radius now reads at beui's 30px because the unfolding clip-path
- * itself is cut at that radius.
+ * Renders the dialog surface and backdrop through CenterMorphModalContent
+ * without slow clip-path/fade transitions, while `.extension-dialog` (plus any
+ * per-dialog `className`) owns the visual contract — width, padding, and content.
  *
  * Two pieces of behaviour deliberately stay here instead of delegating:
  * - Escape is handled on `document` with `stopPropagation`, so dismissing a

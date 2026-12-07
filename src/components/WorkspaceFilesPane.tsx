@@ -232,11 +232,14 @@ export const WorkspaceFilesPane = memo(function WorkspaceFilesPane({
 	const [pathCopied, setPathCopied] = useState(false);
 	const copyTimerRef = useRef<number | null>(null);
 
+	const loadSeqRef = useRef(0);
 	const loadFiles = useCallback(async (dir: string) => {
+		const seq = ++loadSeqRef.current;
 		setLoadingList(true);
 		setListError(null);
 		try {
 			const list = await projectFiles(dir);
+			if (seq !== loadSeqRef.current) return;
 			setEntries(list);
 			// Auto-expand top-level folders when the repo root is small.
 			const topDirs = list.filter((p) => p.endsWith("/") && p.indexOf("/") === p.length - 1);
@@ -244,10 +247,13 @@ export const WorkspaceFilesPane = memo(function WorkspaceFilesPane({
 				setExpandedDirs(topDirs.map((d) => d.slice(0, -1)));
 			}
 		} catch (e) {
+			if (seq !== loadSeqRef.current) return;
 			setEntries([]);
 			setListError(String(e));
 		} finally {
-			setLoadingList(false);
+			if (seq === loadSeqRef.current) {
+				setLoadingList(false);
+			}
 		}
 	}, []);
 

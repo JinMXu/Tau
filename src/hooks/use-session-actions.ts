@@ -29,6 +29,8 @@ export interface SessionActionsDeps {
 	archived: PiArchivedSession[];
 	/** Session currently displayed (a ref — read at call time, not at render). */
 	sessionPathRef: RefObject<string | null>;
+	/** Stop any background channels currently holding one of the given paths. */
+	stopChannelsForPaths?: (paths: string[]) => Promise<void>;
 	disconnect: () => Promise<void>;
 	connect: (opts?: { sessionFile?: string | null; workspace?: string | null }) => Promise<boolean>;
 	refreshSessions: () => Promise<PiSessionInfo[]>;
@@ -65,6 +67,7 @@ export function useSessionActions(deps: SessionActionsDeps) {
 		sessions,
 		archived,
 		sessionPathRef,
+		stopChannelsForPaths,
 		disconnect,
 		connect,
 		refreshSessions,
@@ -135,6 +138,8 @@ export function useSessionActions(deps: SessionActionsDeps) {
 							sessionPathRef.current != null && sameSessionPath(sessionPathRef.current, path);
 						if (wasCurrent) {
 							await disconnect();
+						} else if (stopChannelsForPaths) {
+							await stopChannelsForPaths([path]);
 						}
 						await archiveSessionCmd(path);
 						if (wasCurrent) {
@@ -149,7 +154,18 @@ export function useSessionActions(deps: SessionActionsDeps) {
 				},
 			});
 		},
-		[t, sessionPathRef, confirm, disconnect, clearTranscript, refreshSessions, reconnectFresh, toast, setError],
+		[
+			t,
+			sessionPathRef,
+			stopChannelsForPaths,
+			confirm,
+			disconnect,
+			clearTranscript,
+			refreshSessions,
+			reconnectFresh,
+			toast,
+			setError,
+		],
 	);
 
 	const deleteCurrent = useCallback(() => {
@@ -230,8 +246,10 @@ export function useSessionActions(deps: SessionActionsDeps) {
 	const handlePurgeProject = useCallback(
 		(project: string | null) => {
 			const targets = archived.filter((a) =>
-			project === null ? a.project === null || a.noProject : a.project === project,
-		);
+				project === null
+					? a.project === null || a.noProject
+					: a.project != null && sameSessionPath(a.project, project),
+			);
 			if (targets.length === 0) return;
 			const name = project ? projectLabel(t, project) : t.settings.noProject;
 			confirm({
@@ -267,6 +285,8 @@ export function useSessionActions(deps: SessionActionsDeps) {
 				// concurrently would corrupt it — stop the session first.
 				if (wasCurrent) {
 					await disconnect();
+				} else if (stopChannelsForPaths) {
+					await stopChannelsForPaths([path]);
 				}
 				await piMoveSession(path, dir);
 				await refreshSessions();
@@ -284,7 +304,17 @@ export function useSessionActions(deps: SessionActionsDeps) {
 				return false;
 			}
 		},
-		[refreshSessions, toast, t, disconnect, connect, sessionPathRef, clearTranscript, setError],
+		[
+			refreshSessions,
+			toast,
+			t,
+			disconnect,
+			connect,
+			sessionPathRef,
+			stopChannelsForPaths,
+			clearTranscript,
+			setError,
+		],
 	);
 
 	const handleCompactImages = useCallback(() => {
@@ -353,7 +383,9 @@ export function useSessionActions(deps: SessionActionsDeps) {
 
 	const handleDeleteProject = useCallback(
 		(path: string) => {
-			const projectSessions = sessions.filter((s) => s.project === path);
+			const projectSessions = sessions.filter(
+				(s) => s.project != null && sameSessionPath(s.project, path),
+			);
 			const isActiveWorkspace = workspace != null && sameSessionPath(workspace, path);
 			if (projectSessions.length === 0 && !isActiveWorkspace) return;
 			confirm({
@@ -366,6 +398,9 @@ export function useSessionActions(deps: SessionActionsDeps) {
 						current != null && projectSessions.some((s) => sameSessionPath(s.path, current));
 					if (includesCurrent || isActiveWorkspace) {
 						await disconnect();
+					}
+					if (stopChannelsForPaths && projectSessions.length > 0) {
+						await stopChannelsForPaths(projectSessions.map((s) => s.path));
 					}
 					for (const s of projectSessions) {
 						try {
@@ -392,6 +427,7 @@ export function useSessionActions(deps: SessionActionsDeps) {
 			workspace,
 			t,
 			sessionPathRef,
+			stopChannelsForPaths,
 			confirm,
 			disconnect,
 			clearTranscript,

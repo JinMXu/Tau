@@ -71,27 +71,11 @@ pub fn random_session_id() -> String {
 	)
 }
 
-/// UTC ISO-8601（无 chrono：civil-from-days）
+/// UTC ISO-8601 via chrono.
 pub fn iso_utc_now() -> String {
-	let secs = std::time::SystemTime::now()
-		.duration_since(std::time::UNIX_EPOCH)
-		.map(|d| d.as_secs())
-		.unwrap_or(0);
-	let days = (secs / 86_400) as i64;
-	let rem = secs % 86_400;
-	let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-	// Howard Hinnant 的 civil_from_days
-	let z = days + 719_468;
-	let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-	let doe = z - era * 146_097;
-	let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-	let y = yoe + era * 400;
-	let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-	let mp = (5 * doy + 2) / 153;
-	let d = doy - (153 * mp + 2) / 5 + 1;
-	let month = if mp < 10 { mp + 3 } else { mp - 9 };
-	let year = if month <= 2 { y + 1 } else { y };
-	format!("{year:04}-{month:02}-{d:02}T{h:02}:{m:02}:{s:02}.000Z")
+	chrono::Utc::now()
+		.format("%Y-%m-%dT%H:%M:%S.000Z")
+		.to_string()
 }
 
 pub fn fork_session_at(src: &Path, entry_id: Option<&str>) -> Result<PiForkResult, String> {
@@ -418,7 +402,13 @@ pub fn compact_session_images_inner(p: &Path) -> Result<serde_json::Value, Strin
 					let m = sink
 						.read_until(b'\n', &mut buf)
 						.map_err(|e| format!("failed to read session: {e}"))?;
-					if m == 0 || buf.last() == Some(&b'\n') {
+					if m == 0 {
+						break;
+					}
+					writer
+						.write_all(&buf)
+						.map_err(|e| format!("failed to write session: {e}"))?;
+					if buf.last() == Some(&b'\n') {
 						break;
 					}
 				}
@@ -672,12 +662,15 @@ pub async fn pi_share_session(session_path: String) -> Result<String, String> {
 		// 2. Export to a temp HTML file via the SDK sidecar (owner-only on
 		// Unix: the export carries the whole session, secrets included).
 		let tmp = std::env::temp_dir().join(format!("tau-share-{}.html", unique_suffix()));
-		let _ = std::fs::remove_file(&tmp);
-		let export = crate::sidecar::export_html(&path, &tmp);
-		if let Err(e) = export {
-			let _ = std::fs::remove_file(&tmp);
-			return Err(format!("export failed: {e}"));
+		struct TempFileGuard(PathBuf);
+		impl Drop for TempFileGuard {
+			fn drop(&mut self) {
+				let _ = std::fs::remove_file(&self.0);
+			}
 		}
+		let _ = std::fs::remove_file(&tmp);
+		let _tmp_guard = TempFileGuard(tmp.clone());
+		crate::sidecar::export_html(&path, &tmp).map_err(|e| format!("export failed: {e}"))?;
 		// The comment above promised owner-only, but the file is written by the
 		// sidecar's Node process under the default umask — on a shared machine
 		// that leaves a world-readable copy of the whole session in /tmp.
@@ -698,7 +691,7 @@ pub async fn pi_share_session(session_path: String) -> Result<String, String> {
 		)
 		.output()
 		.map_err(|e| format!("failed to run gh gist create: {e}"))?;
-		let _ = std::fs::remove_file(&tmp);
+		drop(_tmp_guard);
 		if !gist.status.success() {
 			return Err(format!(
 				"gist creation failed: {}",
@@ -766,25 +759,27 @@ pub fn build_tree_node_iter(
 		if frames > max_frames {
 			break;
 		}
-		let kids = children.get(&frame.id).cloned().unwrap_or_default();
-		let count = kids.len();
+		let kids = children.get(&frame.id);
+		let count = kids.map(|k| k.len()).unwrap_or(0);
 		if frame.idx < count && frame.depth < MAX_TREE_DEPTH {
+			let child_id = kids.unwrap()[frame.idx].clone();
 			stack.push(Frame {
-				id: frame.id.clone(),
+				id: frame.id,
 				map: frame.map,
 				idx: frame.idx + 1,
 				depth: frame.depth,
 			});
 			stack.push(Frame {
-				id: kids[frame.idx].clone(),
+				id: child_id,
 				map: serde_json::Map::new(),
 				idx: 0,
 				depth: frame.depth + 1,
 			});
 		} else {
 			let mut map = frame.map;
-			let mut child_nodes = Vec::with_capacity(count);
-			for _ in 0..count {
+			let built_count = frame.idx;
+			let mut child_nodes = Vec::with_capacity(built_count);
+			for _ in 0..built_count {
 				if let Some(k) = completed.pop() {
 					child_nodes.push(k);
 				}
@@ -866,21 +861,25 @@ pub async fn pi_read_tree(path: String) -> Result<serde_json::Value, String> {
 /// thinking blocks, image data and usage records. Text content is kept as a
 /// short preview so node labels still make sense.
 pub fn slim_tree_node(root: &Value) -> Value {
-	// Iterative post-order DFS with an explicit stack. Sessions are linear
-	// chains thousands of entries deep; recursion would overflow the 2 MB
-	// worker stack (observed: STATUS_STACK_OVERFLOW on a 1000-level session).
-	let mut stack: Vec<(&Value, serde_json::Map<String, Value>, usize)> =
-		vec![(root, serde_json::Map::new(), 0)];
+	// Iterative post-order DFS with an explicit stack + depth cap so deep
+	// trees never blow the stack during serialization/drop.
+	let mut stack: Vec<(&Value, serde_json::Map<String, Value>, usize, usize)> =
+		vec![(root, serde_json::Map::new(), 0, 0)];
 	let mut completed: Vec<Value> = Vec::new();
-	while let Some((node, mut map, idx)) = stack.pop() {
+	while let Some((node, mut map, idx, depth)) = stack.pop() {
 		let children = node.get("children").and_then(|x| x.as_array());
 		let count = children.map(|c| c.len()).unwrap_or(0);
-		if idx < count {
-			stack.push((node, map, idx + 1));
-			stack.push((&children.unwrap()[idx], serde_json::Map::new(), 0));
+		if idx < count && depth < MAX_TREE_DEPTH {
+			stack.push((node, map, idx + 1, depth));
+			stack.push((
+				&children.unwrap()[idx],
+				serde_json::Map::new(),
+				0,
+				depth + 1,
+			));
 		} else {
-			let mut kids = Vec::with_capacity(count);
-			for _ in 0..count {
+			let mut kids = Vec::with_capacity(idx);
+			for _ in 0..idx {
 				if let Some(k) = completed.pop() {
 					kids.push(k);
 				}
@@ -1004,16 +1003,57 @@ pub fn slim_get_tree_payload(payload: &Value) -> Value {
 pub fn collect_usage(dir: &Path, out: &mut Vec<PiUsageEntry>) -> usize {
 	let mut files = Vec::new();
 	session_files(dir, &mut files, 0);
-	let entries = par_map(files, usage_from_file);
+	let disk_usage = super::session_index::load_usage(dir);
+	let dirty = std::sync::atomic::AtomicBool::new(false);
+	let entries = par_map(
+		files,
+		|path| -> Result<_, crate::pi_session::SessionError> {
+			let meta = std::fs::metadata(path).ok();
+			let mtime_ms = meta
+				.as_ref()
+				.and_then(|m| m.modified().ok())
+				.map(super::util::unix_ms)
+				.unwrap_or(0);
+			let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+			let key = path.to_string_lossy().into_owned();
+			if let Some(hit) = disk_usage
+				.get(&key)
+				.filter(|h| h.size == size && h.mtime_ms == mtime_ms)
+			{
+				Ok((key, mtime_ms, size, hit.entries.clone()))
+			} else {
+				let parsed = usage_from_file(path)?;
+				dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+				Ok((key, mtime_ms, size, parsed))
+			}
+		},
+	);
+	let mut next_disk = HashMap::with_capacity(entries.len());
 	let mut skipped = 0;
 	for entry in entries {
 		match entry {
-			Ok(e) => out.extend(e),
+			Ok((key, mtime_ms, size, list)) => {
+				next_disk.insert(
+					key,
+					super::session_index::CachedUsage {
+						mtime_ms,
+						size,
+						entries: list.clone(),
+					},
+				);
+				out.extend(list);
+			}
 			Err(e) => {
 				skipped += 1;
 				eprintln!("pi-gui: usage scan skipped a session file: {e}");
 			}
 		}
+	}
+	if dirty.load(std::sync::atomic::Ordering::Relaxed)
+		|| disk_usage.len() != next_disk.len()
+		|| disk_usage.keys().any(|k| !next_disk.contains_key(k))
+	{
+		super::session_index::save_usage(dir, next_disk);
 	}
 	skipped
 }

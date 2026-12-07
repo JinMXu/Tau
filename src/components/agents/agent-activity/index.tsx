@@ -181,7 +181,10 @@ export function AgentActivity({
     const node = contentRef.current;
     if (!node) return;
 
-    const measure = () => setContentHeight(node.offsetHeight);
+    const measure = () => {
+      const h = node.offsetHeight;
+      setContentHeight((prev) => (prev === h ? prev : h));
+    };
     measure();
 
     if (typeof ResizeObserver === "undefined") return;

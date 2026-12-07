@@ -12,116 +12,46 @@ import {
 } from "react";
 import {
 	ArrowUp,
-	Ban,
 	ExternalLink,
 	FileCode2,
-	FolderPlus,
-	Network,
 	Paperclip,
 	Plus,
 	Square,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Attachment, SendBehavior } from "../chat-types";
-import { formatBytes } from "../format";
 import type { MessageCatalog } from "../i18n";
 import type { GitBranchState, PiCommand } from "../pi";
 import { externalEdit, projectFiles } from "../pi";
-import { ClipResizeFrame } from "./agents/clip-resize-frame";
 import { Button } from "./motion/button";
 import { PermissionModePicker } from "./PermissionModePicker";
 import type { PermissionMode } from "../stores/chat-store";
 import { isNoProjectPath } from "../lib/no-project";
-import { useProjectLabeler } from "../stores/project-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "./motion/dropdown-menu";
-import { MENU_ITEM_CLASS, MenuItemHighlight } from "./motion/menu/menu-item-highlight";
-import {
-	MorphPopover,
-	MorphPopoverContent,
-	MorphPopoverTrigger,
-} from "./motion/popover-morph";
 import { Tabs, TabsList, TabsTrigger } from "./motion/tabs";
 import { Tooltip } from "./motion/tooltip";
 import { EASE_OUT, SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
-import {
-	CheckIcon,
-	ChevronDownIcon,
-	EditIcon,
-	FileIcon,
-	FolderIcon,
-	FolderOpenIcon,
-	GripVerticalIcon,
-	PaperclipIcon,
-	PlusIcon,
-	SearchIcon,
-	SendIcon,
-	TrashIcon,
-	XIcon,
-	BoltIcon,
-	BranchIcon,
-} from "../icons";
+import { BoltIcon } from "../icons";
 import type { QueuedChatMessage, SessionStats } from "../chat-types";
 import { ContextUsagePopover } from "./ContextUsagePopover";
 import { GitGraphDialog } from "./GitGraphDialog";
 import { ModelPicker, type ModelEntry } from "./ModelPicker";
+import { AutocompletePopovers } from "./composer/AutocompletePopovers";
+import { ContextChips } from "./composer/ContextChips";
+import { QueueBar } from "./composer/QueueBar";
+import {
+	AttachmentChip,
+	MAX_ATTACHMENT_BYTES,
+	MAX_TEXT_ATTACHMENT_BYTES,
+	readFileAsDataUrl,
+} from "./composer/composer-utils";
 export type { ModelEntry };
-
-const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
-const MAX_TEXT_ATTACHMENT_BYTES = 300 * 1024;
-const LIST_IN = { duration: 0.18, ease: EASE_OUT } as const;
-const LIST_OUT = { duration: 0.12, ease: EASE_OUT } as const;
-
-// Tailwind's extractor skips candidates inside a template-literal's `${…}`
-// expression, so conditional queue-row button classes live in plain string
-// constants — written inline in the JSX template they'd never be generated.
-// Tailwind's extractor skips candidates inside a template-literal's `${…}`
-// expression, so the editing-state class lives in beui.css's utilities layer
-// (hand-written, always available) and only the static size/radius class is
-// referenced here.
-const QUEUE_ACT_CLS = "size-[22px] rounded-[var(--r-sm)]";
-const QUEUE_ACT_EDITING_CLS = "queue-act-editing";
-
-function readFileAsDataUrl(file: File): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(String(reader.result));
-		reader.onerror = () => reject(reader.error);
-		reader.readAsDataURL(file);
-	});
-}
-
-function AttachmentChip({
-	attachment,
-	onRemove,
-}: {
-	attachment: Attachment;
-	onRemove: () => void;
-}) {
-	return (
-		<div className="attachment-chip">
-			{attachment.kind === "image" && attachment.dataUrl ? (
-				<img className="attachment-thumb" src={attachment.dataUrl} alt="" />
-			) : (
-				<span className="attachment-file-icon">
-					<PaperclipIcon size={12} />
-				</span>
-			)}
-			<span className="attachment-name" title={attachment.path ?? attachment.name}>
-				{attachment.name}
-			</span>
-			<span className="attachment-size">{formatBytes(attachment.size)}</span>
-			<button className="icon-btn attachment-remove" onClick={onRemove}>
-				<XIcon size={12} />
-			</button>
-		</div>
-	);
-}
 
 /**
  * The composer is memoized: ChatArea re-renders on every streamed delta
@@ -233,20 +163,12 @@ export const Composer = memo(function Composer({
 }) {
 	const reduce = useReducedMotion() ?? false;
 	const baseId = useId();
-	const workspaceLabel = useProjectLabeler(t);
 	const [text, setText] = useState("");
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [addMenuOpen, setAddMenuOpen] = useState(false);
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
 	const [isComposing, setIsComposing] = useState(false);
-	const [branchMenuOpen, setBranchMenuOpen] = useState(false);
-	const [branchCreating, setBranchCreating] = useState(false);
-	const [newBranchName, setNewBranchName] = useState("");
-	const [branchQuery, setBranchQuery] = useState("");
 	const [gitGraphOpen, setGitGraphOpen] = useState(false);
-	const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
-	const [workspaceQuery, setWorkspaceQuery] = useState("");
-	const [dragQueueId, setDragQueueId] = useState<string | null>(null);
 	const [slashIndex, setSlashIndex] = useState(0);
 	const [slashDismissed, setSlashDismissed] = useState(false);
 	const [slashGlide, setSlashGlide] = useState(false);
@@ -272,8 +194,6 @@ export const Composer = memo(function Composer({
 	const [attachError, setAttachError] = useState<string | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
-	const workspaceMenuRef = useRef<HTMLButtonElement>(null);
-	const branchMenuRef = useRef<HTMLButtonElement>(null);
 
 	useEffect(() => {
 		if (composerFocusRequest > 0 && connected) {
@@ -317,15 +237,6 @@ export const Composer = memo(function Composer({
 			cancelled = true;
 		};
 	}, [workspacePath]);
-
-	const createBranch = useCallback(() => {
-		const name = newBranchName.trim();
-		if (!name) return;
-		onCreateBranch(name);
-		setNewBranchName("");
-		setBranchCreating(false);
-		setBranchMenuOpen(false);
-	}, [newBranchName, onCreateBranch]);
 
 	const autoSize = useCallback(() => {
 		const el = textareaRef.current;
@@ -488,83 +399,6 @@ export const Composer = memo(function Composer({
 		if (raw.length === 0 || (raw.length === 1 && raw[0] === "off")) return [];
 		return raw;
 	}, [selectedModel, thinkingLevels]);
-
-	const normalizedWorkspaceQuery = workspaceQuery.trim().toLowerCase();
-	const visibleWorkspaces = useMemo(
-		() =>
-			normalizedWorkspaceQuery
-				? workspaces.filter((w) =>
-						`${workspaceLabel(w)} ${w}`.toLowerCase().includes(normalizedWorkspaceQuery),
-					)
-				: workspaces,
-		[workspaces, normalizedWorkspaceQuery, workspaceLabel],
-	);
-
-	const normalizedBranchQuery = branchQuery.trim().toLowerCase();
-	const visibleBranches = useMemo(
-		() =>
-			gitState
-				? normalizedBranchQuery
-					? gitState.branches.filter((b) => b.toLowerCase().includes(normalizedBranchQuery))
-					: gitState.branches
-				: [],
-		[gitState, normalizedBranchQuery],
-	);
-
-	// Popover direction is read from the trigger's layout box, so it must not
-	// happen during render: a render-phase getBoundingClientRect() forces a
-	// synchronous layout on every Composer render — i.e. on every streamed
-	// delta frame, since ChatArea re-renders per token. It is measured when the
-	// menu opens instead, and refreshed on resize while a menu is open.
-	const [workspaceMenuSide, setWorkspaceMenuSide] = useState<"top" | "bottom">("top");
-	const [branchMenuSide, setBranchMenuSide] = useState<"top" | "bottom">("top");
-	const computeMenuSide = useCallback((el: HTMLElement | null): "top" | "bottom" => {
-		if (!el) return "top";
-		const rect = el.getBoundingClientRect();
-		const below = window.innerHeight - rect.bottom;
-		const above = rect.top;
-		return below >= 320 || above <= below ? "bottom" : "top";
-	}, []);
-
-	// Opening a menu resets its search and closes the other composer menus;
-	// outside-pointer / Escape dismissal is MorphPopover's job now.
-	const handleWorkspaceOpen = useCallback(
-		(open: boolean) => {
-			setWorkspaceMenuOpen(open);
-			if (open) {
-				setWorkspaceQuery("");
-				setBranchMenuOpen(false);
-				setBranchCreating(false);
-				setWorkspaceMenuSide(computeMenuSide(workspaceMenuRef.current));
-			}
-		},
-		[computeMenuSide],
-	);
-
-	const handleBranchOpen = useCallback(
-		(open: boolean) => {
-			setBranchMenuOpen(open);
-			if (open) {
-				setBranchQuery("");
-				setWorkspaceMenuOpen(false);
-				setBranchMenuSide(computeMenuSide(branchMenuRef.current));
-			} else {
-				setBranchCreating(false);
-			}
-		},
-		[computeMenuSide],
-	);
-
-	useEffect(() => {
-		if (!workspaceMenuOpen && !branchMenuOpen) return;
-		const update = () => {
-			if (workspaceMenuOpen) setWorkspaceMenuSide(computeMenuSide(workspaceMenuRef.current));
-			if (branchMenuOpen) setBranchMenuSide(computeMenuSide(branchMenuRef.current));
-		};
-		update();
-		window.addEventListener("resize", update);
-		return () => window.removeEventListener("resize", update);
-	}, [workspaceMenuOpen, branchMenuOpen, computeMenuSide]);
 
 	const hasDraft = Boolean(text.trim()) || attachments.length > 0;
 
@@ -818,433 +652,56 @@ export const Composer = memo(function Composer({
 
 	return (
 		<div className="composer-wrap" onDragOver={(e) => e.preventDefault()} onDrop={handleDrop}>
-			{queuedMessages.length > 0 && (
-				<div className="queue-list-wrap">
-					<div className="queue-list">
-						{queuedMessages.map((item) => (
-							<div
-								key={item.id}
-								className={`queue-item ${editingQueueId === item.id ? "editing" : ""} ${dragQueueId === item.id ? "dragging" : ""}`}
-								draggable
-								onDragStart={(e) => {
-									e.dataTransfer.effectAllowed = "move";
-									e.dataTransfer.setData("text/plain", item.id);
-									setDragQueueId(item.id);
-								}}
-								onDragOver={(e) => {
-									e.preventDefault();
-									const activeId = dragQueueId ?? e.dataTransfer.getData("text/plain");
-									if (activeId) onQueueReorder(activeId, item.id);
-								}}
-								onDragEnd={() => setDragQueueId(null)}
-							>
-								<GripVerticalIcon size={13} className="queue-grip" />
-								<span className={`queue-mode ${item.mode}`}>
-									{item.mode === "steer" ? t.chat.queueSteerBadge : t.chat.queueFollowUpBadge}
-								</span>
-								<span className="queue-text" title={item.text}>
-									{item.text}
-								</span>
-								{item.attachments.length > 0 && (
-									<span className="queue-attachments">
-										{item.attachments.length} {t.chat.attachments}
-									</span>
-								)}
-								<span className="queue-actions">
-									<Button
-										variant="ghost"
-										size="icon"
-										title={t.chat.queueSendNow}
-										aria-label={t.chat.queueSendNow}
-										onClick={() => onQueueSendNow(item.id)}
-										className={`${QUEUE_ACT_CLS} ${editingQueueId === item.id ? QUEUE_ACT_EDITING_CLS : ""}`}
-									>
-										<SendIcon size={12} />
-									</Button>
-									<Button
-										variant="ghost"
-										size="icon"
-										title={t.chat.queueEdit}
-										aria-label={t.chat.queueEdit}
-										onClick={() => startQueueEdit(item)}
-										className={`${QUEUE_ACT_CLS} ${editingQueueId === item.id ? QUEUE_ACT_EDITING_CLS : ""}`}
-									>
-										<EditIcon size={12} />
-									</Button>
-									<Button
-										variant="ghost"
-										size="icon"
-										title={t.chat.queueDelete}
-										aria-label={t.chat.queueDelete}
-										onClick={() => onQueueDelete(item.id)}
-										className={`${QUEUE_ACT_CLS} ${editingQueueId === item.id ? QUEUE_ACT_EDITING_CLS : ""}`}
-									>
-										<TrashIcon size={12} />
-									</Button>
-								</span>
-							</div>
-						))}
-					</div>
-					{queuePaused && <div className="queue-paused-hint">{t.chat.queuePaused}</div>}
-				</div>
-			)}
-			<div className="composer-context">
-				<MorphPopover open={workspaceMenuOpen} onOpenChange={handleWorkspaceOpen}>
-					<MorphPopoverTrigger>
-						<button
-							className="composer-chip"
-							ref={workspaceMenuRef}
-							title={workspace ?? t.sidebar.workspaceHint}
-						>
-							<FolderIcon size={13} />
-							<span className="composer-chip-name">
-								{workspace ? workspaceLabel(workspace) : t.app.pickWorkspace}
-							</span>
-							<ChevronDownIcon size={12} />
-						</button>
-					</MorphPopoverTrigger>
-					<MorphPopoverContent
-						side={workspaceMenuSide}
-						align="start"
-						radius={14}
-						className="workspace-menu"
-					>
-						<div className="menu-search">
-							<SearchIcon size={13} />
-							<input
-								autoFocus
-								value={workspaceQuery}
-								placeholder={t.chat.searchWorkspace}
-								onChange={(e) => setWorkspaceQuery(e.target.value)}
-								onKeyDown={(e) => {
-									e.stopPropagation();
-									if (e.key === "Escape") setWorkspaceMenuOpen(false);
-									if (e.key === "Enter" && visibleWorkspaces.length > 0) {
-										const target = visibleWorkspaces[0];
-										if (target !== workspace) onSelectWorkspace(target);
-										setWorkspaceMenuOpen(false);
-									}
-								}}
-							/>
-						</div>
-						<div className="workspace-menu-list">
-							{visibleWorkspaces.length === 0 && (
-								<div className="menu-empty">{t.chat.noWorkspaces}</div>
-							)}
-							{visibleWorkspaces.map((w) => {
-								const active = w === workspace;
-								return (
-									<button
-										key={w}
-										className={`workspace-item ${active ? "active" : ""}`}
-										title={w}
-										onClick={() => {
-											if (!active) onSelectWorkspace(w);
-											setWorkspaceMenuOpen(false);
-										}}
-									>
-										<FolderIcon size={13} />
-										<span className="workspace-item-name">{workspaceLabel(w)}</span>
-										{active && <CheckIcon size={13} />}
-									</button>
-								);
-							})}
-						</div>
-						<div className="menu-sep" />
-						<div className="workspace-menu-actions">
-							<button
-								className="workspace-open-btn"
-								onClick={() => {
-									setWorkspaceMenuOpen(false);
-									onPickWorkspace();
-								}}
-							>
-								<FolderOpenIcon size={13} />
-								<span>{t.chat.openFolder}</span>
-							</button>
-							<button
-								className="workspace-open-btn"
-								onClick={() => {
-									setWorkspaceMenuOpen(false);
-									onCreateProject();
-								}}
-							>
-								<FolderPlus size={13} />
-								<span>{t.projects.createMenuAction}</span>
-							</button>
-							<button
-								className={`workspace-open-btn${isNoProjectPath(workspace) ? " active" : ""}`}
-								onClick={() => {
-									setWorkspaceMenuOpen(false);
-									onStartNoProject();
-								}}
-							>
-								<Ban size={13} />
-								<span>{t.projects.noProjectAction}</span>
-							</button>
-						</div>
-					</MorphPopoverContent>
-				</MorphPopover>
-				{gitState?.isRepository && (
-					<MorphPopover open={branchMenuOpen} onOpenChange={handleBranchOpen}>
-						<MorphPopoverTrigger>
-							<button
-								className="composer-chip"
-								ref={branchMenuRef}
-								disabled={!workspace}
-								title={`${t.chat.gitBranch}: ${gitState.currentBranch ?? ""}${gitState.dirtyFileCount > 0 ? ` · ${t.chat.gitDirty.replace("{count}", String(gitState.dirtyFileCount))}` : ""}`}
-							>
-								<BranchIcon size={13} />
-								<span className="composer-chip-name mono">
-									{gitState.currentBranch ?? t.chat.gitNotRepo}
-								</span>
-								<ChevronDownIcon size={12} />
-							</button>
-						</MorphPopoverTrigger>
-						<MorphPopoverContent
-							side={branchMenuSide}
-							align="start"
-							radius={14}
-							className="branch-menu"
-						>
-							<div className="menu-search">
-								<SearchIcon size={13} />
-								<input
-									autoFocus
-									value={branchQuery}
-									placeholder={t.chat.searchBranch}
-									onChange={(e) => setBranchQuery(e.target.value)}
-									onKeyDown={(e) => {
-										e.stopPropagation();
-										if (e.key === "Escape") {
-											setBranchMenuOpen(false);
-											setBranchCreating(false);
-										}
-										if (e.key === "Enter") {
-											const target = visibleBranches.find((b) => b !== gitState.currentBranch);
-											if (target) {
-												onCheckoutBranch(target);
-												setBranchMenuOpen(false);
-											}
-										}
-									}}
-								/>
-							</div>
-							<div className="menu-label">{t.chat.branches}</div>
-							<div className="branch-menu-list">
-								{visibleBranches.length === 0 && (
-									<div className="menu-empty">{t.chat.noBranches}</div>
-								)}
-								{visibleBranches.map((name) => {
-									const active = name === gitState.currentBranch;
-									return (
-										<button
-											key={name}
-											className={`branch-item ${active ? "active" : ""}`}
-											title={t.chat.checkoutBranch}
-											onClick={() => {
-												if (!active) onCheckoutBranch(name);
-												setBranchMenuOpen(false);
-											}}
-										>
-											<BranchIcon size={13} />
-											<span className="branch-item-text">
-												<span className="branch-item-name">{name}</span>
-												{active && gitState.dirtyFileCount > 0 && (
-													<span className="branch-item-sub">
-														{t.chat.gitDirtyDetail.replace(
-															"{count}",
-															String(gitState.dirtyFileCount),
-														)}
-													</span>
-												)}
-											</span>
-											{active && <CheckIcon size={13} />}
-										</button>
-									);
-								})}
-							</div>
-							{branchCreating ? (
-								<div className="branch-create">
-									<input
-										autoFocus
-										value={newBranchName}
-										placeholder={t.chat.newBranchPlaceholder}
-										onChange={(e) => setNewBranchName(e.target.value)}
-										onKeyDown={(e) => {
-											e.stopPropagation();
-											if (e.key === "Enter") createBranch();
-											if (e.key === "Escape") setBranchCreating(false);
-										}}
-									/>
-								</div>
-							) : (
-								<button className="branch-create-btn" onClick={() => setBranchCreating(true)}>
-									<PlusIcon size={13} />
-									<span>{t.chat.createCheckoutBranch}</span>
-								</button>
-							)}
-							<div className="menu-sep" />
-							<button
-								className="workspace-open-btn"
-								onClick={() => {
-									setBranchMenuOpen(false);
-									setGitGraphOpen(true);
-								}}
-							>
-								<Network size={13} />
-								<span>{t.chat.gitGraph}</span>
-							</button>
-						</MorphPopoverContent>
-					</MorphPopover>
-				)}
-			</div>
+			<QueueBar
+				queuedMessages={queuedMessages}
+				queuePaused={queuePaused}
+				editingQueueId={editingQueueId}
+				onQueueSendNow={onQueueSendNow}
+				onQueueDelete={onQueueDelete}
+				onQueueReorder={onQueueReorder}
+				onStartEdit={startQueueEdit}
+				t={t}
+			/>
+			<ContextChips
+				workspace={workspace}
+				workspaces={workspaces}
+				gitState={gitState}
+				onPickWorkspace={onPickWorkspace}
+				onSelectWorkspace={onSelectWorkspace}
+				onCreateProject={onCreateProject}
+				onStartNoProject={onStartNoProject}
+				onCheckoutBranch={onCheckoutBranch}
+				onCreateBranch={onCreateBranch}
+				onOpenGitGraph={() => setGitGraphOpen(true)}
+				t={t}
+			/>
 			<div className="composer">
-				<AnimatePresence>
-					{atOpen ? (
-						<motion.div
-							key="at-menu"
-							initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
-							animate={{ opacity: 1, y: 0, scale: 1 }}
-							exit={
-								reduce
-									? { opacity: 0, pointerEvents: "none", transition: LIST_OUT }
-									: { opacity: 0, y: 4, pointerEvents: "none", transition: LIST_OUT }
-							}
-							transition={LIST_IN}
-							style={{ transformOrigin: "bottom left" }}
-							className="absolute inset-x-0 bottom-full z-20 mb-2"
-						>
-							<ClipResizeFrame edge="top" contentClassName="p-1.5">
-								<div className="px-2.5 pt-1 pb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
-									{t.chat.referenceFile}
-								</div>
-								{atFiltered.length === 0 ? (
-									<div className="px-3 py-3 text-center text-xs text-muted-foreground">
-										{t.chat.slashNoCommands}
-									</div>
-								) : (
-									<div
-										ref={atListRef}
-										role="listbox"
-										aria-label={t.chat.referenceFile}
-										className="relative max-h-60 overflow-y-auto overscroll-contain"
-									>
-										{atFiltered.map((f, i) => {
-											const active = i === atIndex;
-											return (
-												<button
-													key={f}
-													type="button"
-													role="option"
-													aria-selected={active}
-													data-active={active || undefined}
-													tabIndex={-1}
-													onPointerMove={() => {
-														if (active) return;
-														setAtGlide(true);
-														setAtIndex(i);
-													}}
-													onPointerDown={(e) => e.preventDefault()}
-													onClick={() => insertAtReference(f)}
-													className={cn(MENU_ITEM_CLASS, "cursor-default gap-2 py-1.5 text-xs text-foreground")}
-												>
-													{active ? (
-														<MenuItemHighlight
-															layoutId={`${baseId}-at-highlight`}
-															reduce={reduce}
-															instant={!atGlide}
-														/>
-													) : null}
-													<span className="flex shrink-0 text-muted-foreground">
-														{f.endsWith("/") ? <FolderIcon size={13} /> : <FileIcon size={13} />}
-													</span>
-													<span className="min-w-0 truncate font-mono text-xs">{f}</span>
-												</button>
-											);
-										})}
-									</div>
-								)}
-							</ClipResizeFrame>
-						</motion.div>
-					) : null}
-				</AnimatePresence>
-				<AnimatePresence>
-					{slashOpen ? (
-						<motion.div
-							key="slash-menu"
-							initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
-							animate={{ opacity: 1, y: 0, scale: 1 }}
-							exit={
-								reduce
-									? { opacity: 0, pointerEvents: "none", transition: LIST_OUT }
-									: { opacity: 0, y: 4, pointerEvents: "none", transition: LIST_OUT }
-							}
-							transition={LIST_IN}
-							style={{ transformOrigin: "bottom left" }}
-							className="absolute inset-x-0 bottom-full z-20 mb-2"
-						>
-							<ClipResizeFrame edge="top" contentClassName="p-1.5">
-								<div className="px-2.5 pt-1 pb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
-									{t.chat.slashCommands}
-								</div>
-								{slashFiltered.length === 0 ? (
-									<div className="px-3 py-3 text-center text-xs text-muted-foreground">
-										{t.chat.slashNoCommands}
-									</div>
-								) : (
-									<div
-										ref={slashListRef}
-										role="listbox"
-										aria-label={t.chat.slashCommands}
-										className="relative max-h-60 overflow-y-auto overscroll-contain"
-									>
-										{slashFiltered.map((c, i) => {
-											const active = i === slashIndex;
-											return (
-												<button
-													key={`${c.source}:${c.name}`}
-													type="button"
-													role="option"
-													aria-selected={active}
-													data-active={active || undefined}
-													tabIndex={-1}
-													onPointerMove={() => {
-														if (active) return;
-														setSlashGlide(true);
-														setSlashIndex(i);
-													}}
-													onPointerDown={(e) => e.preventDefault()}
-													onClick={() => insertSlashCommand(c)}
-													className={cn(MENU_ITEM_CLASS, "cursor-default gap-2.5 py-1.5 text-xs text-foreground")}
-												>
-													{active ? (
-														<MenuItemHighlight
-															layoutId={`${baseId}-slash-highlight`}
-															reduce={reduce}
-															instant={!slashGlide}
-														/>
-													) : null}
-													<span className="shrink-0 font-mono font-medium">/{c.name}</span>
-													{c.description ? (
-														<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-															{c.description}
-														</span>
-													) : (
-														<span className="flex-1" />
-													)}
-													<span className={`slash-source shrink-0 ${c.source}`}>
-														{slashSourceLabel(c.source)}
-													</span>
-												</button>
-											);
-										})}
-									</div>
-								)}
-							</ClipResizeFrame>
-						</motion.div>
-					) : null}
-				</AnimatePresence>
+				<AutocompletePopovers
+					baseId={baseId}
+					reduce={reduce}
+					atOpen={atOpen}
+					atFiltered={atFiltered}
+					atIndex={atIndex}
+					atGlide={atGlide}
+					atListRef={atListRef}
+					onAtHover={(idx) => {
+						setAtGlide(true);
+						setAtIndex(idx);
+					}}
+					onAtSelect={insertAtReference}
+					slashOpen={slashOpen}
+					slashFiltered={slashFiltered}
+					slashIndex={slashIndex}
+					slashGlide={slashGlide}
+					slashListRef={slashListRef}
+					onSlashHover={(idx) => {
+						setSlashGlide(true);
+						setSlashIndex(idx);
+					}}
+					onSlashSelect={insertSlashCommand}
+					slashSourceLabel={slashSourceLabel}
+					t={t}
+				/>
 				{editingQueueId && (
 					<div className="queue-editing-hint">
 						<span>{t.chat.queueEditing}</span>

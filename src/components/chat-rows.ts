@@ -473,7 +473,25 @@ export function attachToolResults(messages: ChatMessage[]): MessageItem[] {
  * call allocated new items for the whole transcript on every delta.
  */
 export function extendAttachPass(pass: AttachPass, stream: ChatMessage): AttachPass {
-	// Copy: shifting below must not consume the memoized prefix's slots.
+	// Shallow-clone items and copy-on-write any slot whose `attached` /
+	// `attachedStreaming` map we mutate so we never corrupt the memoized
+	// `committedPass` items or slots across concurrent renders.
+	const items = [...pass.items];
+	const itemClones = new Map<MessageItem, number>();
+	items.forEach((it, idx) => itemClones.set(it, idx));
+	const cloneSlotItem = (orig: MessageItem): MessageItem => {
+		const idx = itemClones.get(orig);
+		if (idx === undefined) return orig;
+		const cloned: MessageItem = {
+			...orig,
+			attached: new Map(orig.attached),
+			attachedStreaming: new Map(orig.attachedStreaming),
+			consumed: new Set(orig.consumed),
+		};
+		items[idx] = cloned;
+		itemClones.delete(orig);
+		return cloned;
+	};
 	let pending = [...pass.pending];
 	if (stream.role === "assistant") pending = [];
 	const item: MessageItem = {
@@ -487,17 +505,18 @@ export function extendAttachPass(pass: AttachPass, stream: ChatMessage): AttachP
 			if (b.kind !== "tool") return;
 			const slot = pending.shift();
 			if (slot) {
-				slot.item.attached.set(slot.index, b);
-				slot.item.attachedStreaming.set(slot.index, stream.streaming);
+				const target = cloneSlotItem(slot.item);
+				target.attached.set(slot.index, b);
+				target.attachedStreaming.set(slot.index, stream.streaming);
 				item.consumed.add(i);
 			}
 		});
 		if (item.consumed.size < stream.blocks.length) {
-			return { items: [...pass.items, item], pending };
+			return { items: [...items, item], pending };
 		}
-		return { items: pass.items, pending };
+		return { items, pending };
 	}
-	const items = [...pass.items, item];
+	items.push(item);
 	if (stream.role === "assistant") {
 		stream.blocks.forEach((b, i) => {
 			if (b.kind === "tool" && !b.result) pending.push({ item, index: i });
@@ -645,6 +664,8 @@ export function buildChatRows(
 ): ChatRow[] {
 	const bypass = opts.bypassIds ?? new Set<number>();
 	const changes = opts.turnChanges ?? deriveTurnChanges(items.map((i) => i.msg));
+	const changeByTurn = new Map<number, TurnChanges>();
+	for (const c of changes) changeByTurn.set(c.turnIndex, c);
 	const timings = opts.turnTimings ?? deriveTurnTimings(items.map((i) => i.msg));
 	const rows: ChatRow[] = [];
 	let group: GroupEntry[] | null = null;
@@ -661,7 +682,7 @@ export function buildChatRows(
 	};
 
 	const pushTurnRow = (turnIndex: number, live: boolean, force = false) => {
-		const change = changes.find((c) => c.turnIndex === turnIndex) ?? null;
+		const change = changeByTurn.get(turnIndex) ?? null;
 		if (!change && !live && !force) return;
 		const timing = timings[turnIndex];
 		rows.push({

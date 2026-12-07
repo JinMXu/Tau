@@ -3,7 +3,6 @@ import {
 	Archive,
 	ArrowUp,
 	BarChart2,
-	Brain,
 	Check,
 	ChevronDown,
 	ChevronLeft,
@@ -20,7 +19,6 @@ import {
 	GripVertical,
 	Info,
 	LayoutGrid,
-	Loader2,
 	Minus,
 	PanelLeftClose,
 	PanelLeftOpen,
@@ -32,10 +30,8 @@ import {
 	Search,
 	Settings,
 	Sparkles,
-	Square,
 	Terminal,
 	Trash2,
-	Undo2,
 	Wrench,
 	X,
 	Zap,
@@ -91,10 +87,6 @@ export function MoreIcon(props: IconProps) {
 
 export function SendIcon(props: IconProps) {
 	return lucide(ArrowUp, props);
-}
-
-export function StopIcon(props: IconProps) {
-	return lucide(Square, props);
 }
 
 export function PaperclipIcon(props: IconProps) {
@@ -156,11 +148,6 @@ export function CheckIcon(props: IconProps) {
 	return lucide(Check, props);
 }
 
-/** 左旋箭头，语义为“撤回上一条用户消息” */
-export function UndoIcon(props: IconProps) {
-	return lucide(Undo2, props);
-}
-
 export function TrashIcon(props: IconProps) {
 	return lucide(Trash2, props);
 }
@@ -188,10 +175,6 @@ export function EditIcon(props: IconProps) {
 
 export function BranchIcon(props: IconProps) {
 	return lucide(GitBranch, props);
-}
-
-export function LoaderIcon(props: IconProps) {
-	return lucide(Loader2, props);
 }
 
 export function TerminalIcon(props: IconProps) {
@@ -236,10 +219,6 @@ export function DownloadIcon(props: IconProps) {
 
 export function BarChartIcon(props: IconProps) {
 	return lucide(BarChart2, props);
-}
-
-export function BrainIcon(props: IconProps) {
-	return lucide(Brain, props);
 }
 
 export function PinIcon(props: IconProps) {

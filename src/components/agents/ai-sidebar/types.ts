@@ -100,6 +100,8 @@ export interface AISidebarProps {
   renderIcon?: (item: SidebarResource, expanded: boolean) => ReactNode;
   /** Renders optional trailing metadata (e.g. spinner, pin, timestamp) on the row. */
   renderMeta?: (item: SidebarResource) => ReactNode;
+  /** Renders an optional inline quick action directly before the row's menu button. */
+  renderQuickAction?: (item: SidebarResource) => ReactNode;
   /** Renders a row's actions menu, with controls to close, rename and move. */
   renderMenu?: (
     item: SidebarResource,

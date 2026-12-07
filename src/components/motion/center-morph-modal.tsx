@@ -2,7 +2,6 @@
 // beui.dev/components/motion/center-morph-modal
 
 import { X } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   cloneElement,
   createContext,
@@ -18,8 +17,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { EASE_OUT } from "@/lib/ease";
-import { PresenceGate } from "@/lib/presence-gate";
 import { cn } from "@/lib/utils";
 
 type CenterMorphModalContextValue = {
@@ -165,19 +162,6 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
-const CENTER_FOLDED_CLIP =
-  "inset(48% 48% 48% 48% round 30px)";
-const CENTER_OPEN_CLIP = "inset(0% 0% 0% 0% round 30px)";
-
-// Complex clip-path strings can snap when a spring resolves its final distance.
-// Keep the radius constant so the whole duration reads as surface unfolding,
-// rather than finishing early and spending its last frames rounding corners.
-const CENTER_UNFOLD_EASE = [0.2, 0, 0.2, 1] as const;
-const CENTER_UNFOLD_TRANSITION = {
-  duration: 0.43,
-  ease: CENTER_UNFOLD_EASE,
-} as const;
-
 function getFocusableElements(root: HTMLElement | null) {
   if (!root) return [];
   return Array.from(
@@ -196,7 +180,6 @@ export function CenterMorphModalContent({
   backdropClassName,
 }: CenterMorphModalContentProps) {
   const context = useCenterMorphModalContext("CenterMorphModalContent");
-  const reduce = useReducedMotion() ?? false;
   const [mounted, setMounted] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -248,120 +231,55 @@ export function CenterMorphModalContent({
     };
   }, [context, dismissible]);
 
-  if (!mounted) return null;
+  if (!mounted || !context.open) return null;
 
   return createPortal(
-    <AnimatePresence>
-      {context.open ? (
-        <PresenceGate>
-          {({ isPresent, gate }) => (
-            <>
-              <motion.button
+    <>
+      <button
+        type="button"
+        aria-label="Dismiss modal"
+        tabIndex={-1}
+        disabled={!dismissible}
+        onClick={() => context.setOpen(false)}
+        className={cn(
+          "pointer-events-auto fixed inset-0 z-[100] h-full w-full cursor-default bg-background/10 backdrop-blur-sm",
+          backdropClassName,
+        )}
+      />
+
+      {/* `inset-4` rather than `inset-0 p-4`: same content box, but the
+          layer stays off the viewport edges. */}
+      <div className="pointer-events-none fixed inset-4 z-[100] flex items-center justify-center overflow-y-auto drop-shadow-2xl">
+        <div className="flex w-full flex-col items-center py-8">
+          <div
+            ref={panelRef}
+            id={context.contentId}
+            role="dialog"
+            aria-modal="true"
+            aria-label={ariaLabel}
+            aria-describedby={ariaDescribedBy}
+            tabIndex={-1}
+            className={cn(
+              "pointer-events-auto relative w-full max-w-[26rem] overflow-hidden rounded-[30px] border border-border bg-background",
+              className,
+            )}
+          >
+            {children}
+
+            {showCloseButton ? (
+              <button
                 type="button"
-                aria-label="Dismiss modal"
-                tabIndex={-1}
-                disabled={!dismissible}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                {...gate}
-                transition={{
-                  duration: reduce ? 0.1 : 0.28,
-                  ease: EASE_OUT,
-                }}
+                aria-label={closeButtonLabel}
                 onClick={() => context.setOpen(false)}
-                className={cn(
-                  "pointer-events-auto fixed inset-0 z-[100] h-full w-full cursor-default bg-background/10 backdrop-blur-sm",
-                  backdropClassName,
-                )}
-              />
-
-              {/* `inset-4` rather than `inset-0 p-4`: same content box, but the
-                  layer stays off the viewport edges. It never takes pointer
-                  events, so it carries `inert` alone. See
-                  tests/fixed-overlay-edge-sampling.test.tsx. */}
-              <div
-                inert={!isPresent}
-                className="pointer-events-none fixed inset-4 z-[100] flex items-center justify-center overflow-y-auto drop-shadow-2xl"
+                className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {/* Drop-shadow reads the clipped child's alpha, so depth follows the
-                    unfolding silhouette without introducing another panel layer. */}
-                <div className="flex w-full flex-col items-center py-8">
-                  <motion.div
-                    ref={panelRef}
-                    id={context.contentId}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={ariaLabel}
-                    aria-describedby={ariaDescribedBy}
-                    tabIndex={-1}
-                    initial={
-                      reduce
-                        ? { opacity: 0, clipPath: CENTER_OPEN_CLIP }
-                        : { opacity: 1, clipPath: CENTER_FOLDED_CLIP }
-                    }
-                    animate={{
-                      opacity: 1,
-                      clipPath: CENTER_OPEN_CLIP,
-                    }}
-                    exit={
-                      reduce
-                        ? {
-                            opacity: 0,
-                            clipPath: CENTER_OPEN_CLIP,
-                          }
-                        : {
-                            opacity: 1,
-                            clipPath: CENTER_FOLDED_CLIP,
-                          }
-                    }
-                    {...gate}
-                    transition={
-                      reduce
-                        ? { duration: 0.14, ease: EASE_OUT }
-                        : CENTER_UNFOLD_TRANSITION
-                    }
-                    className={cn(
-                      "pointer-events-auto relative w-full max-w-[26rem] origin-center overflow-hidden rounded-[30px] border border-border bg-background will-change-[clip-path]",
-                      className,
-                    )}
-                  >
-                    {children}
-
-                    {showCloseButton ? (
-                      <motion.button
-                        type="button"
-                        aria-label={closeButtonLabel}
-                        onClick={() => context.setOpen(false)}
-                        initial={
-                          reduce
-                            ? { opacity: 0 }
-                            : { opacity: 0, scale: 0.8 }
-                        }
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{
-                          opacity: 0,
-                          scale: reduce ? 1 : 0.88,
-                          transition: { duration: 0.1, ease: EASE_OUT },
-                        }}
-                        transition={{
-                          delay: reduce ? 0 : 0.16,
-                          duration: reduce ? 0.12 : 0.2,
-                          ease: EASE_OUT,
-                        }}
-                        className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </motion.button>
-                    ) : null}
-                  </motion.div>
-                </div>
-              </div>
-            </>
-          )}
-        </PresenceGate>
-      ) : null}
-    </AnimatePresence>,
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </>,
     document.body,
   );
 }

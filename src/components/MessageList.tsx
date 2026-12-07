@@ -19,6 +19,7 @@ import { IconSwap } from "./agents/icon-swap";
 import { AgentProgress } from "./agents/loading-states/agent-progress";
 import { ReasoningText } from "./agents/loading-states/reasoning-text";
 import { ThinkingShimmer } from "./agents/loading-states/thinking-shimmer";
+import { Loader } from "./motion/loader";
 import {
 	Message,
 	MessageBubble,
@@ -324,6 +325,8 @@ const MessageRow = memo(function MessageRow({
 	onRetry,
 	onCompact,
 	onOpenSettings,
+	workspace,
+	animateIn = false,
 }: {
 	item: MessageItem;
 	skip: Set<number>;
@@ -346,6 +349,8 @@ const MessageRow = memo(function MessageRow({
 	onRetry?: (msg: ChatMessage) => void;
 	onCompact?: () => void;
 	onOpenSettings?: () => void;
+	workspace?: string | null;
+	animateIn?: boolean;
 }) {
 	const m = item.msg;
 	const isSearchTarget =
@@ -442,6 +447,7 @@ const MessageRow = memo(function MessageRow({
 				running={
 					(m.streaming && i === m.blocks.length - 1) || (item.attachedStreaming.get(i) ?? false)
 				}
+				workspace={workspace}
 				t={t}
 			/>
 		);
@@ -470,7 +476,7 @@ const MessageRow = memo(function MessageRow({
 		<MessageBoundary text={() => plainText} t={t}>
 			<Message
 				from={m.role === "user" ? "user" : "assistant"}
-				animateIn={false}
+				animateIn={animateIn}
 				ref={(el) => refCb(m.id, el as HTMLDivElement | null)}
 				className={`message ${m.role}${isSearchTarget ? " message-search-target" : ""}`}
 			>
@@ -580,12 +586,21 @@ const GapLiveChip = memo(function GapLiveChip({
 			? GAP_PHRASES_EN_THINKING
 			: GAP_PHRASES_EN_WORKING;
 	return (
-		<div className="meta-group live py-1" role="status" aria-live="polite">
+		<div className="meta-group live" role="status" aria-live="polite">
 			<ReasoningText
-				variant="swap"
+				key={`${mode}-${isZh ? "zh" : "en"}`}
 				phrases={phrases}
-				interval={2200}
-				className="text-xs"
+				variant="swap"
+				interval={2400}
+				indicator={
+					<Loader
+						variant="spinner"
+						size={12}
+						speed={1.1}
+						className="text-muted-foreground/80"
+					/>
+				}
+				className="h-7 text-[13px]"
 			/>
 		</div>
 	);
@@ -611,6 +626,12 @@ const AutoRetryChip = memo(function AutoRetryChip({
 	return (
 		<div className="meta-group live auto-retry py-1" role="status" aria-live="polite">
 			<div className="flex flex-wrap items-center gap-2 text-xs">
+				<Loader
+					variant="spinner"
+					size={12}
+					speed={1.1}
+					className="shrink-0 text-muted-foreground/80"
+				/>
 				<ThinkingShimmer className="shrink-0 text-xs">{t.chat.autoRetryWaiting}</ThinkingShimmer>
 				{state.maxAttempts > 0 && (
 					<span className="auto-retry-count">
@@ -652,6 +673,7 @@ export const MessageList = memo(function MessageList({
 	onRetryMessage,
 	onCompact,
 	onOpenSettings,
+	workspace,
 	scrollerRef,
 	externalScrollControl = false,
 	onWindowingChange,
@@ -687,6 +709,7 @@ export const MessageList = memo(function MessageList({
 	onRetryMessage?: (msg: ChatMessage) => void;
 	onCompact?: () => void;
 	onOpenSettings?: () => void;
+	workspace?: string | null;
 	/** Optional external scrolling viewport ref (e.g. beUI MessageScroller's viewportRef). */
 	scrollerRef?: RefObject<HTMLElement | null>;
 	/** When true, an outer MessageScroller owns follow-to-bottom; MessageList only runs search-jump & virtualization. */
@@ -899,6 +922,23 @@ export const MessageList = memo(function MessageList({
 	// on session switch and never on a plain re-render — otherwise the extra
 	// render that follows turn_end would strip the animation class again.
 	const sessionKey = messages[0]?.id ?? null;
+	const baselineMsgIdRef = useRef<{ key: number | null; maxId: number }>({
+		key: sessionKey,
+		maxId: all.length > 0 ? Math.max(...all.map((m) => m.id)) : 0,
+	});
+	if (baselineMsgIdRef.current.key !== sessionKey) {
+		const isFirstPromptInEmptyChat =
+			baselineMsgIdRef.current.key === null && all.length === 1 && all[0].role === "user";
+		baselineMsgIdRef.current = {
+			key: sessionKey,
+			maxId: isFirstPromptInEmptyChat
+				? 0
+				: all.length > 0
+					? Math.max(...all.map((m) => m.id))
+					: 0,
+		};
+	}
+	const baselineMaxId = baselineMsgIdRef.current.maxId;
 	const turnBaselineRef = useRef<{ key: number | null; count: number }>({
 		key: sessionKey,
 		count: 0,
@@ -1066,9 +1106,16 @@ export const MessageList = memo(function MessageList({
 		updateWindow();
 	}, [getScroller, windowing, win, rows, offsetsFor, updateWindow]);
 
-	// Leaving the windowed regime (a short session, or a session switch) drops
-	// the measurements — they are keyed by row key and would otherwise leak
-	// across sessions.
+	// Leaving the windowed regime (a short session) or switching to a different
+	// session drops the measurements and re-arms bottom-sticking — row heights
+	// are keyed by row key and would otherwise leak across sessions.
+	useEffect(() => {
+		stickRef.current = true;
+		heightsRef.current.clear();
+		prevTopRef.current = null;
+		setRowWindow(null);
+	}, [sessionKey]);
+
 	useEffect(() => {
 		if (windowing) return;
 		heightsRef.current.clear();
@@ -1189,6 +1236,7 @@ export const MessageList = memo(function MessageList({
 								i === liveGroupRowIndex ||
 								(shownWorking && row.entries.some((e) => e.running))
 							}
+							workspace={workspace}
 							t={t}
 						/>
 					);
@@ -1212,6 +1260,8 @@ export const MessageList = memo(function MessageList({
 						onRetry={onRetryMessage}
 						onCompact={onCompact}
 						onOpenSettings={onOpenSettings}
+						workspace={workspace}
+						animateIn={row.item.msg.id > baselineMaxId}
 					/>
 				);
 			})}

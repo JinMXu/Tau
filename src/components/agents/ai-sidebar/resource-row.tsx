@@ -80,6 +80,7 @@ interface ResourceRowProps {
   onToggle: () => void;
   renderIcon?: (item: SidebarResource, expanded: boolean) => ReactNode;
   renderMeta?: (item: SidebarResource) => ReactNode;
+  renderQuickAction?: AISidebarProps["renderQuickAction"];
   renderMenu?: AISidebarProps["renderMenu"];
   rowClassName?: string;
   menuClassName?: string;
@@ -112,6 +113,7 @@ export function ResourceRow({
   onToggle,
   renderIcon,
   renderMeta,
+  renderQuickAction,
   renderMenu,
   rowClassName,
   menuClassName,
@@ -197,6 +199,10 @@ export function ResourceRow({
     );
 
   const hasMenu = menu !== null && menu !== undefined && menu !== false;
+  const quickAction = !renaming && !row.item.disabled ? renderQuickAction?.(row.item) : null;
+  const hasQuickAction =
+    quickAction !== null && quickAction !== undefined && quickAction !== false;
+  const hasTrailingActions = hasMenu || hasQuickAction;
   const meta = !renaming ? renderMeta?.(row.item) : null;
 
   return (
@@ -322,7 +328,7 @@ export function ResourceRow({
         <span
           className={cn(
             "flex shrink-0 items-center gap-1.5 transition-opacity",
-            hasMenu &&
+            hasTrailingActions &&
               !canTouch &&
               "group-hover/resource:opacity-0 group-focus-within/resource:opacity-0 group-data-[menu-open=true]/resource:opacity-0",
           )}
@@ -331,46 +337,42 @@ export function ResourceRow({
         </span>
       ) : null}
 
-      {!renaming && !row.item.disabled && hasMenu ? (
-        <MorphPopover
-          open={menuOpen}
-          onOpenChange={onMenuOpenChange}
-          className={
+      {!renaming && !row.item.disabled && hasTrailingActions ? (
+        <div
+          className={cn(
             canTouch
-              ? "shrink-0"
-              : "pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2"
-          }
+              ? "flex shrink-0 items-center gap-0.5"
+              : "pointer-events-none absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5 rounded-md pl-1 opacity-0 transition-opacity group-hover/resource:pointer-events-auto group-hover/resource:opacity-100 group-focus-within/resource:pointer-events-auto group-focus-within/resource:opacity-100 group-data-[menu-open=true]/resource:pointer-events-auto group-data-[menu-open=true]/resource:opacity-100",
+            !canTouch && (!acceptsChildren && active ? "bg-sidebar-active" : "bg-sidebar-hover"),
+          )}
         >
-          <Tooltip content={menuOpen ? null : t("actions", { item: row.item.label })} side="top">
-            <ActionsTrigger
-              aria-label={t("actions", { item: row.item.label })}
-              className={cn(
-                canTouch
-                  ? "opacity-100"
-                  : "pointer-events-none bg-sidebar-hover opacity-0 group-hover/resource:pointer-events-auto group-hover/resource:opacity-100 group-focus-within/resource:pointer-events-auto group-focus-within/resource:opacity-100 group-data-[menu-open=true]/resource:pointer-events-auto group-data-[menu-open=true]/resource:opacity-100",
-                !canTouch &&
-                  !acceptsChildren &&
-                  active &&
-                  "bg-sidebar-active",
-              )}
-            />
-          </Tooltip>
-          <MorphPopoverContent
-            side="bottom"
-            align="end"
-            sideOffset={6}
-            className={cn("w-44 p-1.5", menuClassName)}
-          >
-            <div
-              data-sidebar-resource-menu={row.item.id}
-              onClick={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-            >
-              {menu}
-            </div>
-          </MorphPopoverContent>
-        </MorphPopover>
+          {hasQuickAction ? quickAction : null}
+          {hasMenu ? (
+            <MorphPopover open={menuOpen} onOpenChange={onMenuOpenChange}>
+              <Tooltip content={menuOpen ? null : t("actions", { item: row.item.label })} side="top">
+                <ActionsTrigger
+                  aria-label={t("actions", { item: row.item.label })}
+                  className="pointer-events-auto"
+                />
+              </Tooltip>
+              <MorphPopoverContent
+                side="bottom"
+                align="end"
+                sideOffset={6}
+                className={cn("w-44 p-1.5", menuClassName)}
+              >
+                <div
+                  data-sidebar-resource-menu={row.item.id}
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  {menu}
+                </div>
+              </MorphPopoverContent>
+            </MorphPopover>
+          ) : null}
+        </div>
       ) : null}
     </motion.div>
   );
