@@ -824,13 +824,16 @@ mod tests {
 		assert!(require_session_path(&dir.join("missing.jsonl")).is_err());
 
 		// is_running_session: false by default, true when a window's process
-		// state points at the file.
+		// state points at the file. Production entries are canonicalized at
+		// insertion time (the lookup canonicalizes only the query side, so a
+		// raw `dir.join` here would diverge on symlinked temp dirs like
+		// macOS's /var → /private/var).
 		let state = PiState::default();
 		assert!(!is_running_session(&state, &session));
 		{
 			let mut map = state.inner.lock().unwrap();
 			let proc = PiProcess {
-				session_file: Some(session.clone()),
+				session_file: Some(require_session_path(&session).unwrap()),
 				..Default::default()
 			};
 			map.insert("main".to_string(), proc);
