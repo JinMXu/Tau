@@ -327,10 +327,10 @@ pub(crate) struct SessionScan {
 	pub(crate) message_count: u64,
 }
 
-/// Scan a session JSONL for display metadata. `limit` caps lines scanned
-/// (list/search need only the head; message_count stays approximate for
-/// very large files, which is acceptable for a sidebar list).
-pub(crate) fn scan_session(path: &Path, limit: usize) -> SessionScan {
+/// Scan a session JSONL for display metadata. `limit` optionally caps lines
+/// scanned; `None` scans the whole file so late `session_info` renames and
+/// `model_change` entries are never missed (callers cache by mtime + size).
+pub(crate) fn scan_session(path: &Path, limit: Option<usize>) -> SessionScan {
 	let mut scan = SessionScan {
 		project: None,
 		title: String::new(),
@@ -338,9 +338,10 @@ pub(crate) fn scan_session(path: &Path, limit: usize) -> SessionScan {
 		created_at: None,
 		message_count: 0,
 	};
-	let Ok(values) = session_values(path, Some(limit)) else {
+	let Ok(values) = session_values(path, limit) else {
 		return scan;
 	};
+	let mut session_name: Option<String> = None;
 	for v in values {
 		let Some(kind) = v.get("type").and_then(|x| x.as_str()) else {
 			continue;
@@ -356,6 +357,20 @@ pub(crate) fn scan_session(path: &Path, limit: usize) -> SessionScan {
 					.get("timestamp")
 					.and_then(|x| x.as_str())
 					.and_then(parse_iso_ms);
+			}
+			"session_info" => {
+				// Latest session_info wins; an empty name explicitly clears it
+				// (matches pi's buildSessionInfo).
+				let name = v
+					.get("name")
+					.and_then(|x| x.as_str())
+					.map(str::trim)
+					.unwrap_or("");
+				session_name = if name.is_empty() {
+					None
+				} else {
+					Some(name.to_string())
+				};
 			}
 			"model_change" => {
 				let provider = v.get("provider").and_then(|x| x.as_str());
@@ -377,6 +392,9 @@ pub(crate) fn scan_session(path: &Path, limit: usize) -> SessionScan {
 			}
 			_ => {}
 		}
+	}
+	if let Some(name) = session_name {
+		scan.title = name;
 	}
 	scan
 }
@@ -460,7 +478,32 @@ pub(crate) fn parse_message_blocks(message: &serde_json::Value) -> Vec<PiParsedB
 
 pub(crate) fn read_session_messages(path: &Path) -> Result<Vec<PiParsedMessage>, SessionError> {
 	let mut out = Vec::new();
-	let values = session_values(path, None).map_err(|e| SessionError::from_io(path, e))?;
+	// Walk the active branch (leaf -> root via parentId) so messages from
+	// abandoned tree branches never leak into history replay; fall back to a
+	// linear scan for legacy v1 files without entry ids.
+	let (_header, index) = session_entry_index(path).map_err(|e| SessionError::from_io(path, e))?;
+	let values: Vec<serde_json::Value> = if index.is_empty() {
+		session_values(path, None)
+			.map_err(|e| SessionError::from_io(path, e))?
+			.collect()
+	} else {
+		let by_id: std::collections::HashMap<&str, &EntryRef> =
+			index.iter().map(|e| (e.id.as_str(), e)).collect();
+		let mut chain: Vec<&EntryRef> = Vec::new();
+		let mut cur = index.last();
+		let mut guard = 0usize;
+		while let Some(e) = cur {
+			chain.push(e);
+			cur = e.parent_id.as_deref().and_then(|p| by_id.get(p).copied());
+			guard += 1;
+			if guard > index.len() + 1 {
+				break;
+			}
+		}
+		chain.reverse();
+		let offsets: Vec<u64> = chain.iter().map(|e| e.offset).collect();
+		read_entries_at(path, &offsets).map_err(|e| SessionError::from_io(path, e))?
+	};
 	for v in values {
 		let Some(kind) = v.get("type").and_then(|x| x.as_str()) else {
 			continue;
@@ -547,10 +590,48 @@ pub struct PiUsageEntry {
 	pub(crate) ts: u64,
 }
 
-/// Scan every session JSONL for LLM `usage` records (one per assistant
-/// message). The frontend aggregates by day/model/project for the usage
-/// dashboard.
-/// Scan one session file for LLM `usage` records (one per assistant message).
+fn push_usage_entry(
+	out: &mut Vec<PiUsageEntry>,
+	usage: &serde_json::Value,
+	timestamp: Option<&str>,
+	provider: &str,
+	model: &str,
+	project: &Option<String>,
+	path: &Path,
+) {
+	if !usage.is_object() {
+		return;
+	}
+	let date = timestamp
+		.map(|s| s.chars().take(10).collect::<String>())
+		.unwrap_or_default();
+	let num = |key: &str| usage.get(key).and_then(|x| x.as_u64()).unwrap_or(0);
+	let cost = usage
+		.pointer("/cost/total")
+		.and_then(|x| x.as_f64())
+		.unwrap_or(0.0);
+	out.push(PiUsageEntry {
+		date,
+		provider: provider.to_string(),
+		model: model.to_string(),
+		project: project.clone(),
+		session_path: path.to_string_lossy().into_owned(),
+		input: num("input"),
+		output: num("output"),
+		cache_read: num("cacheRead"),
+		reasoning: num("reasoning"),
+		total: usage
+			.get("totalTokens")
+			.and_then(|x| x.as_u64())
+			.unwrap_or(0),
+		cost,
+		ts: timestamp.and_then(parse_iso_ms).unwrap_or(0),
+	});
+}
+
+/// Scan every session JSONL for LLM `usage` records (assistant messages,
+/// pi 1.8+ standalone `type: "usage"` entries, and compaction usage). The
+/// frontend aggregates by day/model/project for the usage dashboard.
 pub(crate) fn usage_from_file(path: &Path) -> Result<Vec<PiUsageEntry>, SessionError> {
 	let mut out = Vec::new();
 	let values = session_values(path, None).map_err(|e| SessionError::from_io(path, e))?;
@@ -571,47 +652,33 @@ pub(crate) fn usage_from_file(path: &Path) -> Result<Vec<PiUsageEntry>, SessionE
 				let Some(usage) = v.pointer("/message/usage") else {
 					continue;
 				};
-				let date = v
-					.get("timestamp")
-					.and_then(|x| x.as_str())
-					.map(|s| s.chars().take(10).collect::<String>())
-					.unwrap_or_default();
+				let timestamp = v.get("timestamp").and_then(|x| x.as_str());
 				let provider = v
 					.pointer("/message/provider")
 					.and_then(|x| x.as_str())
-					.unwrap_or("")
-					.to_string();
+					.unwrap_or("");
 				let model = v
 					.pointer("/message/model")
 					.and_then(|x| x.as_str())
-					.unwrap_or("")
-					.to_string();
-				let num = |key: &str| usage.get(key).and_then(|x| x.as_u64()).unwrap_or(0);
-				let cost = usage
-					.pointer("/cost/total")
-					.and_then(|x| x.as_f64())
-					.unwrap_or(0.0);
-				out.push(PiUsageEntry {
-					date,
-					provider,
-					model,
-					project: project.clone(),
-					session_path: path.to_string_lossy().into_owned(),
-					input: num("input"),
-					output: num("output"),
-					cache_read: num("cacheRead"),
-					reasoning: num("reasoning"),
-					total: usage
-						.get("totalTokens")
-						.and_then(|x| x.as_u64())
-						.unwrap_or(0),
-					cost,
-					ts: v
-						.get("timestamp")
-						.and_then(|x| x.as_str())
-						.and_then(parse_iso_ms)
-						.unwrap_or(0),
-				});
+					.unwrap_or("");
+				push_usage_entry(&mut out, usage, timestamp, provider, model, &project, path);
+			}
+			"usage" => {
+				let Some(usage) = v.get("usage") else {
+					continue;
+				};
+				let timestamp = v.get("timestamp").and_then(|x| x.as_str());
+				let provider = v.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+				let model = v.get("model").and_then(|x| x.as_str()).unwrap_or("");
+				push_usage_entry(&mut out, usage, timestamp, provider, model, &project, path);
+			}
+			"compaction" => {
+				if let Some(usage) = v.get("usage").filter(|u| u.is_object()) {
+					let timestamp = v.get("timestamp").and_then(|x| x.as_str());
+					let provider = v.get("provider").and_then(|x| x.as_str()).unwrap_or("");
+					let model = v.get("model").and_then(|x| x.as_str()).unwrap_or("");
+					push_usage_entry(&mut out, usage, timestamp, provider, model, &project, path);
+				}
 			}
 			_ => {}
 		}

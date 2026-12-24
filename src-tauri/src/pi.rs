@@ -46,7 +46,7 @@ pub(crate) use pi_process::{
 pub(crate) use session_store::{default_session_dir, home_dir, require_session_path};
 pub(crate) use util::{
 	kill_process_tree, no_console_window, no_project_dir, run_blocking, strip_verbatim_prefix,
-	unique_suffix, write_atomic,
+	unique_suffix, with_pi_file_lock, write_atomic,
 };
 
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -579,7 +579,7 @@ mod tests {
 				r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-10T06:31:15.165Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"internal note"},{"type":"text","text":"Done."}]}}"#,
 			],
 		);
-		let scan = scan_session(&path, 400);
+		let scan = scan_session(&path, None);
 		assert_eq!(scan.project.as_deref(), Some("D:\\projects\\demo"));
 		assert_eq!(scan.model.as_deref(), Some("kimi-coding/k3"));
 		assert_eq!(scan.message_count, 2);
@@ -800,10 +800,14 @@ mod tests {
 		// Env is process-global and cargo runs tests in parallel — hold the
 		// shared guard for the whole env-mutating section.
 		let _guard = ENV_GUARD.lock().unwrap();
+		let old_coding_agent = std::env::var_os("PI_CODING_AGENT_DIR");
+		let old_coding_session = std::env::var_os("PI_CODING_AGENT_SESSION_DIR");
 		let old_session_dir = std::env::var_os("PI_SESSION_DIR");
 		let dir = std::env::temp_dir().join(format!("pi-gui-sess-test-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
+		std::env::remove_var("PI_CODING_AGENT_DIR");
+		std::env::remove_var("PI_CODING_AGENT_SESSION_DIR");
 		std::env::set_var("PI_SESSION_DIR", &dir);
 
 		let session = dir.join("abc.jsonl");
@@ -842,10 +846,23 @@ mod tests {
 		state.inner.lock().unwrap().remove("main");
 
 		// Archive: works once, rejects double-archive and the trash copy.
+		// Depth-2 `.tau-aux/archive` ensures pi SDK's `SessionManager.listAll()`
+		// depth-1 `<sessions>/<subdir>/*.jsonl` scan sees zero archived files.
 		move_session_to_aux(&session, &archive_dir()).unwrap();
 		assert!(!session.exists());
 		let archived = archive_dir().join("abc.jsonl");
 		assert!(archived.exists());
+		for sub in std::fs::read_dir(&dir).unwrap().flatten() {
+			if sub.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+				for child in std::fs::read_dir(sub.path()).unwrap().flatten() {
+					assert_ne!(
+						child.path().extension().and_then(|e| e.to_str()),
+						Some("jsonl"),
+						"depth-1 sessions scan must not expose archived/trashed .jsonl files"
+					);
+				}
+			}
+		}
 		assert!(move_session_to_aux(&archived, &archive_dir()).is_err());
 
 		// Restore: only archive/trash paths are accepted. The commands are thin
@@ -854,6 +871,32 @@ mod tests {
 		restore_session_inner(&archived.to_string_lossy()).unwrap();
 		assert!(session.exists());
 		assert!(!archived.exists());
+
+		// Legacy `.pi-gui-archive` migration moves sessions + sidecars into
+		// `.tau-aux/archive` and cleans up the legacy folder.
+		let legacy_arch = legacy_archive_dir();
+		std::fs::create_dir_all(&legacy_arch).unwrap();
+		let legacy_target = dir.join("legacy-restored.jsonl");
+		std::fs::write(
+			legacy_arch.join("legacy-restored.jsonl"),
+			"{\"type\":\"session\",\"version\":3,\"id\":\"s2\",\"cwd\":\"D:\\\\demo\"}\n",
+		)
+		.unwrap();
+		std::fs::write(
+			legacy_arch.join("legacy-restored.jsonl.meta"),
+			serde_json::json!({ "originalPath": legacy_target.to_string_lossy() }).to_string(),
+		)
+		.unwrap();
+		migrate_legacy_aux_dirs();
+		assert!(
+			!legacy_arch.exists(),
+			"empty legacy archive dir should be removed"
+		);
+		let migrated = archive_dir().join("legacy-restored.jsonl");
+		assert!(migrated.exists());
+		restore_session_inner(&migrated.to_string_lossy()).unwrap();
+		assert!(legacy_target.exists());
+		let _ = std::fs::remove_file(&legacy_target);
 
 		// Delete -> trash, then purge.
 		move_session_to_aux(&session, &trash_dir()).unwrap();
@@ -867,10 +910,205 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&dir);
 		// Restore the caller's environment (best effort — a failing test
 		// leaves the guard dropped but the env may keep the temp values).
+		match old_coding_agent {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+		}
+		match old_coding_session {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_SESSION_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_SESSION_DIR"),
+		}
 		match old_session_dir {
 			Some(v) => std::env::set_var("PI_SESSION_DIR", v),
 			None => std::env::remove_var("PI_SESSION_DIR"),
 		}
+	}
+
+	#[test]
+	fn env_vars_prefer_canonical_sdk_names() {
+		let _guard = ENV_GUARD.lock().unwrap();
+		let old_coding_agent = std::env::var_os("PI_CODING_AGENT_DIR");
+		let old_legacy_agent = std::env::var_os("PI_AGENT_DIR");
+		let old_coding_session = std::env::var_os("PI_CODING_AGENT_SESSION_DIR");
+		let old_legacy_session = std::env::var_os("PI_SESSION_DIR");
+
+		std::env::set_var("PI_AGENT_DIR", "/legacy-agent");
+		std::env::set_var("PI_CODING_AGENT_DIR", "/canonical-agent");
+		assert_eq!(agent_dir(), PathBuf::from("/canonical-agent"));
+		assert_eq!(
+			default_session_dir(),
+			PathBuf::from("/canonical-agent").join("sessions")
+		);
+
+		std::env::remove_var("PI_CODING_AGENT_DIR");
+		assert_eq!(agent_dir(), PathBuf::from("/legacy-agent"));
+
+		std::env::set_var("PI_SESSION_DIR", "/legacy-sess");
+		std::env::set_var("PI_CODING_AGENT_SESSION_DIR", "/canonical-sess");
+		assert_eq!(default_session_dir(), PathBuf::from("/canonical-sess"));
+
+		std::env::remove_var("PI_CODING_AGENT_SESSION_DIR");
+		assert_eq!(default_session_dir(), PathBuf::from("/legacy-sess"));
+
+		for (k, v) in [
+			("PI_CODING_AGENT_DIR", old_coding_agent),
+			("PI_AGENT_DIR", old_legacy_agent),
+			("PI_CODING_AGENT_SESSION_DIR", old_coding_session),
+			("PI_SESSION_DIR", old_legacy_session),
+		] {
+			match v {
+				Some(val) => std::env::set_var(k, val),
+				None => std::env::remove_var(k),
+			}
+		}
+	}
+
+	#[test]
+	fn trust_strict_read_and_case_insensitive_lookup() {
+		let _guard = ENV_GUARD.lock().unwrap();
+		let old_coding_agent = std::env::var_os("PI_CODING_AGENT_DIR");
+		let old_legacy_agent = std::env::var_os("PI_AGENT_DIR");
+		let dir = std::env::temp_dir().join(format!("pi-gui-trust-strict-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).unwrap();
+		std::env::remove_var("PI_AGENT_DIR");
+		std::env::set_var("PI_CODING_AGENT_DIR", &dir);
+
+		// Corrupted settings.json / trust.json must refuse to overwrite.
+		std::fs::write(dir.join("settings.json"), "{broken").unwrap();
+		assert!(tauri::async_runtime::block_on(pi_trust_default_set("always".into())).is_err());
+		assert_eq!(
+			std::fs::read_to_string(dir.join("settings.json")).unwrap(),
+			"{broken"
+		);
+		std::fs::write(dir.join("trust.json"), "[1,2,3]").unwrap();
+		assert!(tauri::async_runtime::block_on(pi_trust_set(
+			dir.to_string_lossy().into(),
+			Some(true)
+		))
+		.is_err());
+		assert_eq!(
+			std::fs::read_to_string(dir.join("trust.json")).unwrap(),
+			"[1,2,3]"
+		);
+
+		// Path normalization deduplicates keys on Windows.
+		#[cfg(windows)]
+		{
+			let proj = dir.join("MyProject");
+			std::fs::create_dir_all(&proj).unwrap();
+			let upper = proj.to_string_lossy().to_uppercase();
+			let slashed = proj.to_string_lossy().replace('\\', "/") + "/";
+			let mut map = serde_json::Map::new();
+			map.insert(upper.clone(), serde_json::json!(true));
+			assert_eq!(find_nearest_trust(&map, Path::new(&slashed)), Some(true));
+			std::fs::write(dir.join("trust.json"), serde_json::to_string(&map).unwrap()).unwrap();
+			tauri::async_runtime::block_on(pi_trust_set(slashed, Some(false))).unwrap();
+			let saved = read_json_map_strict(&dir.join("trust.json")).unwrap();
+			assert_eq!(saved.len(), 1);
+			assert_eq!(find_nearest_trust(&saved, &proj), Some(false));
+		}
+
+		let _ = std::fs::remove_dir_all(&dir);
+		match old_coding_agent {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+		}
+		match old_legacy_agent {
+			Some(v) => std::env::set_var("PI_AGENT_DIR", v),
+			None => std::env::remove_var("PI_AGENT_DIR"),
+		}
+	}
+
+	#[test]
+	fn scan_session_uses_latest_session_info_and_reads_usage_entries() {
+		let path = write_temp_session(
+			"scan-info-usage",
+			&[
+				r#"{"type":"session","version":3,"id":"s1","timestamp":"2026-08-10T00:00:00.000Z","cwd":"D:\\proj"}"#,
+				r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-10T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"initial user prompt"}]}}"#,
+				r#"{"type":"session_info","id":"i1","parentId":"u1","timestamp":"2026-08-10T00:00:02.000Z","name":"Renamed Task"}"#,
+				r#"{"type":"usage","id":"us1","parentId":"i1","timestamp":"2026-08-10T00:00:03.000Z","provider":"openai","model":"gpt-5","usage":{"input":10,"output":20,"cacheRead":0,"reasoning":0,"totalTokens":30,"cost":{"total":0.01}}}"#,
+			],
+		);
+		let scan = scan_session(&path, None);
+		assert_eq!(scan.title, "Renamed Task");
+
+		let usage = crate::pi_session::usage_from_file(&path).unwrap();
+		assert_eq!(usage.len(), 1);
+		assert_eq!(usage[0].provider, "openai");
+		assert_eq!(usage[0].model, "gpt-5");
+		assert_eq!(usage[0].total, 30);
+
+		let cleared = write_temp_session(
+			"scan-info-clear",
+			&[
+				r#"{"type":"session","version":3,"id":"s2","timestamp":"2026-08-10T00:00:00.000Z","cwd":"D:\\proj"}"#,
+				r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-10T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"fallback prompt"}]}}"#,
+				r#"{"type":"session_info","id":"i1","parentId":"u1","timestamp":"2026-08-10T00:00:02.000Z","name":"Temp"}"#,
+				r#"{"type":"session_info","id":"i2","parentId":"i1","timestamp":"2026-08-10T00:00:03.000Z","name":"   "}"#,
+			],
+		);
+		assert_eq!(scan_session(&cleared, None).title, "fallback prompt");
+
+		let _ = std::fs::remove_file(&path);
+		let _ = std::fs::remove_file(&cleared);
+	}
+
+	#[test]
+	fn read_session_messages_follows_active_branch_only() {
+		let path = write_temp_session(
+			"active-branch",
+			&[
+				r#"{"type":"session","version":3,"id":"s1","timestamp":"2026-08-10T00:00:00.000Z","cwd":"D:\\proj"}"#,
+				r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-10T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"root"}]}}"#,
+				r#"{"type":"message","id":"a-old","parentId":"u1","timestamp":"2026-08-10T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"abandoned"}]}}"#,
+				r#"{"type":"message","id":"a-new","parentId":"u1","timestamp":"2026-08-10T00:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"active"}]}}"#,
+			],
+		);
+		let msgs = read_session_messages(&path).unwrap();
+		assert_eq!(msgs.len(), 2);
+		assert_eq!(msgs[0].blocks[0].text, "root");
+		assert_eq!(msgs[1].blocks[0].text, "active");
+		let _ = std::fs::remove_file(&path);
+	}
+
+	#[test]
+	fn fork_preserves_labels_and_rewrites_compaction_first_kept() {
+		let path = write_temp_session(
+			"fork-labels",
+			&[
+				r#"{"type":"session","version":3,"id":"s1","timestamp":"2026-08-10T00:00:00.000Z","cwd":"D:\\proj"}"#,
+				r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-10T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"start"}]}}"#,
+				r#"{"type":"label","id":"l1","parentId":"u1","timestamp":"2026-08-10T00:00:02.000Z","targetId":"u1","label":"bookmark-1"}"#,
+				r#"{"type":"message","id":"a1","parentId":"l1","timestamp":"2026-08-10T00:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}"#,
+				r#"{"type":"compaction","id":"c1","parentId":"a1","timestamp":"2026-08-10T00:00:04.000Z","summary":"sum","firstKeptEntryId":"l1","tokensBefore":100}"#,
+			],
+		);
+		let forked = fork_session_at(&path, None).unwrap();
+		let out_path = std::path::PathBuf::from(&forked.session_file);
+		let entries: Vec<serde_json::Value> = crate::pi_session::session_values(&out_path, None)
+			.unwrap()
+			.collect();
+		let comp = entries
+			.iter()
+			.find(|e| e.get("type").and_then(|x| x.as_str()) == Some("compaction"))
+			.expect("compaction entry");
+		assert_eq!(
+			comp.get("firstKeptEntryId").and_then(|x| x.as_str()),
+			Some("a1")
+		);
+		let lbl = entries
+			.iter()
+			.find(|e| e.get("type").and_then(|x| x.as_str()) == Some("label"))
+			.expect("recreated label entry");
+		assert_eq!(lbl.get("targetId").and_then(|x| x.as_str()), Some("u1"));
+		assert_eq!(
+			lbl.get("label").and_then(|x| x.as_str()),
+			Some("bookmark-1")
+		);
+		let _ = std::fs::remove_file(&path);
+		let _ = std::fs::remove_file(&out_path);
 	}
 
 	#[test]

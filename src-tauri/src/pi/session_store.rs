@@ -70,12 +70,13 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 }
 
 pub fn default_session_dir() -> PathBuf {
-	if let Some(dir) = std::env::var_os("PI_SESSION_DIR") {
-		return PathBuf::from(dir);
+	for var in ["PI_CODING_AGENT_SESSION_DIR", "PI_SESSION_DIR"] {
+		if let Some(dir) = std::env::var_os(var).filter(|v| !v.to_string_lossy().trim().is_empty())
+		{
+			return PathBuf::from(dir);
+		}
 	}
-	home_dir()
-		.map(|h| h.join(".pi").join("agent").join("sessions"))
-		.unwrap_or_else(|| PathBuf::from(".pi/agent/sessions"))
+	super::misc_cmds::agent_dir().join("sessions")
 }
 
 pub fn file_stem(path: &Path) -> String {
@@ -111,19 +112,61 @@ pub(crate) fn require_session_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn is_aux_dir(name: &str) -> bool {
-	name == ".pi-gui-archive" || name == ".pi-gui-trash"
+	matches!(name, ".tau-aux" | ".pi-gui-archive" | ".pi-gui-trash")
 }
 
 pub fn aux_root() -> PathBuf {
-	default_session_dir()
+	default_session_dir().join(".tau-aux")
 }
 
 pub fn archive_dir() -> PathBuf {
-	aux_root().join(".pi-gui-archive")
+	aux_root().join("archive")
 }
 
 pub fn trash_dir() -> PathBuf {
-	aux_root().join(".pi-gui-trash")
+	aux_root().join("trash")
+}
+
+pub fn legacy_archive_dir() -> PathBuf {
+	default_session_dir().join(".pi-gui-archive")
+}
+
+pub fn legacy_trash_dir() -> PathBuf {
+	default_session_dir().join(".pi-gui-trash")
+}
+
+/// Migrate flat `<sessions>/.pi-gui-{archive,trash}` directories (which pi's
+/// `SessionManager.listAll()` depth-1 `<sessions>/<subdir>/*.jsonl` scan picked
+/// up in `pi --resume`) into `<sessions>/.tau-aux/{archive,trash}` (depth 2,
+/// invisible to `listAll()` while remaining on the same filesystem volume and
+/// inside `require_session_path`).
+pub fn migrate_legacy_aux_dirs() {
+	for (legacy, target) in [
+		(legacy_archive_dir(), archive_dir()),
+		(legacy_trash_dir(), trash_dir()),
+	] {
+		if !legacy.is_dir() {
+			continue;
+		}
+		let Ok(entries) = std::fs::read_dir(&legacy) else {
+			continue;
+		};
+		let items: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+		if !items.is_empty() && std::fs::create_dir_all(&target).is_ok() {
+			for src in items {
+				let Some(name) = src.file_name() else {
+					continue;
+				};
+				let dst = target.join(name);
+				if !dst.exists() {
+					let _ = std::fs::rename(&src, &dst);
+				}
+			}
+		}
+		// Remove the legacy directory once drained so `readdir(sessions)` no
+		// longer even stats it.
+		let _ = std::fs::remove_dir(&legacy);
+	}
 }
 
 /// Walk the sessions tree for `*.jsonl` files. Depth-capped and symlink-safe
@@ -275,7 +318,7 @@ pub fn collect_sessions(dir: &Path, out: &mut Vec<PiSessionInfo>) {
 				return Some(info);
 			}
 		}
-		let scan = scan_session(path, 400);
+		let scan = scan_session(path, None);
 		let info = PiSessionInfo {
 			path: path_key.into_owned(),
 			name: file_stem(path),
@@ -340,6 +383,7 @@ pub fn collect_sessions(dir: &Path, out: &mut Vec<PiSessionInfo>) {
 #[tauri::command]
 pub async fn pi_list_sessions() -> Result<Vec<PiSessionInfo>, String> {
 	run_blocking(|| {
+		migrate_legacy_aux_dirs();
 		let mut out = Vec::new();
 		collect_sessions(&default_session_dir(), &mut out);
 		out.sort_by_key(|x| std::cmp::Reverse(x.mtime_ms));
@@ -409,17 +453,24 @@ pub fn meta_original_path(dir: &Path, file_name: &str) -> Option<String> {
 		.map(|s| s.to_string())
 }
 
+fn find_containing_aux_dir(full: &Path) -> Option<PathBuf> {
+	[
+		archive_dir(),
+		trash_dir(),
+		legacy_archive_dir(),
+		legacy_trash_dir(),
+	]
+	.into_iter()
+	.find(|candidate| canonical_dir(candidate).is_some_and(|d| full.starts_with(&d)))
+}
+
 /// Move a session file into the archive (or trash) directory with its
 /// original-path sidecar. The path must already be validated as a session
 /// file; the command wrapper adds running-session and boundary checks.
 pub fn move_session_to_aux(path: &Path, target_dir: &Path) -> Result<(), String> {
 	let full = std::fs::canonicalize(path)
 		.map_err(|e| format!("session not found: {}: {e}", path.display()))?;
-	let archive = canonical_dir(&archive_dir());
-	let trash = canonical_dir(&trash_dir());
-	if archive.as_ref().is_some_and(|d| full.starts_with(d))
-		|| trash.as_ref().is_some_and(|d| full.starts_with(d))
-	{
+	if find_containing_aux_dir(&full).is_some() {
 		return Err("session is already archived".into());
 	}
 	move_with_sidecar(&full, target_dir)
@@ -448,8 +499,14 @@ pub async fn pi_delete_session(state: State<'_, PiState>, path: String) -> Resul
 #[tauri::command]
 pub async fn pi_list_archived_sessions() -> Result<Vec<PiArchivedSession>, String> {
 	run_blocking(|| {
+		migrate_legacy_aux_dirs();
 		let mut out = Vec::new();
-		for dir in [archive_dir(), trash_dir()] {
+		for dir in [
+			archive_dir(),
+			trash_dir(),
+			legacy_archive_dir(),
+			legacy_trash_dir(),
+		] {
 			let Ok(entries) = std::fs::read_dir(&dir) else {
 				continue;
 			};
@@ -463,7 +520,7 @@ pub async fn pi_list_archived_sessions() -> Result<Vec<PiArchivedSession>, Strin
 						.to_string_lossy()
 						.into_owned();
 					let original = meta_original_path(&dir, &file_name).unwrap_or_default();
-					let scan = scan_session(&path, 200);
+					let scan = scan_session(&path, None);
 					out.push(PiArchivedSession {
 						path: path.to_string_lossy().into_owned(),
 						original_path: original,
@@ -502,15 +559,8 @@ pub fn restore_session_inner(path: &str) -> Result<(), String> {
 	let path = PathBuf::from(path);
 	let full = std::fs::canonicalize(&path)
 		.map_err(|e| format!("session not found: {}: {e}", path.display()))?;
-	let in_archive = canonical_dir(&archive_dir()).is_some_and(|d| full.starts_with(&d));
-	let in_trash = canonical_dir(&trash_dir()).is_some_and(|d| full.starts_with(&d));
-	if !in_archive && !in_trash {
+	let Some(target_dir) = find_containing_aux_dir(&full) else {
 		return Err("only archived/trashed sessions can be restored".into());
-	}
-	let target_dir = if in_archive {
-		archive_dir()
-	} else {
-		trash_dir()
 	};
 	let file_name = full
 		.file_name()
@@ -518,7 +568,8 @@ pub fn restore_session_inner(path: &str) -> Result<(), String> {
 	let original = meta_original_path(&target_dir, &file_name.to_string_lossy());
 	// The original path recorded in the sidecar must stay inside the sessions
 	// directory and carry no `..` / prefix escape.
-	let base = canonical_dir(&aux_root());
+	let sessions_root = default_session_dir();
+	let base = canonical_dir(&sessions_root);
 	let restore_to = original
 		.map(PathBuf::from)
 		.filter(|p| {
@@ -528,7 +579,7 @@ pub fn restore_session_inner(path: &str) -> Result<(), String> {
 					clean_session_path(p.clone()).starts_with(clean_session_path(b.clone()))
 				})
 		})
-		.unwrap_or_else(|| aux_root().join(file_name));
+		.unwrap_or_else(|| sessions_root.join(file_name));
 	if restore_to.exists() {
 		// A file already lives at the original location; move it aside INSIDE
 		// the sessions directory (previous code used a relative path, which
@@ -565,9 +616,7 @@ pub fn purge_session_inner(path: &str) -> Result<(), String> {
 	let path = PathBuf::from(path);
 	let full = std::fs::canonicalize(&path)
 		.map_err(|e| format!("session not found: {}: {e}", path.display()))?;
-	let in_archive = canonical_dir(&archive_dir()).is_some_and(|d| full.starts_with(&d));
-	let in_trash = canonical_dir(&trash_dir()).is_some_and(|d| full.starts_with(&d));
-	if !(in_archive || in_trash) {
+	if find_containing_aux_dir(&full).is_none() {
 		return Err("only archived/trashed sessions can be purged".into());
 	}
 	std::fs::remove_file(&full).map_err(|e| format!("failed to delete session: {e}"))?;

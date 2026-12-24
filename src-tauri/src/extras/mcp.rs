@@ -26,6 +26,10 @@ pub struct McpServerEntry {
 	/// True when the top layer is one the GUI writes to in place
 	/// (pi-global ~/.pi/agent/mcp.json or pi-project <project>/.pi/mcp.json).
 	pub(super) editable: bool,
+	/// True when the server is present in a file Pi's built-in MCP extension
+	/// actually loads (`pi-global` or `pi-project`); false when it only exists
+	/// in external shared layers (`.mcp.json`, `~/.agents/mcp.json`, etc.).
+	pub(super) active_in_pi: bool,
 	/// Inferred transport: "stdio" | "http" | "socket".
 	pub(super) transport: String,
 }
@@ -116,35 +120,37 @@ fn update_mcp_file(
 	path: &Path,
 	f: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
 ) -> Result<(), String> {
-	let mut doc: serde_json::Map<String, serde_json::Value> = match fs::read_to_string(path) {
-		Ok(raw) => {
-			let value: serde_json::Value = serde_json::from_str(&raw)
-				.map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
-			value
-				.as_object()
-				.cloned()
-				.ok_or_else(|| format!("{} root must be an object", path.display()))?
+	pi::with_pi_file_lock(path, || {
+		let mut doc: serde_json::Map<String, serde_json::Value> = match fs::read_to_string(path) {
+			Ok(raw) => {
+				let value: serde_json::Value = serde_json::from_str(&raw)
+					.map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+				value
+					.as_object()
+					.cloned()
+					.ok_or_else(|| format!("{} root must be an object", path.display()))?
+			}
+			Err(_) => serde_json::Map::new(),
+		};
+		// Keep the key style the file already uses.
+		let key = if doc.contains_key("mcp-servers") && !doc.contains_key("mcpServers") {
+			"mcp-servers"
+		} else {
+			"mcpServers"
+		};
+		let servers = doc
+			.entry(key.to_string())
+			.or_insert_with(|| serde_json::json!({}));
+		let map = servers
+			.as_object_mut()
+			.ok_or_else(|| format!("{} '{key}' must be an object", path.display()))?;
+		f(map)?;
+		if map.is_empty() {
+			doc.remove(key);
 		}
-		Err(_) => serde_json::Map::new(),
-	};
-	// Keep the key style the file already uses.
-	let key = if doc.contains_key("mcp-servers") && !doc.contains_key("mcpServers") {
-		"mcp-servers"
-	} else {
-		"mcpServers"
-	};
-	let servers = doc
-		.entry(key.to_string())
-		.or_insert_with(|| serde_json::json!({}));
-	let map = servers
-		.as_object_mut()
-		.ok_or_else(|| format!("{} '{key}' must be an object", path.display()))?;
-	f(map)?;
-	if map.is_empty() {
-		doc.remove(key);
-	}
-	let raw = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
-	pi::write_atomic(path, raw.as_bytes(), false)
+		let raw = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+		pi::write_atomic(path, raw.as_bytes(), false)
+	})
 }
 
 fn mcp_transport(config: &serde_json::Value) -> &'static str {
@@ -187,6 +193,14 @@ fn merge_server_fields(
 	}
 }
 
+fn has_transport_field(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
+	["command", "url", "socket"].into_iter().any(|k| {
+		obj.get(k)
+			.and_then(|v| v.as_str())
+			.is_some_and(|s| !s.trim().is_empty())
+	})
+}
+
 /// Merges all layers (low → high precedence, per-field shallow merge) and
 /// returns the effective server list.
 pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerEntry>, String> {
@@ -194,12 +208,16 @@ pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerE
 	// Track which layer last defined each server.
 	let mut top: std::collections::HashMap<String, (&'static str, PathBuf, bool)> =
 		std::collections::HashMap::new();
+	let mut in_pi_layers: std::collections::HashSet<String> = std::collections::HashSet::new();
 	for layer in mcp_layers(project) {
 		let servers = read_mcp_servers(&layer.path)?;
 		for (name, def) in servers {
 			let Some(overlay) = def.as_object() else {
 				continue;
 			};
+			if layer.editable {
+				in_pi_layers.insert(name.clone());
+			}
 			let mut next = merged
 				.get(&name)
 				.and_then(|v| v.as_object())
@@ -215,12 +233,14 @@ pub(super) fn merged_mcp_servers(project: Option<&str>) -> Result<Vec<McpServerE
 		.filter_map(|(name, config)| {
 			let (source, path, editable) = top.get(&name)?;
 			let disabled = config.as_object().is_some_and(is_entry_disabled);
+			let active_in_pi = in_pi_layers.contains(&name);
 			Some(McpServerEntry {
 				transport: mcp_transport(&config).to_string(),
 				disabled,
 				source: source.to_string(),
 				source_path: path.display().to_string(),
 				editable: *editable,
+				active_in_pi,
 				name,
 				config,
 			})
@@ -357,9 +377,13 @@ fn pi_mcp_set_disabled_inner(
 	let mut merged: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
 	let mut top_index: Option<usize> = None;
 	let mut disabled_below: Vec<bool> = Vec::new();
+	let mut has_pi_global_transport = false;
 	for (i, layer) in layers.iter().enumerate() {
 		let servers = read_mcp_servers(&layer.path)?;
 		if let Some(overlay) = servers.get(&name).and_then(|d| d.as_object()) {
+			if layer.id == "pi-global" && has_transport_field(overlay) {
+				has_pi_global_transport = true;
+			}
 			merge_server_fields(&mut merged, overlay);
 			top_index = Some(i);
 		}
@@ -376,27 +400,48 @@ fn pi_mcp_set_disabled_inner(
 			disabled_below[i - 1]
 		}
 	};
-	let (target_path, lower_disabled) = if top_layer.editable {
-		(top_layer.path.clone(), disabled_below_index(top_index))
+	let (target_path, target_is_global, lower_disabled) = if top_layer.editable {
+		(
+			top_layer.path.clone(),
+			top_layer.id == "pi-global",
+			disabled_below_index(top_index),
+		)
 	} else if top_layer.id == "shared-project" {
 		if let Some(pos) = layers.iter().position(|l| l.id == "pi-project") {
-			(layers[pos].path.clone(), disabled_below_index(pos))
+			(layers[pos].path.clone(), false, disabled_below_index(pos))
 		} else {
-			(mcp_write_path("global", None)?, false)
+			(mcp_write_path("global", None)?, true, false)
 		}
 	} else if let Some(pos) = layers.iter().position(|l| l.id == "pi-global") {
-		(layers[pos].path.clone(), disabled_below_index(pos))
+		(layers[pos].path.clone(), true, disabled_below_index(pos))
 	} else {
-		(mcp_write_path("global", None)?, false)
+		(mcp_write_path("global", None)?, true, false)
 	};
+	// Pi SDK rejects bare `{ "enabled": false }` in `pi-global` outright, and
+	// in `pi-project` whenever `pi-global` does not define a base server with
+	// the same name. When toggling a server that only lived in an external
+	// shared layer, materialize its full merged definition so Pi validates it.
+	let requires_full_definition = target_is_global || !has_pi_global_transport;
 	update_mcp_file(&target_path, |map| {
+		let existing_has_transport = map
+			.get(&name)
+			.and_then(|e| e.as_object())
+			.is_some_and(has_transport_field);
 		if disabled {
-			let entry = map
-				.entry(name.clone())
-				.or_insert_with(|| serde_json::json!({}));
+			let seed = if !existing_has_transport && requires_full_definition {
+				serde_json::Value::Object(merged.clone())
+			} else {
+				serde_json::json!({})
+			};
+			let entry = map.entry(name.clone()).or_insert(seed);
 			let obj = entry
 				.as_object_mut()
 				.ok_or("server entry must be an object")?;
+			if !has_transport_field(obj) && requires_full_definition {
+				for (k, v) in &merged {
+					obj.entry(k.clone()).or_insert_with(|| v.clone());
+				}
+			}
 			obj.remove("disabled");
 			obj.insert("enabled".to_string(), serde_json::Value::Bool(false));
 		} else {
@@ -412,7 +457,18 @@ fn pi_mcp_set_disabled_inner(
 					}
 				}
 				None => {
-					if lower_disabled {
+					if requires_full_definition {
+						// Materialize external shared-layer server into Pi's
+						// native mcp.json so enabling it actually activates it.
+						let mut full = merged.clone();
+						full.remove("disabled");
+						if lower_disabled {
+							full.insert("enabled".to_string(), serde_json::Value::Bool(true));
+						} else {
+							full.remove("enabled");
+						}
+						map.insert(name.clone(), serde_json::Value::Object(full));
+					} else if lower_disabled {
 						map.insert(name.clone(), serde_json::json!({ "enabled": true }));
 					}
 					false

@@ -7,7 +7,8 @@
 // uses the session's explicit `cwd`.
 
 import * as crypto from "node:crypto";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
 
@@ -16,16 +17,35 @@ import { pathToFileURL } from "node:url";
  * reaches stdout (redirecting stray extension / dependency console.log calls
  * to stderr) and expose a backpressure-aware serialized write queue + LF-only
  * stdin JSONL reader.
+ *
+ * The takeover is the SDK's own (`core/output-guard.js`). Its package manager
+ * consults that module before it lets an `npm` / `git` child inherit fd 1, so
+ * a patch that merely behaves the same is not enough: with a Tau-private one
+ * an install wrote `added N packages` into the protocol stream. A local patch
+ * is the fallback for when the guard module cannot be loaded.
  */
-export function createStdioJsonlTransport() {
+export async function createStdioJsonlTransport(pkgIndex) {
+	// Bound before anything replaces stdout.write: these are the real pipes.
 	const rawStdoutWrite = process.stdout.write.bind(process.stdout);
 	const rawStderrWrite = process.stderr.write.bind(process.stderr);
-	process.stdout.write = (chunk, encodingOrCallback, callback) => {
-		if (typeof encodingOrCallback === "function") {
-			return rawStderrWrite(String(chunk), encodingOrCallback);
-		}
-		return rawStderrWrite(String(chunk), callback);
-	};
+	let guard = null;
+	try {
+		guard = await import(pathToFileURL(join(dirname(pkgIndex), "core", "output-guard.js")));
+	} catch {
+		// Package commands run captured regardless (see createRuntime); only the
+		// console.log redirect below depends on the patch.
+	}
+	if (typeof guard?.takeOverStdout === "function") {
+		guard.takeOverStdout();
+	} else {
+		rawStderrWrite("[tau] pi output-guard unavailable — using the local stdout takeover\n");
+		process.stdout.write = (chunk, encodingOrCallback, callback) => {
+			if (typeof encodingOrCallback === "function") {
+				return rawStderrWrite(String(chunk), encodingOrCallback);
+			}
+			return rawStderrWrite(String(chunk), callback);
+		};
+	}
 
 	let writeTail = Promise.resolve();
 	async function writeChunk(text) {
@@ -179,6 +199,24 @@ export function initSessionSdk(pkgIndex) {
 	return sdkPromise;
 }
 
+/**
+ * Make the npm vendored with the runtime the `npm` the SDK's package manager
+ * finds. Tau does not require a Node.js install, so without it every package
+ * install fails with `spawn npm ENOENT`. The runtime's bin/ is appended to
+ * PATH: an `npm` already there keeps winning, as does a user-configured
+ * `npmCommand`. PATH rather than a settings override — the SDK rebuilds its
+ * effective settings from the files on every reload and drops overrides, e.g.
+ * when a session start resolves project trust.
+ */
+export function exposeBundledNpm() {
+	const bin = resolve(dirname(process.execPath), "..", "bin");
+	if (!existsSync(join(bin, process.platform === "win32" ? "npm.cmd" : "npm"))) return;
+	const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+	const current = process.env[pathKey] ?? "";
+	if (current.split(delimiter).includes(bin)) return;
+	process.env[pathKey] = current ? `${current}${delimiter}${bin}` : bin;
+}
+
 // message_update events carry a non-serializable `partial` plus tool call
 // details that must be flattened — same transform as pi's modes/json-event.js.
 function toJsonAssistantMessageEvent(event) {
@@ -330,18 +368,113 @@ export async function createSessionController(sdk, options, callbacks) {
 
 	const trustStore = new pi.ProjectTrustStore(agentDir);
 	const projectTrustByCwd = new Map();
+	const allowTrustPrompt = options.allowTrustPrompt === true;
+	let disposed = false;
+	const pendingExtensionRequests = new Map();
 
-	const rpcTrustContext = (trustCwd) => ({
-		cwd: trustCwd,
-		mode: "rpc",
-		hasUI: false,
-		ui: {
-			select: async () => undefined,
-			confirm: async () => false,
-			input: async () => undefined,
-			notify: (message) => emitStderr(message),
-		},
-	});
+	const safeEmit = (obj) => {
+		if (!disposed) emitEvent(obj);
+	};
+
+	function createDialogPromise(opts, defaultValue, request, parseResponse) {
+		if (disposed || opts?.signal?.aborted) return Promise.resolve(defaultValue);
+		const id = crypto.randomUUID();
+		return new Promise((resolveDialog, rejectDialog) => {
+			let timeoutId;
+			const cleanup = () => {
+				if (timeoutId) clearTimeout(timeoutId);
+				opts?.signal?.removeEventListener("abort", onAbort);
+				pendingExtensionRequests.delete(id);
+			};
+			const onAbort = () => {
+				cleanup();
+				resolveDialog(defaultValue);
+			};
+			opts?.signal?.addEventListener("abort", onAbort, { once: true });
+			if (opts?.timeout) {
+				timeoutId = setTimeout(() => {
+					cleanup();
+					resolveDialog(defaultValue);
+				}, opts.timeout);
+			}
+			pendingExtensionRequests.set(id, {
+				resolve: (response) => {
+					cleanup();
+					resolveDialog(parseResponse(response));
+				},
+				cancel: () => {
+					cleanup();
+					resolveDialog(defaultValue);
+				},
+				reject: rejectDialog,
+			});
+			safeEmit({ type: "extension_ui_request", id, ...request });
+		});
+	}
+
+	const rpcTrustContext = (trustCwd) =>
+		allowTrustPrompt
+			? {
+					cwd: trustCwd,
+					mode: "rpc",
+					hasUI: true,
+					ui: {
+						select: (title, selectOptions, opts) => {
+							const timeout = opts?.timeout ?? 45_000;
+							return createDialogPromise(
+								{ ...opts, timeout },
+								undefined,
+								{ method: "select", title, options: selectOptions, timeout },
+								(r) =>
+									"cancelled" in r && r.cancelled
+										? undefined
+										: "value" in r
+											? r.value
+											: undefined,
+							);
+						},
+						confirm: (title, message, opts) => {
+							const timeout = opts?.timeout ?? 45_000;
+							return createDialogPromise(
+								{ ...opts, timeout },
+								false,
+								{ method: "confirm", title, message, timeout },
+								(r) =>
+									"cancelled" in r && r.cancelled
+										? false
+										: "confirmed" in r
+											? r.confirmed
+											: false,
+							);
+						},
+						input: (title, placeholder, opts) => {
+							const timeout = opts?.timeout ?? 45_000;
+							return createDialogPromise(
+								{ ...opts, timeout },
+								undefined,
+								{ method: "input", title, placeholder, timeout },
+								(r) =>
+									"cancelled" in r && r.cancelled
+										? undefined
+										: "value" in r
+											? r.value
+											: undefined,
+							);
+						},
+						notify: (message) => emitStderr(message),
+					},
+				}
+			: {
+					cwd: trustCwd,
+					mode: "rpc",
+					hasUI: false,
+					ui: {
+						select: async () => undefined,
+						confirm: async () => false,
+						input: async () => undefined,
+						notify: (message) => emitStderr(message),
+					},
+				};
 
 	/**
 	 * Inline extension enforcing the GUI's permission mode on every tool call.
@@ -422,6 +555,14 @@ export async function createSessionController(sdk, options, callbacks) {
 					}
 				: undefined,
 			resourceLoaderOptions: {
+				// The default (`inherit`) lets the npm and git children of a
+				// package install write into the protocol pipe. `capture` keeps
+				// it clean and carries the end of their output in a failure;
+				// the SDK's progress lines are all the install shows here.
+				packageCommandOutput: "capture",
+				onPackageProgress: (event) => {
+					if (event.type !== "complete" && event.message) emitStderr(event.message);
+				},
 				additionalExtensionPaths,
 				systemPrompt,
 				appendSystemPrompt,
@@ -492,6 +633,22 @@ export async function createSessionController(sdk, options, callbacks) {
 		return { ...created, services, diagnostics };
 	};
 
+	callbacks.onExtensionUiReady?.({
+		respond: (parsed) => {
+			const pending = pendingExtensionRequests.get(parsed.id);
+			if (!pending) return false;
+			pendingExtensionRequests.delete(parsed.id);
+			pending.resolve(parsed);
+			return true;
+		},
+		cancelAll: () => {
+			for (const pending of pendingExtensionRequests.values()) {
+				pending.cancel?.();
+			}
+			pendingExtensionRequests.clear();
+		},
+	});
+
 	const runtime = await pi.createAgentSessionRuntime(createRuntime, {
 		cwd: sessionManager.getCwd() || cwd,
 		agentDir,
@@ -540,50 +697,8 @@ export async function createSessionController(sdk, options, callbacks) {
 	let session = runtime.session;
 	let unsubscribe;
 	let unsubscribeBackpressure;
-	let disposed = false;
 	let shutdownRequested = false;
 	let activeCommands = 0;
-	const pendingExtensionRequests = new Map();
-
-	const safeEmit = (obj) => {
-		if (!disposed) emitEvent(obj);
-	};
-
-	function createDialogPromise(opts, defaultValue, request, parseResponse) {
-		if (disposed || opts?.signal?.aborted) return Promise.resolve(defaultValue);
-		const id = crypto.randomUUID();
-		return new Promise((resolveDialog, rejectDialog) => {
-			let timeoutId;
-			const cleanup = () => {
-				if (timeoutId) clearTimeout(timeoutId);
-				opts?.signal?.removeEventListener("abort", onAbort);
-				pendingExtensionRequests.delete(id);
-			};
-			const onAbort = () => {
-				cleanup();
-				resolveDialog(defaultValue);
-			};
-			opts?.signal?.addEventListener("abort", onAbort, { once: true });
-			if (opts?.timeout) {
-				timeoutId = setTimeout(() => {
-					cleanup();
-					resolveDialog(defaultValue);
-				}, opts.timeout);
-			}
-			pendingExtensionRequests.set(id, {
-				resolve: (response) => {
-					cleanup();
-					resolveDialog(parseResponse(response));
-				},
-				cancel: () => {
-					cleanup();
-					resolveDialog(defaultValue);
-				},
-				reject: rejectDialog,
-			});
-			safeEmit({ type: "extension_ui_request", id, ...request });
-		});
-	}
 
 	const createExtensionUIContext = () => ({
 		select: (title, selectOptions, opts) =>
@@ -885,11 +1000,11 @@ export async function createSessionController(sdk, options, callbacks) {
 				if (!model) {
 					return makeError(id, "set_model", `Model not found: ${command.provider}/${command.modelId}`);
 				}
-				await session.setModel(model);
+				await session.setModel(model, { persist: command.persist !== false });
 				return makeSuccess(id, "set_model", model);
 			}
 			case "cycle_model": {
-				const result = await session.cycleModel();
+				const result = await session.cycleModel("forward", { persist: command.persist !== false });
 				if (!result) {
 					return makeSuccess(id, "cycle_model", null);
 				}
@@ -900,11 +1015,11 @@ export async function createSessionController(sdk, options, callbacks) {
 				return makeSuccess(id, "get_available_models", { models });
 			}
 			case "set_thinking_level": {
-				session.setThinkingLevel(command.level);
+				session.setThinkingLevel(command.level, { persist: command.persist !== false });
 				return makeSuccess(id, "set_thinking_level");
 			}
 			case "cycle_thinking_level": {
-				const level = session.cycleThinkingLevel();
+				const level = session.cycleThinkingLevel({ persist: command.persist !== false });
 				if (!level) {
 					return makeSuccess(id, "cycle_thinking_level", null);
 				}

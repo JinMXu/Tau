@@ -550,6 +550,20 @@ pub fn build_pi_command(
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
+	for (canonical, legacy) in [
+		("PI_CODING_AGENT_DIR", "PI_AGENT_DIR"),
+		("PI_CODING_AGENT_SESSION_DIR", "PI_SESSION_DIR"),
+	] {
+		let canonical_set =
+			std::env::var_os(canonical).is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+		if !canonical_set {
+			if let Some(val) =
+				std::env::var_os(legacy).filter(|v| !v.to_string_lossy().trim().is_empty())
+			{
+				cmd.env(canonical, val);
+			}
+		}
+	}
 	#[cfg(windows)]
 	{
 		use std::os::windows::process::CommandExt;
@@ -1115,6 +1129,7 @@ pub fn pi_start_inner(
 			"excludedTools": excluded_tools.unwrap_or_default(),
 			"models": models,
 			"extensionPaths": extension_paths,
+			"allowTrustPrompt": true,
 		});
 		let route = crate::sidecar::DaemonRoute::Window {
 			window: Box::new(window.clone()),
@@ -1321,8 +1336,14 @@ pub async fn pi_send(
 		let p = map.get_mut(&key).ok_or("pi is not running")?;
 		if let Some(dkey) = p.daemon_key.clone() {
 			SendTarget::Daemon(dkey)
+		} else if let Some(stdin) = p.stdin.take() {
+			SendTarget::Pipe(stdin)
+		} else if kind == "extension_ui_response" && use_daemon_mode() {
+			// Startup trust prompts fire while pi_start holds the placeholder
+			// (daemon_key is still None until session.start resolves).
+			SendTarget::Daemon(key.clone())
 		} else {
-			SendTarget::Pipe(p.stdin.take().ok_or("pi is not running")?)
+			return Err("pi is not running".into());
 		}
 	};
 	let t0 = std::time::Instant::now();

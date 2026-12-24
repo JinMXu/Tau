@@ -21,6 +21,7 @@
 import {
 	createSessionController,
 	createStdioJsonlTransport,
+	exposeBundledNpm,
 	initSessionSdk,
 } from "./session-controller.mjs";
 
@@ -30,7 +31,8 @@ if (!pkgIndex) {
 	process.exit(1);
 }
 
-const transport = createStdioJsonlTransport();
+const transport = await createStdioJsonlTransport(pkgIndex);
+exposeBundledNpm();
 const sdk = await initSessionSdk(pkgIndex);
 
 const parsedTools = process.env.TAU_TOOLS ? JSON.parse(process.env.TAU_TOOLS) : null;

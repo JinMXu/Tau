@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -53,12 +53,13 @@ class AgentDaemonClient {
 		});
 	}
 
-	static async start() {
+	static async start(extraEnv = {}) {
 		const child = spawn(nodeBinary(), [SIDECAR_SCRIPT], {
 			env: {
 				...process.env,
 				PI_OFFLINE: "1",
 				TAU_PI_PKG: PI_PKG,
+				...extraEnv,
 			},
 			stdio: ["pipe", "pipe", "pipe"],
 			windowsHide: true,
@@ -278,3 +279,177 @@ daemonTest("multiplexes two concurrent sessions with distinct workspaces and iso
 	assert.deepEqual((await daemon.call("session.list")).keys, []);
 	assert.deepEqual(daemon._malformedLines, [], "stdout must remain pure JSONL");
 });
+
+daemonTest(
+	"allowTrustPrompt surfaces select dialog during session.start and persists trust decision",
+	async (t) => {
+		const agentDir = mkdtempSync(join(tmpdir(), "tau-daemon-trust-agent-"));
+		const cwd = mkdtempSync(join(tmpdir(), "tau-daemon-trust-cwd-"));
+		const sessDir = mkdtempSync(join(tmpdir(), "tau-daemon-trust-sess-"));
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ defaultProjectTrust: "ask" }),
+		);
+		mkdirSync(join(cwd, ".pi"), { recursive: true });
+		writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({}));
+
+		const trustDaemon = await AgentDaemonClient.start({ PI_CODING_AGENT_DIR: agentDir });
+		t.after(async () => {
+			await trustDaemon.close();
+			rmSync(agentDir, { recursive: true, force: true });
+			rmSync(cwd, { recursive: true, force: true });
+			rmSync(sessDir, { recursive: true, force: true });
+		});
+
+		const key = "main\u0001trust";
+		const startPromise = trustDaemon.call(
+			"session.start",
+			{
+				key,
+				workspace: cwd,
+				sessionDir: sessDir,
+				allowTrustPrompt: true,
+				offlineMode: true,
+			},
+			{ timeoutMs: STARTUP_TIMEOUT_MS },
+		);
+
+		const promptFrame = await trustDaemon.waitForPush(
+			(p) =>
+				p.push === "pi_event" &&
+				p.key === key &&
+				p.ev?.type === "extension_ui_request" &&
+				p.ev?.method === "select",
+			{ timeoutMs: STARTUP_TIMEOUT_MS, what: "project trust select prompt" },
+		);
+		const trustOption = promptFrame.ev.options.find((opt) => opt === "Trust");
+		assert.ok(trustOption, `expected Trust option in ${JSON.stringify(promptFrame.ev.options)}`);
+
+		await trustDaemon.call("session.send", {
+			key,
+			command: {
+				type: "extension_ui_response",
+				id: promptFrame.ev.id,
+				value: trustOption,
+			},
+		});
+
+		try {
+			await startPromise;
+		} catch (err) {
+			// Isolated agentDir has no configured credentials; trust persistence
+			// still happens before the model check throws.
+			if (!/no models available/i.test(String(err))) throw err;
+		}
+
+		const trustFile = JSON.parse(readFileSync(join(agentDir, "trust.json"), "utf8"));
+		const values = Object.values(trustFile);
+		assert.deepEqual(values, [true], `expected persisted trust=true, got ${JSON.stringify(trustFile)}`);
+
+		// Stopping a channel while a startup trust prompt is open must cancel it
+		// immediately instead of waiting for the 45s dialog timeout.
+		const cwd2 = mkdtempSync(join(tmpdir(), "tau-daemon-trust-cancel-"));
+		t.after(() => rmSync(cwd2, { recursive: true, force: true }));
+		mkdirSync(join(cwd2, ".pi"), { recursive: true });
+		writeFileSync(join(cwd2, ".pi", "settings.json"), JSON.stringify({}));
+		const key2 = "main\u0001trust-cancel";
+		const start2 = trustDaemon
+			.call(
+				"session.start",
+				{
+					key: key2,
+					workspace: cwd2,
+					sessionDir: sessDir,
+					allowTrustPrompt: true,
+					offlineMode: true,
+				},
+				{ timeoutMs: STARTUP_TIMEOUT_MS },
+			)
+			.catch(() => {});
+		await trustDaemon.waitForPush(
+			(p) =>
+				p.push === "pi_event" &&
+				p.key === key2 &&
+				p.ev?.type === "extension_ui_request" &&
+				p.ev?.method === "select",
+			{ timeoutMs: STARTUP_TIMEOUT_MS, what: "second project trust select prompt" },
+		);
+		const t0 = Date.now();
+		await trustDaemon.call("session.stop", { key: key2 }, { timeoutMs: 5_000 });
+		assert.ok(Date.now() - t0 < 5_000, "session.stop must cancel pending startup prompt promptly");
+		await start2;
+
+		assert.deepEqual(trustDaemon._malformedLines, [], "stdout must remain pure JSONL");
+	},
+);
+
+daemonTest(
+	"skills.list and package.list discover ancestor .agents/skills, project packages, and honor distrust",
+	async (t) => {
+		const agentDir = mkdtempSync(join(tmpdir(), "tau-daemon-skills-agent-"));
+		const repoRoot = mkdtempSync(join(tmpdir(), "tau-daemon-skills-repo-"));
+		const subCwd = join(repoRoot, "apps", "web");
+		const localPkgDir = join(repoRoot, "local-pkg");
+		mkdirSync(join(repoRoot, ".git"), { recursive: true });
+		mkdirSync(subCwd, { recursive: true });
+		mkdirSync(join(localPkgDir, "skills", "pkg-skill"), { recursive: true });
+		mkdirSync(join(agentDir, "skills", "user-skill"), { recursive: true });
+		mkdirSync(join(repoRoot, ".agents", "skills", "ancestor-skill"), { recursive: true });
+		mkdirSync(join(subCwd, ".pi", "skills", "proj-skill"), { recursive: true });
+
+		writeFileSync(
+			join(agentDir, "skills", "user-skill", "SKILL.md"),
+			"---\nname: user-skill\ndescription: User level skill\n---\nUser instructions\n",
+		);
+		writeFileSync(
+			join(repoRoot, ".agents", "skills", "ancestor-skill", "SKILL.md"),
+			"---\nname: ancestor-skill\ndescription: Ancestor repo skill\n---\nAncestor instructions\n",
+		);
+		writeFileSync(
+			join(subCwd, ".pi", "skills", "proj-skill", "SKILL.md"),
+			"---\nname: proj-skill\ndescription: Project skill\n---\nProject instructions\n",
+		);
+		writeFileSync(
+			join(localPkgDir, "skills", "pkg-skill", "SKILL.md"),
+			"---\nname: pkg-skill\ndescription: Package skill\n---\nPackage instructions\n",
+		);
+
+		const skillsDaemon = await AgentDaemonClient.start({ PI_CODING_AGENT_DIR: agentDir });
+		t.after(async () => {
+			await skillsDaemon.close();
+			rmSync(agentDir, { recursive: true, force: true });
+			rmSync(repoRoot, { recursive: true, force: true });
+		});
+
+		// Install a local package at project scope (--local equivalent).
+		await skillsDaemon.call("package.install", {
+			cwd: subCwd,
+			source: localPkgDir,
+			local: true,
+		});
+		const pkgs = await skillsDaemon.call("package.list", { cwd: subCwd });
+		assert.ok(
+			Array.isArray(pkgs) && pkgs.some((p) => p.scope === "project"),
+			`expected project package in ${JSON.stringify(pkgs)}`,
+		);
+
+		const { skills } = await skillsDaemon.call("skills.list", { cwd: subCwd });
+		const byName = new Map(skills.map((s) => [s.name, s.location]));
+		assert.equal(byName.get("user-skill"), "user");
+		assert.equal(byName.get("ancestor-skill"), "project");
+		assert.equal(byName.get("proj-skill"), "project");
+		assert.equal(byName.get("pkg-skill"), "package");
+
+		// Explicitly distrusting the project hides project-scoped skills and packages.
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ defaultProjectTrust: "never" }),
+		);
+		const untrustedSkills = await skillsDaemon.call("skills.list", { cwd: subCwd });
+		const untrustedNames = new Set(untrustedSkills.skills.map((s) => s.name));
+		assert.ok(untrustedNames.has("user-skill"), "user skill remains visible");
+		assert.ok(!untrustedNames.has("proj-skill"), "project skill hidden when untrusted");
+		assert.ok(!untrustedNames.has("ancestor-skill"), "ancestor skill hidden when untrusted");
+		assert.ok(!untrustedNames.has("pkg-skill"), "project package skill hidden when untrusted");
+	},
+);

@@ -86,17 +86,18 @@ pub(super) fn configured_package_entry(v: &serde_json::Value) -> PiPackageEntry 
 	}
 }
 
-/// The pi CLI resolved package scope against its working directory, which a
-/// GUI-spawned child simply inherited; keep that by passing our own cwd.
-fn package_cwd() -> Result<PathBuf, String> {
-	std::env::current_dir().map_err(|e| format!("failed to resolve cwd: {e}"))
+fn resolve_workspace_cwd(workspace: Option<&str>) -> Option<PathBuf> {
+	workspace
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(PathBuf::from)
 }
 
 #[tauri::command]
-pub async fn pi_packages() -> Result<Vec<PiPackageEntry>, String> {
-	let result = pi::run_blocking(|| {
-		let cwd = package_cwd()?;
-		crate::sidecar::package_list(&cwd)
+pub async fn pi_packages(workspace: Option<String>) -> Result<Vec<PiPackageEntry>, String> {
+	let result = pi::run_blocking(move || {
+		let cwd = resolve_workspace_cwd(workspace.as_deref());
+		crate::sidecar::package_list(cwd.as_deref())
 	})
 	.await?;
 	let list = result
@@ -106,28 +107,44 @@ pub async fn pi_packages() -> Result<Vec<PiPackageEntry>, String> {
 }
 
 #[tauri::command]
-pub async fn pi_package_install(source: String) -> Result<(), String> {
+pub async fn pi_package_install(
+	source: String,
+	workspace: Option<String>,
+	local: Option<bool>,
+) -> Result<(), String> {
 	let source = source.trim().to_string();
 	if source.is_empty() {
 		return Err("package source must not be empty".into());
 	}
+	let is_local = local.unwrap_or(false);
+	let cwd = resolve_workspace_cwd(workspace.as_deref());
+	if is_local && cwd.is_none() {
+		return Err("workspace must be selected for project-scoped package install".into());
+	}
 	pi::run_blocking(move || {
-		let cwd = package_cwd()?;
-		crate::sidecar::package_install(&cwd, &source, false)?;
+		crate::sidecar::package_install(cwd.as_deref(), &source, is_local)?;
 		Ok(())
 	})
 	.await
 }
 
 #[tauri::command]
-pub async fn pi_package_remove(source: String) -> Result<(), String> {
+pub async fn pi_package_remove(
+	source: String,
+	workspace: Option<String>,
+	local: Option<bool>,
+) -> Result<(), String> {
 	let source = source.trim().to_string();
 	if source.is_empty() {
 		return Err("package source must not be empty".into());
 	}
+	let is_local = local.unwrap_or(false);
+	let cwd = resolve_workspace_cwd(workspace.as_deref());
+	if is_local && cwd.is_none() {
+		return Err("workspace must be selected for project-scoped package removal".into());
+	}
 	pi::run_blocking(move || {
-		let cwd = package_cwd()?;
-		if !crate::sidecar::package_remove(&cwd, &source, false)? {
+		if !crate::sidecar::package_remove(cwd.as_deref(), &source, is_local)? {
 			return Err(format!("No matching package found for {source}"));
 		}
 		Ok(())
@@ -198,38 +215,104 @@ fn scan_skill_dir_at(dir: &Path, location: &str, out: &mut Vec<PiSkillEntry>, de
 	}
 }
 
+fn find_git_repo_root(start_dir: &Path) -> Option<PathBuf> {
+	let mut dir = start_dir.to_path_buf();
+	loop {
+		if dir.join(".git").exists() {
+			return Some(dir);
+		}
+		if !dir.pop() {
+			return None;
+		}
+	}
+}
+
+pub(super) fn collect_ancestor_agents_skill_dirs(
+	start_dir: &Path,
+	user_agents_skills: Option<&Path>,
+) -> Vec<PathBuf> {
+	let git_root = find_git_repo_root(start_dir);
+	let mut dirs = Vec::new();
+	let mut cur = start_dir.to_path_buf();
+	loop {
+		let candidate = cur.join(".agents").join("skills");
+		let is_user_dir = user_agents_skills.is_some_and(|u| {
+			#[cfg(windows)]
+			{
+				candidate
+					.to_string_lossy()
+					.eq_ignore_ascii_case(&u.to_string_lossy())
+			}
+			#[cfg(not(windows))]
+			{
+				candidate == u
+			}
+		});
+		if !is_user_dir {
+			dirs.push(candidate);
+		}
+		if git_root.as_deref() == Some(cur.as_path()) || !cur.pop() {
+			break;
+		}
+	}
+	dirs
+}
+
+fn discover_skills_fallback(
+	packages: &[PiPackageEntry],
+	workspace: Option<&Path>,
+) -> Vec<PiSkillEntry> {
+	let mut out: Vec<PiSkillEntry> = Vec::new();
+	let agent_dir = pi::agent_dir();
+	let user_agents_skills = pi::home_dir().map(|h| h.join(".agents").join("skills"));
+	if let Some(ws) = workspace {
+		scan_skill_dir(&ws.join(".pi").join("skills"), "project", &mut out);
+		for dir in collect_ancestor_agents_skill_dirs(ws, user_agents_skills.as_deref()) {
+			scan_skill_dir(&dir, "project", &mut out);
+		}
+	}
+	scan_skill_dir(&agent_dir.join("skills"), "user", &mut out);
+	if let Some(ref user_agents) = user_agents_skills {
+		scan_skill_dir(user_agents, "user", &mut out);
+	}
+	for pkg in packages {
+		if let Some(ref installed) = pkg.installed_path {
+			let dir = PathBuf::from(installed);
+			scan_skill_dir(&dir.join("skills"), "package", &mut out);
+		}
+	}
+	// de-duplicate by name+location
+	let mut seen = std::collections::HashSet::new();
+	out.retain(|s| seen.insert((s.name.clone(), s.location.clone())));
+	out
+}
+
 /// List skills available to pi across user, project, and package roots.
+/// Prefers the SDK sidecar (`DefaultPackageManager` + `loadSkills`) for 100%
+/// parity with pi's trust gating, settings overrides, package manifests, and
+/// ancestor `.agents/skills` discovery; falls back to Rust directory scanning
+/// when the sidecar runtime is unavailable (e.g. unit tests).
 #[tauri::command]
 pub async fn pi_installed_skills(
 	packages: Vec<PiPackageEntry>,
 	workspace: Option<String>,
 ) -> Result<Vec<PiSkillEntry>, String> {
 	pi::run_blocking(move || {
-		let mut out: Vec<PiSkillEntry> = Vec::new();
-		let agent_dir = pi::agent_dir();
-		scan_skill_dir(&agent_dir.join("skills"), "user", &mut out);
-		if let Some(home) = pi::home_dir() {
-			scan_skill_dir(&home.join(".agents").join("skills"), "user", &mut out);
-		}
-		if let Some(ws) = workspace
-			.as_deref()
-			.map(str::trim)
-			.filter(|s| !s.is_empty())
-		{
-			let ws = PathBuf::from(ws);
-			scan_skill_dir(&ws.join(".pi").join("skills"), "project", &mut out);
-			scan_skill_dir(&ws.join(".agents").join("skills"), "project", &mut out);
-		}
-		for pkg in packages {
-			if let Some(installed) = pkg.installed_path {
-				let dir = PathBuf::from(&installed);
-				scan_skill_dir(&dir.join("skills"), "package", &mut out);
+		let ws_path = resolve_workspace_cwd(workspace.as_deref());
+		if let Ok(payload) = crate::sidecar::skills_list(ws_path.as_deref()) {
+			if let Some(arr) = payload
+				.get("skills")
+				.and_then(|v| v.as_array())
+				.or_else(|| payload.as_array())
+			{
+				if let Ok(parsed) = serde_json::from_value::<Vec<PiSkillEntry>>(
+					serde_json::Value::Array(arr.clone()),
+				) {
+					return Ok(parsed);
+				}
 			}
 		}
-		// de-duplicate by name+location
-		let mut seen = std::collections::HashSet::new();
-		out.retain(|s| seen.insert((s.name.clone(), s.location.clone())));
-		Ok(out)
+		Ok(discover_skills_fallback(&packages, ws_path.as_deref()))
 	})
 	.await
 }

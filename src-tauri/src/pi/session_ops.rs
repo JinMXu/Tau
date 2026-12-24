@@ -135,12 +135,31 @@ pub fn fork_session_at(src: &Path, entry_id: Option<&str>) -> Result<PiForkResul
 	let offsets: Vec<u64> = chain.iter().map(|e| e.offset).collect();
 	let values =
 		read_entries_at(src, &offsets).map_err(|e| format!("failed to re-read session: {e}"))?;
-	// 去掉 label 条目并重接 parentId（pi 同款处理，避免孤儿子树）
+	// 去掉 label 条目并重接 parentId，同时修正指向被删 label 的 compaction.firstKeptEntryId，
+	// 并像 pi createBranchedSession 一样在末尾重建路径上的有效 label 条目。
 	let mut out_entries: Vec<serde_json::Value> = Vec::with_capacity(values.len());
+	let mut replacement_by_label_id: HashMap<String, String> = HashMap::new();
+	let mut pending_label_ids: Vec<String> = Vec::new();
+	let mut path_entry_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 	let mut prev_id: Option<String> = None;
 	for mut entry in values {
-		if entry.get("type").and_then(|x| x.as_str()) == Some("label") {
+		let is_label = entry.get("type").and_then(|x| x.as_str()) == Some("label");
+		if is_label {
+			if let Some(lid) = entry.get("id").and_then(|x| x.as_str()) {
+				pending_label_ids.push(lid.to_string());
+			}
 			continue;
+		}
+		let is_compaction = entry.get("type").and_then(|x| x.as_str()) == Some("compaction");
+		let entry_id = entry
+			.get("id")
+			.and_then(|x| x.as_str())
+			.map(|s| s.to_string());
+		if let Some(ref id) = entry_id {
+			for lid in pending_label_ids.drain(..) {
+				replacement_by_label_id.insert(lid, id.clone());
+			}
+			path_entry_ids.insert(id.clone());
 		}
 		if let Some(obj) = entry.as_object_mut() {
 			obj.insert(
@@ -150,12 +169,75 @@ pub fn fork_session_at(src: &Path, entry_id: Option<&str>) -> Result<PiForkResul
 					None => serde_json::Value::Null,
 				},
 			);
+			if is_compaction {
+				if let Some(kept) = obj
+					.get("firstKeptEntryId")
+					.and_then(|x| x.as_str())
+					.map(|s| s.to_string())
+				{
+					if entry_id.as_deref() != Some(kept.as_str()) {
+						if let Some(rep) = replacement_by_label_id.get(&kept) {
+							obj.insert(
+								"firstKeptEntryId".into(),
+								serde_json::Value::String(rep.clone()),
+							);
+						}
+					}
+				}
+			}
 		}
-		prev_id = entry
-			.get("id")
-			.and_then(|x| x.as_str())
-			.map(|s| s.to_string());
+		prev_id = entry_id;
 		out_entries.push(entry);
+	}
+
+	// Collect latest resolved labels for entries retained on the branched path.
+	let mut labels_by_target: HashMap<String, (String, String)> = HashMap::new();
+	if let Ok(all_values) = session_values(src, None) {
+		for entry in all_values {
+			if entry.get("type").and_then(|x| x.as_str()) != Some("label") {
+				continue;
+			}
+			let Some(target_id) = entry.get("targetId").and_then(|x| x.as_str()) else {
+				continue;
+			};
+			if !path_entry_ids.contains(target_id) {
+				continue;
+			}
+			match entry.get("label").and_then(|x| x.as_str()) {
+				Some(label) if !label.is_empty() => {
+					let ts = entry
+						.get("timestamp")
+						.and_then(|x| x.as_str())
+						.map(|s| s.to_string())
+						.unwrap_or_else(iso_utc_now);
+					labels_by_target.insert(target_id.to_string(), (label.to_string(), ts));
+				}
+				_ => {
+					labels_by_target.remove(target_id);
+				}
+			}
+		}
+	}
+	let mut recreated: Vec<(String, String, String)> = labels_by_target
+		.into_iter()
+		.map(|(target_id, (label, ts))| (ts, target_id, label))
+		.collect();
+	recreated.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+	for (ts, target_id, label) in recreated {
+		let mut lid = random_session_id()[..8].to_string();
+		while path_entry_ids.contains(&lid) {
+			lid = random_session_id()[..8].to_string();
+		}
+		path_entry_ids.insert(lid.clone());
+		out_entries.push(serde_json::json!({
+			"type": "label",
+			"id": lid,
+			"parentId": prev_id,
+			"timestamp": ts,
+			"targetId": target_id,
+			"label": label,
+		}));
+		prev_id = Some(lid);
 	}
 
 	// 新文件：pi 命名约定 {fileTimestamp}_{sessionId}.jsonl（同一会话目录）

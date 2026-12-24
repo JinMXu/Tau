@@ -232,12 +232,15 @@ pub async fn pi_auth_set_key(provider: String, key: String) -> Result<(), String
 		let _guard = AUTH_MUTEX
 			.lock()
 			.map_err(|e| format!("auth lock poisoned: {e}"))?;
-		let mut map = read_auth_map_strict()?;
-		map.insert(
-			provider,
-			serde_json::json!({ "type": "api_key", "key": key }),
-		);
-		write_auth_map(&map)
+		let path = auth_file_path();
+		pi::with_pi_file_lock(&path, || {
+			let mut map = read_auth_map_strict()?;
+			map.insert(
+				provider,
+				serde_json::json!({ "type": "api_key", "key": key }),
+			);
+			write_auth_map(&map)
+		})
 	})
 	.await
 }
@@ -249,9 +252,12 @@ pub async fn pi_auth_remove(provider: String) -> Result<(), String> {
 		let _guard = AUTH_MUTEX
 			.lock()
 			.map_err(|e| format!("auth lock poisoned: {e}"))?;
-		let mut map = read_auth_map_strict()?;
-		map.remove(&provider);
-		write_auth_map(&map)
+		let path = auth_file_path();
+		pi::with_pi_file_lock(&path, || {
+			let mut map = read_auth_map_strict()?;
+			map.remove(&provider);
+			write_auth_map(&map)
+		})
 	})
 	.await
 }

@@ -661,10 +661,13 @@ pub async fn pi_subagent_runs(session: String) -> Result<Vec<SubagentRunInfo>, S
 // the global `defaultProjectTrust` fallback in ~/.pi/agent/settings.json.
 // ===================================================================
 pub(crate) fn agent_dir() -> PathBuf {
-	// Respect PI_AGENT_DIR like extras::pi_agent_dir, so trust.json/settings.json
-	// and auth.json land in the same directory when the env var is set.
-	if let Some(dir) = std::env::var_os("PI_AGENT_DIR") {
-		return PathBuf::from(dir);
+	// Prefer the SDK's canonical PI_CODING_AGENT_DIR; fall back to legacy
+	// PI_AGENT_DIR so existing setups and tests keep working.
+	for var in ["PI_CODING_AGENT_DIR", "PI_AGENT_DIR"] {
+		if let Some(dir) = std::env::var_os(var).filter(|v| !v.to_string_lossy().trim().is_empty())
+		{
+			return PathBuf::from(dir);
+		}
 	}
 	home_dir()
 		.map(|h| h.join(".pi").join("agent"))
@@ -680,10 +683,38 @@ pub fn settings_file_path() -> PathBuf {
 }
 
 pub fn read_json_map(path: &Path) -> serde_json::Map<String, serde_json::Value> {
-	let Ok(content) = std::fs::read_to_string(path) else {
-		return serde_json::Map::new();
-	};
-	serde_json::from_str(&content).unwrap_or_default()
+	read_json_map_strict(path).unwrap_or_default()
+}
+
+pub fn read_json_map_strict(
+	path: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+	match std::fs::read_to_string(path) {
+		Ok(content) => {
+			let value: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
+				format!(
+					"{} is corrupted ({e}); refusing to overwrite",
+					path.display()
+				)
+			})?;
+			value.as_object().cloned().ok_or_else(|| {
+				format!(
+					"{} root must be an object; refusing to overwrite",
+					path.display()
+				)
+			})
+		}
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+		Err(e) => Err(format!("failed to read {}: {e}", path.display())),
+	}
+}
+
+/// Normalize a directory path for trust.json lookups/writes (matches pi's
+/// canonicalize + Windows verbatim strip).
+pub fn normalize_trust_path(dir: &Path) -> PathBuf {
+	std::fs::canonicalize(dir)
+		.map(|p| super::util::strip_verbatim_prefix(&p))
+		.unwrap_or_else(|_| super::util::strip_verbatim_prefix(dir))
 }
 
 /// Serializes trust/settings read-modify-write so concurrent calls can't
@@ -699,15 +730,21 @@ pub fn write_json_map(
 }
 
 /// Nearest saved decision for a directory, walking up its parents (mirrors
-/// pi's findNearestTrustEntry). Keys are stored as-is (absolute paths).
+/// pi's findNearestTrustEntry, including case/separator-insensitive matching
+/// on Windows).
 pub fn find_nearest_trust(
 	map: &serde_json::Map<String, serde_json::Value>,
 	dir: &Path,
 ) -> Option<bool> {
-	let mut current = dir;
+	let normalized = normalize_trust_path(dir);
+	let mut current = normalized.as_path();
 	loop {
-		if let Some(v) = map.get(current.to_string_lossy().as_ref()) {
-			return v.as_bool();
+		for (k, v) in map {
+			if super::util::paths_equal_ci(Path::new(k), current, cfg!(windows)) {
+				if let Some(b) = v.as_bool() {
+					return Some(b);
+				}
+			}
 		}
 		match current.parent() {
 			Some(p) if p != current => current = p,
@@ -729,19 +766,22 @@ pub async fn pi_trust_get(project: String) -> Result<Option<bool>, String> {
 #[tauri::command]
 pub async fn pi_trust_set(project: String, decision: Option<bool>) -> Result<(), String> {
 	run_blocking(move || {
+		let path = trust_file_path();
 		let _guard = TRUST_MUTEX
 			.lock()
 			.map_err(|e| format!("trust lock poisoned: {e}"))?;
-		let mut map = read_json_map(&trust_file_path());
-		match decision {
-			Some(d) => {
-				map.insert(project.clone(), serde_json::json!(d));
+		super::util::with_pi_file_lock(&path, || {
+			let mut map = read_json_map_strict(&path)?;
+			let key_path = normalize_trust_path(Path::new(&project));
+			map.retain(|k, _| !super::util::paths_equal_ci(Path::new(k), &key_path, cfg!(windows)));
+			if let Some(d) = decision {
+				map.insert(
+					key_path.to_string_lossy().into_owned(),
+					serde_json::json!(d),
+				);
 			}
-			None => {
-				map.remove(&project);
-			}
-		}
-		write_json_map(&trust_file_path(), &map)
+			write_json_map(&path, &map)
+		})
 	})
 	.await
 }
@@ -769,9 +809,11 @@ pub async fn pi_trust_default_set(value: String) -> Result<(), String> {
 		let _guard = TRUST_MUTEX
 			.lock()
 			.map_err(|e| format!("trust lock poisoned: {e}"))?;
-		let mut map = read_json_map(&path);
-		map.insert("defaultProjectTrust".into(), serde_json::json!(value));
-		write_json_map(&path, &map)
+		super::util::with_pi_file_lock(&path, || {
+			let mut map = read_json_map_strict(&path)?;
+			map.insert("defaultProjectTrust".into(), serde_json::json!(value));
+			write_json_map(&path, &map)
+		})
 	})
 	.await
 }

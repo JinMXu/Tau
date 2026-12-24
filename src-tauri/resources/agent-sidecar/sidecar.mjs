@@ -17,11 +17,13 @@
 //     {"push": "pi_stderr", "key": "<window>\u0001<chan>", "line": "..."}
 //     {"push": "pi_exit",   "key": "<window>\u0001<chan>", "reason": "..."}
 
-import { promises as fsPromises } from "node:fs";
+import { existsSync, promises as fsPromises, statSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	createSessionController,
 	createStdioJsonlTransport,
+	exposeBundledNpm,
 	initSessionSdk,
 } from "./session-controller.mjs";
 
@@ -31,7 +33,8 @@ if (!pkgIndex) {
 	process.exit(1);
 }
 
-const transport = createStdioJsonlTransport();
+const transport = await createStdioJsonlTransport(pkgIndex);
+exposeBundledNpm();
 const sdk = await initSessionSdk(pkgIndex);
 const pi = sdk.pi;
 
@@ -45,12 +48,92 @@ async function exportHtmlModule() {
 	return exportHtmlMod;
 }
 
-function packageManager(cwd) {
+function isProjectTrustedForInspect(cwd, agentDir) {
+	if (!pi.hasTrustRequiringProjectResources(cwd)) return true;
+	const decision = new pi.ProjectTrustStore(agentDir).get(cwd);
+	if (decision === true) return true;
+	if (decision === false) return false;
+	const defaultMode = pi.SettingsManager.create(cwd, agentDir, {
+		projectTrusted: false,
+	}).getDefaultProjectTrust();
+	return defaultMode !== "never";
+}
+
+function packageManager(cwd, { projectTrusted = true } = {}) {
 	const agentDir = pi.getAgentDir();
+	// `capture`: inherited npm/git output would land in the protocol pipe, and
+	// a failed install reports npm's own error lines through the thrown error.
 	return new pi.DefaultPackageManager({
 		cwd,
 		agentDir,
-		settingsManager: pi.SettingsManager.create(cwd, agentDir),
+		settingsManager: pi.SettingsManager.create(cwd, agentDir, { projectTrusted }),
+		commandOutput: "capture",
+	});
+}
+
+async function listSkills(rawCwd) {
+	const agentDir = pi.getAgentDir();
+	const trimmedCwd = String(rawCwd ?? "").trim();
+	const cwd = trimmedCwd || agentDir;
+	const projectTrusted = trimmedCwd ? isProjectTrustedForInspect(cwd, agentDir) : false;
+	const pm = packageManager(cwd, { projectTrusted });
+	const resolved = await pm.resolve(() => "skip");
+	const metadataByPath = new Map();
+	const enabledSkillPaths = [];
+	for (const r of resolved.skills) {
+		const normPath = resolve(r.path);
+		if (!metadataByPath.has(normPath)) metadataByPath.set(normPath, r.metadata);
+		if (!r.enabled) continue;
+		let mapped = r.path;
+		if (r.metadata.source === "auto" || r.metadata.origin === "package") {
+			try {
+				if (statSync(r.path).isDirectory()) {
+					const skillMd = join(r.path, "SKILL.md");
+					if (existsSync(skillMd)) {
+						mapped = skillMd;
+						const normMd = resolve(skillMd);
+						if (!metadataByPath.has(normMd)) metadataByPath.set(normMd, r.metadata);
+					}
+				}
+			} catch {
+				// ignore unreadable entries
+			}
+		}
+		enabledSkillPaths.push(mapped);
+	}
+	const { skills } = pi.loadSkills({
+		cwd,
+		agentDir,
+		skillPaths: enabledSkillPaths,
+		includeDefaults: false,
+	});
+	const normKey = (p) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+	const metaEntries = [...metadataByPath.entries()].map(([p, meta]) => [normKey(p), meta]);
+	const findMeta = (filePath) => {
+		const key = normKey(filePath);
+		for (const [srcKey, meta] of metaEntries) {
+			if (key === srcKey) return meta;
+		}
+		for (const [srcKey, meta] of metaEntries) {
+			const prefix = srcKey.endsWith(sep) ? srcKey : `${srcKey}${sep}`;
+			if (key.startsWith(prefix)) return meta;
+		}
+		return null;
+	};
+	return skills.map((skill) => {
+		const meta = findMeta(skill.filePath);
+		const location =
+			meta?.origin === "package"
+				? "package"
+				: meta?.scope === "project"
+					? "project"
+					: "user";
+		return {
+			name: skill.name,
+			description: skill.description || null,
+			location,
+			path: skill.filePath || null,
+		};
 	});
 }
 
@@ -214,6 +297,9 @@ async function handleOAuth(method, params) {
 // --- Multiplexed session channels --------------------------------------------
 const channels = new Map();
 const channelOps = new Map();
+// Delivers extension_ui_response frames (e.g. startup project trust prompts)
+// while createSessionController is still awaiting createAgentSessionRuntime.
+const earlyExtensionResponders = new Map();
 
 function serializeChannelOp(key, fn) {
 	const prev = channelOps.get(key) ?? Promise.resolve();
@@ -240,39 +326,49 @@ async function handleSession(method, params) {
 			if (!key) throw new Error("params.key is required");
 			const workspace = String(params?.workspace ?? "");
 			if (!workspace) throw new Error("params.workspace is required");
+			// Unblock any in-flight startup trust dialog on this channel before
+			// queueing behind it.
+			earlyExtensionResponders.get(key)?.cancelAll?.();
 			return serializeChannelOp(key, async () => {
 				if (channels.has(key)) {
 					await stopChannel(key);
 				}
-				const controller = await createSessionController(
-					sdk,
-					{
-						cwd: workspace,
-						sessionDir: params?.sessionDir || undefined,
-						sessionFile: params?.sessionFile || undefined,
-						forkOf: params?.forkOf || undefined,
-						sessionName: params?.sessionName || undefined,
-						systemPrompt: params?.systemPrompt || undefined,
-						appendSystemPrompt: params?.appendSystemPrompt || undefined,
-						tools: params?.tools ?? null,
-						excludedTools: params?.excludedTools ?? [],
-						models: params?.models || undefined,
-						extensionPaths: params?.extensionPaths ?? [],
-						offlineMode: params?.offlineMode,
-					},
-					{
-						emitEvent: (ev) => transport.writeJson({ push: "pi_event", key, ev }),
-						emitStderr: (line) => transport.writeJson({ push: "pi_stderr", key, line }),
-						waitForBackpressure: () => transport.waitForBackpressure(),
-						onShutdownRequested: async () => {
-							if (channels.get(key) === controller) {
-								channels.delete(key);
-								await controller.dispose();
-								transport.writeJson({ push: "pi_exit", key, reason: "shutdown_requested" });
-							}
+				let controller;
+				try {
+					controller = await createSessionController(
+						sdk,
+						{
+							cwd: workspace,
+							sessionDir: params?.sessionDir || undefined,
+							sessionFile: params?.sessionFile || undefined,
+							forkOf: params?.forkOf || undefined,
+							sessionName: params?.sessionName || undefined,
+							systemPrompt: params?.systemPrompt || undefined,
+							appendSystemPrompt: params?.appendSystemPrompt || undefined,
+							tools: params?.tools ?? null,
+							excludedTools: params?.excludedTools ?? [],
+							models: params?.models || undefined,
+							extensionPaths: params?.extensionPaths ?? [],
+							offlineMode: params?.offlineMode,
+							allowTrustPrompt: params?.allowTrustPrompt === true,
 						},
-					},
-				);
+						{
+							emitEvent: (ev) => transport.writeJson({ push: "pi_event", key, ev }),
+							emitStderr: (line) => transport.writeJson({ push: "pi_stderr", key, line }),
+							waitForBackpressure: () => transport.waitForBackpressure(),
+							onExtensionUiReady: (handle) => earlyExtensionResponders.set(key, handle),
+							onShutdownRequested: async () => {
+								if (channels.get(key) === controller) {
+									channels.delete(key);
+									await controller.dispose();
+									transport.writeJson({ push: "pi_exit", key, reason: "shutdown_requested" });
+								}
+							},
+						},
+					);
+				} finally {
+					earlyExtensionResponders.delete(key);
+				}
 				channels.set(key, controller);
 				return {
 					started: true,
@@ -283,7 +379,14 @@ async function handleSession(method, params) {
 		case "session.send": {
 			const key = String(params?.key ?? "");
 			const controller = channels.get(key);
-			if (!controller) throw new Error(`session channel is not running: ${key}`);
+			if (!controller) {
+				const responder = earlyExtensionResponders.get(key);
+				if (params?.command?.type === "extension_ui_response" && responder) {
+					responder.respond(params.command);
+					return { accepted: true };
+				}
+				throw new Error(`session channel is not running: ${key}`);
+			}
 			// Dispatch without awaiting full turn execution (matching stdio write
 			// semantics: responses arrive asynchronously as pi_event frames).
 			void controller.dispatchParsed(params?.command);
@@ -297,6 +400,7 @@ async function handleSession(method, params) {
 					: [];
 			let stopped = 0;
 			for (const key of keys) {
+				earlyExtensionResponders.get(key)?.cancelAll?.();
 				if (await serializeChannelOp(key, () => stopChannel(key))) stopped += 1;
 			}
 			return { stopped };
@@ -377,21 +481,34 @@ async function handle(method, params) {
 			}
 			return { outPath: produced };
 		}
+		case "skills.list": {
+			const skills = await listSkills(params?.cwd);
+			return { skills };
+		}
 		case "package.list": {
-			const cwd = String(params?.cwd ?? "") || process.cwd();
-			return packageManager(cwd).listConfiguredPackages();
+			const agentDir = pi.getAgentDir();
+			const rawCwd = String(params?.cwd ?? "").trim();
+			const cwd = rawCwd || agentDir;
+			const projectTrusted = rawCwd ? isProjectTrustedForInspect(cwd, agentDir) : false;
+			return packageManager(cwd, { projectTrusted }).listConfiguredPackages();
 		}
 		case "package.install":
 		case "package.remove": {
-			const cwd = String(params?.cwd ?? "") || process.cwd();
-			const source = String(params?.source ?? "");
+			const rawCwd = String(params?.cwd ?? "").trim();
+			const source = String(params?.source ?? "").trim();
 			if (!source) throw new Error("params.source is required");
-			const options = { local: params?.local === true };
+			const local = params?.local === true;
+			if (local && !rawCwd) {
+				throw new Error("params.cwd is required for project-scoped package operations");
+			}
+			const cwd = rawCwd || pi.getAgentDir();
+			const options = { local };
+			const pm = packageManager(cwd, { projectTrusted: Boolean(rawCwd) });
 			if (method === "package.install") {
-				await packageManager(cwd).installAndPersist(source, options);
+				await pm.installAndPersist(source, options);
 				return { installed: source };
 			}
-			return { removed: await packageManager(cwd).removeAndPersist(source, options) };
+			return { removed: await pm.removeAndPersist(source, options) };
 		}
 		case "oauth.begin":
 		case "oauth.status":

@@ -274,6 +274,20 @@ fn spawn_conn() -> Result<Conn, String> {
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
+	for (canonical, legacy) in [
+		("PI_CODING_AGENT_DIR", "PI_AGENT_DIR"),
+		("PI_CODING_AGENT_SESSION_DIR", "PI_SESSION_DIR"),
+	] {
+		let canonical_set =
+			std::env::var_os(canonical).is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+		if !canonical_set {
+			if let Some(val) =
+				std::env::var_os(legacy).filter(|v| !v.to_string_lossy().trim().is_empty())
+			{
+				cmd.env(canonical, val);
+			}
+		}
+	}
 	#[cfg(unix)]
 	{
 		use std::os::unix::process::CommandExt;
@@ -554,22 +568,39 @@ pub(crate) fn export_html(path: &Path, out_path: &Path) -> Result<Value, String>
 	)
 }
 
+/// Skills discovered by the SDK's `DefaultPackageManager` + `loadSkills`
+/// (`{ skills: [{ name, description, location, path }] }`).
+pub(crate) fn skills_list(cwd: Option<&Path>) -> Result<Value, String> {
+	call(
+		"skills.list",
+		serde_json::json!({
+			"cwd": cwd.map(|p| p.to_string_lossy().into_owned()),
+		}),
+	)
+}
+
 /// Configured packages (`DefaultPackageManager.listConfiguredPackages`) as a
 /// JSON array of `{ source, scope, filtered, installedPath? }`.
-pub(crate) fn package_list(cwd: &Path) -> Result<Value, String> {
+pub(crate) fn package_list(cwd: Option<&Path>) -> Result<Value, String> {
 	call(
 		"package.list",
-		serde_json::json!({ "cwd": cwd.to_string_lossy() }),
+		serde_json::json!({
+			"cwd": cwd.map(|p| p.to_string_lossy().into_owned()),
+		}),
 	)
 }
 
 /// `installAndPersist(source, { local })` — `local: false` writes user
 /// (global) settings, matching `pi install` without `--local`.
-pub(crate) fn package_install(cwd: &Path, source: &str, local: bool) -> Result<Value, String> {
+pub(crate) fn package_install(
+	cwd: Option<&Path>,
+	source: &str,
+	local: bool,
+) -> Result<Value, String> {
 	call_with_timeout(
 		"package.install",
 		serde_json::json!({
-			"cwd": cwd.to_string_lossy(),
+			"cwd": cwd.map(|p| p.to_string_lossy().into_owned()),
 			"source": source,
 			"local": local,
 		}),
@@ -579,11 +610,15 @@ pub(crate) fn package_install(cwd: &Path, source: &str, local: bool) -> Result<V
 
 /// `removeAndPersist(source, { local })` — returns whether a matching
 /// package was actually removed (the CLI exits non-zero when it wasn't).
-pub(crate) fn package_remove(cwd: &Path, source: &str, local: bool) -> Result<bool, String> {
+pub(crate) fn package_remove(
+	cwd: Option<&Path>,
+	source: &str,
+	local: bool,
+) -> Result<bool, String> {
 	let result = call_with_timeout(
 		"package.remove",
 		serde_json::json!({
-			"cwd": cwd.to_string_lossy(),
+			"cwd": cwd.map(|p| p.to_string_lossy().into_owned()),
 			"source": source,
 			"local": local,
 		}),

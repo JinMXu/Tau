@@ -104,6 +104,86 @@ fn open_new_file(path: &Path, private: bool) -> Result<std::fs::File, String> {
 		.map_err(|e| format!("failed to create {}: {e}", path.display()))
 }
 
+struct DirLockGuard {
+	lock_dir: PathBuf,
+}
+
+impl Drop for DirLockGuard {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir(&self.lock_dir);
+	}
+}
+
+fn lock_dir_for(path: &Path) -> PathBuf {
+	let target = std::fs::canonicalize(path)
+		.map(|p| strip_verbatim_prefix(&p))
+		.unwrap_or_else(|_| path.to_path_buf());
+	let mut os = target.into_os_string();
+	os.push(".lock");
+	PathBuf::from(os)
+}
+
+/// Cross-process file lock interoperable with Node `proper-lockfile`
+/// (`<path>.lock` directory created atomically via `mkdir`).
+pub(crate) fn with_pi_file_lock<T>(
+	path: &Path,
+	f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+	if let Some(parent) = path.parent() {
+		std::fs::create_dir_all(parent)
+			.map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+	}
+	let lock_dir = lock_dir_for(path);
+	const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+	const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+	let deadline = std::time::Instant::now() + MAX_WAIT;
+	let mut delay_ms = 20u64;
+	let mut perm_retries = 0u32;
+	let _guard = loop {
+		match std::fs::create_dir(&lock_dir) {
+			Ok(()) => {
+				break DirLockGuard {
+					lock_dir: lock_dir.clone(),
+				}
+			}
+			Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+				let is_stale = std::fs::metadata(&lock_dir)
+					.ok()
+					.and_then(|m| m.modified().ok())
+					.and_then(|mtime| std::time::SystemTime::now().duration_since(mtime).ok())
+					.is_some_and(|age| age > STALE_AFTER);
+				if is_stale {
+					let _ = std::fs::remove_dir_all(&lock_dir);
+					continue;
+				}
+				if std::time::Instant::now() >= deadline {
+					return Err(format!(
+						"timed out waiting for file lock on {}",
+						path.display()
+					));
+				}
+				std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+				delay_ms = (delay_ms * 2).min(100);
+			}
+			#[cfg(windows)]
+			Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && perm_retries < 5 => {
+				// Windows can briefly return ACCESS_DENIED while a just-removed
+				// lock directory is still in DELETE_PENDING state.
+				perm_retries += 1;
+				std::thread::sleep(std::time::Duration::from_millis(20));
+			}
+			Err(e) => {
+				let _ = &mut perm_retries;
+				return Err(format!(
+					"failed to acquire file lock {}: {e}",
+					lock_dir.display()
+				));
+			}
+		}
+	};
+	f()
+}
+
 /// Atomically write `data` to `path` via a unique sibling temp file + rename.
 /// When `private` is true, creates the temp file with mode `0600` on Unix so
 /// secrets are never readable during a chmod window.
@@ -288,5 +368,44 @@ mod tests {
 		// A sibling with a shared prefix must not match.
 		let sibling = dir.with_file_name("no-project-other");
 		assert!(!is_no_project(&sibling.to_string_lossy()));
+	}
+
+	#[test]
+	fn file_lock_serializes_contenders_and_cleans_up_lock_dir() {
+		let base = std::env::temp_dir().join(format!("tau-lock-test-{}", unique_suffix()));
+		std::fs::create_dir_all(&base).unwrap();
+		let target = base.join("auth.json");
+		std::fs::write(&target, "{}").unwrap();
+		let lock_path = lock_dir_for(&target);
+
+		let target2 = target.clone();
+		let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+		let (release_tx, release_rx) = std::sync::mpsc::channel();
+		let t1 = std::thread::spawn(move || {
+			with_pi_file_lock(&target2, || {
+				entered_tx.send(()).unwrap();
+				release_rx.recv().unwrap();
+				std::fs::write(&target2, "{\"step\":1}").map_err(|e| e.to_string())
+			})
+		});
+		entered_rx.recv().unwrap();
+		assert!(lock_path.is_dir(), "lock directory must exist while held");
+
+		let target3 = target.clone();
+		let t2 = std::thread::spawn(move || {
+			with_pi_file_lock(&target3, || {
+				let cur = std::fs::read_to_string(&target3).map_err(|e| e.to_string())?;
+				assert_eq!(cur, "{\"step\":1}");
+				std::fs::write(&target3, "{\"step\":2}").map_err(|e| e.to_string())
+			})
+		});
+		std::thread::sleep(std::time::Duration::from_millis(40));
+		release_tx.send(()).unwrap();
+		t1.join().unwrap().unwrap();
+		t2.join().unwrap().unwrap();
+
+		assert!(!lock_path.exists(), "lock directory must be cleaned up");
+		assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"step\":2}");
+		let _ = std::fs::remove_dir_all(&base);
 	}
 }

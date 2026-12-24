@@ -23,9 +23,17 @@ fn models_file_path() -> PathBuf {
 	pi::agent_dir().join("models.json")
 }
 
-/// Serializes models.json read-modify-write updates (same rationale as
-/// AUTH_MUTEX: the write is atomic, the read+write pair is not).
+/// Serializes models.json read-modify-write updates across threads AND
+/// across external pi / sidecar processes via `<models.json>.lock`.
 static MODELS_MUTEX: Mutex<()> = Mutex::new(());
+
+fn with_models_lock<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+	let _guard = MODELS_MUTEX
+		.lock()
+		.map_err(|e| format!("models lock poisoned: {e}"))?;
+	let path = models_file_path();
+	pi::with_pi_file_lock(&path, f)
+}
 
 /// Per-provider cache of built-in catalog models returned by the SDK daemon.
 static BUILTIN_MODELS_CACHE: Mutex<Option<HashMap<String, Vec<ProviderModelEntry>>>> =
@@ -155,18 +163,17 @@ fn validate_custom_provider(id: &str, config: &serde_json::Value) -> Result<(), 
 fn pi_upsert_custom_provider_inner(id: String, config: serde_json::Value) -> Result<(), String> {
 	let id = id.trim().to_string();
 	validate_custom_provider(&id, &config)?;
-	let _guard = MODELS_MUTEX
-		.lock()
-		.map_err(|e| format!("models lock poisoned: {e}"))?;
-	let mut doc = read_models_doc()?;
-	let providers = doc
-		.entry("providers".to_string())
-		.or_insert_with(|| serde_json::json!({}));
-	let map = providers
-		.as_object_mut()
-		.ok_or("models.json 'providers' must be an object")?;
-	map.insert(id, config);
-	write_models_doc(&doc)
+	with_models_lock(|| {
+		let mut doc = read_models_doc()?;
+		let providers = doc
+			.entry("providers".to_string())
+			.or_insert_with(|| serde_json::json!({}));
+		let map = providers
+			.as_object_mut()
+			.ok_or("models.json 'providers' must be an object")?;
+		map.insert(id, config);
+		write_models_doc(&doc)
+	})
 }
 
 #[tauri::command]
@@ -182,14 +189,13 @@ pub async fn pi_upsert_custom_provider(
 #[tauri::command]
 pub async fn pi_remove_custom_provider(id: String) -> Result<(), String> {
 	pi::run_blocking(move || {
-		let _guard = MODELS_MUTEX
-			.lock()
-			.map_err(|e| format!("models lock poisoned: {e}"))?;
-		let mut doc = read_models_doc()?;
-		if let Some(map) = doc.get_mut("providers").and_then(|p| p.as_object_mut()) {
-			map.remove(&id);
-		}
-		write_models_doc(&doc)
+		with_models_lock(|| {
+			let mut doc = read_models_doc()?;
+			if let Some(map) = doc.get_mut("providers").and_then(|p| p.as_object_mut()) {
+				map.remove(&id);
+			}
+			write_models_doc(&doc)
+		})
 	})
 	.await
 }
@@ -325,6 +331,9 @@ pub(super) fn apply_models_json(
 			if let Some(r) = p.get("reasoning").and_then(|v| v.as_bool()) {
 				slot.reasoning = r;
 			}
+			if let Some(arr) = p.get("input").and_then(|v| v.as_array()) {
+				slot.image = arr.iter().any(|i| i.as_str() == Some("image"));
+			}
 			if let Some(cw) = p.get("contextWindow").and_then(|v| v.as_u64()) {
 				slot.context_window = cw;
 			}
@@ -357,6 +366,23 @@ pub async fn pi_provider_models(provider: String) -> Result<Vec<ProviderModelEnt
 		.map_err(|e| e.to_string())?
 }
 
+fn merge_or_strip_nulls(
+	target: &mut serde_json::Map<String, serde_json::Value>,
+	incoming: &serde_json::Map<String, serde_json::Value>,
+) {
+	for (k, v) in incoming {
+		if v.is_null() {
+			target.remove(k);
+		} else {
+			target.insert(k.clone(), v.clone());
+		}
+	}
+}
+
+fn strip_null_fields(obj: &mut serde_json::Map<String, serde_json::Value>) {
+	obj.retain(|_, v| !v.is_null());
+}
+
 /// Upserts one model into `providers[provider].models` by id. Only the
 /// `models` array is touched; every other key of the provider entry
 /// (apiKey/baseUrl/compat/headers/...) passes through untouched.
@@ -375,54 +401,72 @@ pub async fn pi_provider_model_upsert(
 				return Err("model id must not be empty".into());
 			}
 			for key in ["contextWindow", "maxTokens"] {
-				if let Some(v) = obj.get(key) {
+				if let Some(v) = obj.get(key).filter(|v| !v.is_null()) {
 					if v.as_u64().is_none_or(|n| n == 0) {
 						return Err(format!("model {key} must be a positive integer"));
 					}
 				}
 			}
 		}
-		let _guard = MODELS_MUTEX
-			.lock()
-			.map_err(|e| format!("models lock poisoned: {e}"))?;
-		let mut doc = read_models_doc()?;
-		let providers = doc
-			.entry("providers".to_string())
-			.or_insert_with(|| serde_json::json!({}));
-		let map = providers
-			.as_object_mut()
-			.ok_or("models.json 'providers' must be an object")?;
-		let model_id = model
-			.get("id")
-			.and_then(|v| v.as_str())
-			.map(str::trim)
-			.unwrap_or("")
-			.to_string();
-		let mut model = model;
-		if let Some(obj) = model.as_object_mut() {
-			obj.insert(
-				"id".to_string(),
-				serde_json::Value::String(model_id.clone()),
-			);
-		}
-		let entry = map.entry(provider).or_insert_with(|| serde_json::json!({}));
-		let entry_obj = entry
-			.as_object_mut()
-			.ok_or("provider entry must be an object")?;
-		let models = entry_obj
-			.entry("models".to_string())
-			.or_insert_with(|| serde_json::json!([]));
-		let arr = models
-			.as_array_mut()
-			.ok_or("provider 'models' must be an array")?;
-		match arr
-			.iter_mut()
-			.find(|m| m.get("id").and_then(|v| v.as_str()) == Some(model_id.as_str()))
-		{
-			Some(slot) => *slot = model,
-			None => arr.push(model),
-		}
-		write_models_doc(&doc)
+		with_models_lock(|| {
+			let mut doc = read_models_doc()?;
+			let providers = doc
+				.entry("providers".to_string())
+				.or_insert_with(|| serde_json::json!({}));
+			let map = providers
+				.as_object_mut()
+				.ok_or("models.json 'providers' must be an object")?;
+			let model_id = model
+				.get("id")
+				.and_then(|v| v.as_str())
+				.map(str::trim)
+				.unwrap_or("")
+				.to_string();
+			let mut model = model;
+			if let Some(obj) = model.as_object_mut() {
+				obj.insert(
+					"id".to_string(),
+					serde_json::Value::String(model_id.clone()),
+				);
+			}
+			let entry = map.entry(provider).or_insert_with(|| serde_json::json!({}));
+			let entry_obj = entry
+				.as_object_mut()
+				.ok_or("provider entry must be an object")?;
+			let models = entry_obj
+				.entry("models".to_string())
+				.or_insert_with(|| serde_json::json!([]));
+			let arr = models
+				.as_array_mut()
+				.ok_or("provider 'models' must be an array")?;
+			match arr
+				.iter_mut()
+				.find(|m| m.get("id").and_then(|v| v.as_str()) == Some(model_id.as_str()))
+			{
+				Some(slot) => {
+					// Merge into the existing object so hand-written fields
+					// (api, baseUrl, headers, cost, compat, ...) survive edits,
+					// while null values clear form-managed optional fields.
+					if let (Some(existing), Some(incoming)) =
+						(slot.as_object_mut(), model.as_object())
+					{
+						merge_or_strip_nulls(existing, incoming);
+					} else {
+						if let Some(obj) = model.as_object_mut() {
+							strip_null_fields(obj);
+						}
+						*slot = model;
+					}
+				}
+				None => {
+					if let Some(obj) = model.as_object_mut() {
+						strip_null_fields(obj);
+					}
+					arr.push(model);
+				}
+			}
+			write_models_doc(&doc)
+		})
 	})
 	.await
 }
@@ -434,28 +478,27 @@ pub async fn pi_provider_model_remove(provider: String, model_id: String) -> Res
 	pi::run_blocking(move || {
 		let provider = provider.trim().to_string();
 		let model_id = model_id.trim().to_string();
-		let _guard = MODELS_MUTEX
-			.lock()
-			.map_err(|e| format!("models lock poisoned: {e}"))?;
-		let mut doc = read_models_doc()?;
-		if let Some(map) = doc.get_mut("providers").and_then(|p| p.as_object_mut()) {
-			let mut drop_entry = false;
-			if let Some(entry) = map.get_mut(&provider).and_then(|e| e.as_object_mut()) {
-				if let Some(models) = entry.get_mut("models").and_then(|m| m.as_array_mut()) {
-					models.retain(|m| {
-						m.get("id").and_then(|v| v.as_str()) != Some(model_id.as_str())
-					});
-					if models.is_empty() {
-						entry.remove("models");
+		with_models_lock(|| {
+			let mut doc = read_models_doc()?;
+			if let Some(map) = doc.get_mut("providers").and_then(|p| p.as_object_mut()) {
+				let mut drop_entry = false;
+				if let Some(entry) = map.get_mut(&provider).and_then(|e| e.as_object_mut()) {
+					if let Some(models) = entry.get_mut("models").and_then(|m| m.as_array_mut()) {
+						models.retain(|m| {
+							m.get("id").and_then(|v| v.as_str()) != Some(model_id.as_str())
+						});
+						if models.is_empty() {
+							entry.remove("models");
+						}
 					}
+					drop_entry = entry.is_empty();
 				}
-				drop_entry = entry.is_empty();
+				if drop_entry {
+					map.remove(&provider);
+				}
 			}
-			if drop_entry {
-				map.remove(&provider);
-			}
-		}
-		write_models_doc(&doc)
+			write_models_doc(&doc)
+		})
 	})
 	.await
 }
@@ -475,35 +518,67 @@ pub async fn pi_provider_model_override_upsert(
 		if model_id.is_empty() {
 			return Err("model id must not be empty".into());
 		}
-		if patch
+		let patch_obj = patch
 			.as_object()
-			.ok_or("override patch must be an object")?
-			.is_empty()
-		{
+			.ok_or("override patch must be an object")?;
+		if patch_obj.is_empty() {
 			return pi_provider_model_override_remove_inner(provider, model_id);
 		}
-		let _guard = MODELS_MUTEX
-			.lock()
-			.map_err(|e| format!("models lock poisoned: {e}"))?;
-		let mut doc = read_models_doc()?;
-		let providers = doc
-			.entry("providers".to_string())
-			.or_insert_with(|| serde_json::json!({}));
-		let map = providers
-			.as_object_mut()
-			.ok_or("models.json 'providers' must be an object")?;
-		let entry = map.entry(provider).or_insert_with(|| serde_json::json!({}));
-		let entry_obj = entry
-			.as_object_mut()
-			.ok_or("provider entry must be an object")?;
-		let overrides = entry_obj
-			.entry("modelOverrides".to_string())
-			.or_insert_with(|| serde_json::json!({}));
-		let obj = overrides
-			.as_object_mut()
-			.ok_or("provider 'modelOverrides' must be an object")?;
-		obj.insert(model_id, patch);
-		write_models_doc(&doc)
+		for key in ["contextWindow", "maxTokens"] {
+			if let Some(v) = patch_obj.get(key).filter(|v| !v.is_null()) {
+				if v.as_u64().is_none_or(|n| n == 0) {
+					return Err(format!("override {key} must be a positive integer"));
+				}
+			}
+		}
+		with_models_lock(|| {
+			let mut doc = read_models_doc()?;
+			let providers = doc
+				.entry("providers".to_string())
+				.or_insert_with(|| serde_json::json!({}));
+			let map = providers
+				.as_object_mut()
+				.ok_or("models.json 'providers' must be an object")?;
+			let entry = map
+				.entry(provider.clone())
+				.or_insert_with(|| serde_json::json!({}));
+			let entry_obj = entry
+				.as_object_mut()
+				.ok_or("provider entry must be an object")?;
+			let overrides = entry_obj
+				.entry("modelOverrides".to_string())
+				.or_insert_with(|| serde_json::json!({}));
+			let obj = overrides
+				.as_object_mut()
+				.ok_or("provider 'modelOverrides' must be an object")?;
+			let mut emptied_override = false;
+			if let (Some(existing), Some(incoming)) = (
+				obj.get_mut(&model_id).and_then(|v| v.as_object_mut()),
+				patch.as_object(),
+			) {
+				merge_or_strip_nulls(existing, incoming);
+				emptied_override = existing.is_empty();
+			} else {
+				let mut clean_patch = patch;
+				if let Some(p_obj) = clean_patch.as_object_mut() {
+					strip_null_fields(p_obj);
+					emptied_override = p_obj.is_empty();
+				}
+				if !emptied_override {
+					obj.insert(model_id.clone(), clean_patch);
+				}
+			}
+			if emptied_override {
+				obj.remove(&model_id);
+				if obj.is_empty() {
+					entry_obj.remove("modelOverrides");
+				}
+				if entry_obj.is_empty() {
+					map.remove(&provider);
+				}
+			}
+			write_models_doc(&doc)
+		})
 	})
 	.await
 }
@@ -524,29 +599,28 @@ fn pi_provider_model_override_remove_inner(
 ) -> Result<(), String> {
 	let provider = provider.trim().to_string();
 	let model_id = model_id.trim().to_string();
-	let _guard = MODELS_MUTEX
-		.lock()
-		.map_err(|e| format!("models lock poisoned: {e}"))?;
-	let mut doc = read_models_doc()?;
-	if let Some(map) = doc.get_mut("providers").and_then(|p| p.as_object_mut()) {
-		let mut drop_entry = false;
-		if let Some(entry) = map.get_mut(&provider).and_then(|e| e.as_object_mut()) {
-			let mut drop_key = false;
-			if let Some(overrides) = entry
-				.get_mut("modelOverrides")
-				.and_then(|o| o.as_object_mut())
-			{
-				overrides.remove(&model_id);
-				drop_key = overrides.is_empty();
+	with_models_lock(|| {
+		let mut doc = read_models_doc()?;
+		if let Some(map) = doc.get_mut("providers").and_then(|p| p.as_object_mut()) {
+			let mut drop_entry = false;
+			if let Some(entry) = map.get_mut(&provider).and_then(|e| e.as_object_mut()) {
+				let mut drop_key = false;
+				if let Some(overrides) = entry
+					.get_mut("modelOverrides")
+					.and_then(|o| o.as_object_mut())
+				{
+					overrides.remove(&model_id);
+					drop_key = overrides.is_empty();
+				}
+				if drop_key {
+					entry.remove("modelOverrides");
+				}
+				drop_entry = entry.is_empty();
 			}
-			if drop_key {
-				entry.remove("modelOverrides");
+			if drop_entry {
+				map.remove(&provider);
 			}
-			drop_entry = entry.is_empty();
 		}
-		if drop_entry {
-			map.remove(&provider);
-		}
-	}
-	write_models_doc(&doc)
+		write_models_doc(&doc)
+	})
 }

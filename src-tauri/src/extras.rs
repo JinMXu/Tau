@@ -67,10 +67,12 @@ mod tests {
 	#[test]
 	fn providers_merge_catalog_custom_and_auth() {
 		let _guard = crate::pi::ENV_GUARD.lock().unwrap();
+		let old_coding_dir = std::env::var_os("PI_CODING_AGENT_DIR");
 		let old_agent_dir = std::env::var_os("PI_AGENT_DIR");
 		let dir =
 			std::env::temp_dir().join(format!("pi-gui-providers-test-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
+		std::env::remove_var("PI_CODING_AGENT_DIR");
 		std::env::set_var("PI_AGENT_DIR", &dir);
 		set_test_builtin_providers(Some(vec![
 			("anthropic".to_string(), true),
@@ -99,6 +101,10 @@ mod tests {
 
 		set_test_builtin_providers(None);
 		std::fs::remove_dir_all(&dir).ok();
+		match old_coding_dir {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+		}
 		match old_agent_dir {
 			Some(v) => std::env::set_var("PI_AGENT_DIR", v),
 			None => std::env::remove_var("PI_AGENT_DIR"),
@@ -108,9 +114,11 @@ mod tests {
 	#[test]
 	fn custom_providers_upsert_merge_remove() {
 		let _guard = crate::pi::ENV_GUARD.lock().unwrap();
+		let old_coding_dir = std::env::var_os("PI_CODING_AGENT_DIR");
 		let old_agent_dir = std::env::var_os("PI_AGENT_DIR");
 		let dir = std::env::temp_dir().join(format!("pi-gui-models-test-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
+		std::env::remove_var("PI_CODING_AGENT_DIR");
 		std::env::set_var("PI_AGENT_DIR", &dir);
 
 		// Pre-existing content that must survive untouched (here: a provider
@@ -159,6 +167,10 @@ mod tests {
 		assert_eq!(list[0].id, "proxy-note");
 
 		std::fs::remove_dir_all(&dir).ok();
+		match old_coding_dir {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+		}
 		match old_agent_dir {
 			Some(v) => std::env::set_var("PI_AGENT_DIR", v),
 			None => std::env::remove_var("PI_AGENT_DIR"),
@@ -168,10 +180,12 @@ mod tests {
 	#[test]
 	fn custom_provider_validation_errors() {
 		let _guard = crate::pi::ENV_GUARD.lock().unwrap();
+		let old_coding_dir = std::env::var_os("PI_CODING_AGENT_DIR");
 		let old_agent_dir = std::env::var_os("PI_AGENT_DIR");
 		let dir =
 			std::env::temp_dir().join(format!("pi-gui-models-validation-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
+		std::env::remove_var("PI_CODING_AGENT_DIR");
 		std::env::set_var("PI_AGENT_DIR", &dir);
 
 		let good = || {
@@ -225,6 +239,10 @@ mod tests {
 		);
 
 		std::fs::remove_dir_all(&dir).ok();
+		match old_coding_dir {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+		}
 		match old_agent_dir {
 			Some(v) => std::env::set_var("PI_AGENT_DIR", v),
 			None => std::env::remove_var("PI_AGENT_DIR"),
@@ -284,10 +302,12 @@ mod tests {
 		// Env is process-global and cargo runs tests in parallel — hold the
 		// shared guard for the whole env-mutating section.
 		let _guard = crate::pi::ENV_GUARD.lock().unwrap();
+		let old_coding_dir = std::env::var_os("PI_CODING_AGENT_DIR");
 		let old_agent_dir = std::env::var_os("PI_AGENT_DIR");
 		// Point the agent dir at a temp folder so the real auth.json is untouched.
 		let dir = std::env::temp_dir().join(format!("pi-gui-auth-test-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
+		std::env::remove_var("PI_CODING_AGENT_DIR");
 		std::env::set_var("PI_AGENT_DIR", &dir);
 
 		let _ = tauri::async_runtime::block_on(pi_auth_set_key(
@@ -312,6 +332,10 @@ mod tests {
 
 		std::fs::remove_dir_all(&dir).ok();
 		// Restore the caller's environment (best effort).
+		match old_coding_dir {
+			Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+			None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+		}
 		match old_agent_dir {
 			Some(v) => std::env::set_var("PI_AGENT_DIR", v),
 			None => std::env::remove_var("PI_AGENT_DIR"),
@@ -355,6 +379,7 @@ mod tests {
 	/// Points PI_AGENT_DIR at a fresh temp dir; restores the old value on drop.
 	/// Guards with ENV_GUARD because the agent dir is process-global env.
 	struct AgentDirGuard {
+		old_coding: Option<std::ffi::OsString>,
 		old: Option<std::ffi::OsString>,
 		dir: PathBuf,
 		_guard: std::sync::MutexGuard<'static, ()>,
@@ -363,11 +388,14 @@ mod tests {
 	impl AgentDirGuard {
 		fn new(tag: &str) -> Self {
 			let guard = crate::pi::ENV_GUARD.lock().unwrap();
+			let old_coding = std::env::var_os("PI_CODING_AGENT_DIR");
 			let old = std::env::var_os("PI_AGENT_DIR");
 			let dir = std::env::temp_dir().join(format!("pi-gui-mcp-{tag}-{}", std::process::id()));
 			std::fs::create_dir_all(&dir).unwrap();
+			std::env::remove_var("PI_CODING_AGENT_DIR");
 			std::env::set_var("PI_AGENT_DIR", &dir);
 			AgentDirGuard {
+				old_coding,
 				old,
 				dir,
 				_guard: guard,
@@ -377,6 +405,10 @@ mod tests {
 
 	impl Drop for AgentDirGuard {
 		fn drop(&mut self) {
+			match &self.old_coding {
+				Some(v) => std::env::set_var("PI_CODING_AGENT_DIR", v),
+				None => std::env::remove_var("PI_CODING_AGENT_DIR"),
+			}
 			match &self.old {
 				Some(v) => std::env::set_var("PI_AGENT_DIR", v),
 				None => std::env::remove_var("PI_AGENT_DIR"),
@@ -522,6 +554,43 @@ mod tests {
 			serde_json::json!({"args": []}),
 		))
 		.is_err());
+
+		// Shared-project (.mcp.json) without a pi-global base starts with
+		// active_in_pi == false; disabling it materializes the full server
+		// definition into .pi/mcp.json (never an invalid bare `{"enabled":false}`).
+		let proj_path = std::path::PathBuf::from(&project);
+		std::fs::write(
+			proj_path.join(".mcp.json"),
+			r#"{"mcpServers":{"ext-only":{"command":"uvx","args":["mcp-ext"]}}}"#,
+		)
+		.unwrap();
+		let before = merged_mcp_servers(Some(&project)).unwrap();
+		let ext_before = before.iter().find(|s| s.name == "ext-only").unwrap();
+		assert!(!ext_before.active_in_pi);
+		assert!(!ext_before.editable);
+
+		tauri::async_runtime::block_on(pi_mcp_set_disabled(
+			"ext-only".into(),
+			true,
+			Some(project.clone()),
+		))
+		.unwrap();
+		let pi_proj_raw: serde_json::Value = serde_json::from_str(
+			&std::fs::read_to_string(proj_path.join(".pi").join("mcp.json")).unwrap(),
+		)
+		.unwrap();
+		assert_eq!(
+			pi_proj_raw["mcpServers"]["ext-only"]["command"],
+			serde_json::json!("uvx")
+		);
+		assert_eq!(
+			pi_proj_raw["mcpServers"]["ext-only"]["enabled"],
+			serde_json::json!(false)
+		);
+		let after = merged_mcp_servers(Some(&project)).unwrap();
+		let ext_after = after.iter().find(|s| s.name == "ext-only").unwrap();
+		assert!(ext_after.active_in_pi);
+		assert!(ext_after.disabled);
 	}
 
 	#[test]
@@ -572,7 +641,7 @@ mod tests {
 				{"id": "user-m", "input": ["text", "image"], "contextWindow": 32000, "maxTokens": 1000}
 			],
 			"modelOverrides": {
-				"catalog-m": {"reasoning": true, "contextWindow": 999},
+				"catalog-m": {"reasoning": true, "input": ["text", "image"], "contextWindow": 999},
 				"ghost": {"name": "no such model"}
 			}
 		});
@@ -584,6 +653,7 @@ mod tests {
 		assert!(cm.custom && cm.overridden);
 		assert_eq!(cm.name, "Renamed");
 		assert!(cm.reasoning);
+		assert!(cm.image);
 		assert_eq!(cm.context_window, 999);
 		assert_eq!(cm.max_tokens, 2048);
 		// New id appended from models.json.
@@ -625,7 +695,14 @@ mod tests {
 		// Upsert creates the models array; the other entry keys survive.
 		tauri::async_runtime::block_on(pi_provider_model_upsert(
 			"anthropic".into(),
-			serde_json::json!({"id": "my-model", "contextWindow": 100000, "maxTokens": 4000}),
+			serde_json::json!({
+				"id": "my-model",
+				"contextWindow": 100000,
+				"maxTokens": 4000,
+				"api": "openai-completions",
+				"cost": {"input": 1, "output": 2},
+				"compat": {"supportsStore": false}
+			}),
 		))
 		.unwrap();
 		let doc = read_models_doc().unwrap();
@@ -635,7 +712,7 @@ mod tests {
 		assert_eq!(entry["compat"], serde_json::json!({"a": 1}));
 		assert_eq!(entry["models"][0]["id"], "my-model");
 
-		// Same id replaces in place, array stays length 1.
+		// Same id merges in place: updated fields change, unknown fields survive.
 		tauri::async_runtime::block_on(pi_provider_model_upsert(
 			"anthropic".into(),
 			serde_json::json!({"id": "my-model", "contextWindow": 200000, "maxTokens": 8000}),
@@ -645,17 +722,53 @@ mod tests {
 		let models = doc["providers"]["anthropic"]["models"].as_array().unwrap();
 		assert_eq!(models.len(), 1);
 		assert_eq!(models[0]["contextWindow"], 200000);
+		assert_eq!(models[0]["api"], "openai-completions");
+		assert_eq!(
+			models[0]["cost"],
+			serde_json::json!({"input": 1, "output": 2})
+		);
+		assert_eq!(
+			models[0]["compat"],
+			serde_json::json!({"supportsStore": false})
+		);
 
-		// Override upsert adds modelOverrides without touching models.
+		// Passing null clears an optional field without dropping unknown fields.
+		tauri::async_runtime::block_on(pi_provider_model_upsert(
+			"anthropic".into(),
+			serde_json::json!({"id": "my-model", "maxTokens": null}),
+		))
+		.unwrap();
+		let doc = read_models_doc().unwrap();
+		let models = doc["providers"]["anthropic"]["models"].as_array().unwrap();
+		assert!(models[0].get("maxTokens").is_none());
+		assert_eq!(models[0]["contextWindow"], 200000);
+		assert_eq!(models[0]["api"], "openai-completions");
+
+		// Override upsert adds modelOverrides without touching models, and
+		// subsequent patches merge instead of dropping unknown fields.
 		tauri::async_runtime::block_on(pi_provider_model_override_upsert(
 			"anthropic".into(),
 			"my-model".into(),
-			serde_json::json!({"reasoning": true}),
+			serde_json::json!({"reasoning": true, "cost": {"input": 3}}),
+		))
+		.unwrap();
+		tauri::async_runtime::block_on(pi_provider_model_override_upsert(
+			"anthropic".into(),
+			"my-model".into(),
+			serde_json::json!({"input": ["text", "image"]}),
 		))
 		.unwrap();
 		let doc = read_models_doc().unwrap();
 		let entry = &doc["providers"]["anthropic"];
 		assert_eq!(entry["modelOverrides"]["my-model"]["reasoning"], true);
+		assert_eq!(
+			entry["modelOverrides"]["my-model"]["cost"],
+			serde_json::json!({"input": 3})
+		);
+		assert_eq!(
+			entry["modelOverrides"]["my-model"]["input"],
+			serde_json::json!(["text", "image"])
+		);
 		assert_eq!(entry["models"].as_array().unwrap().len(), 1);
 
 		// Empty patch object is a remove; the emptied modelOverrides key goes too.
