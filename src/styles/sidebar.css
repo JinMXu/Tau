@@ -22,7 +22,8 @@
 	align-items: center;
 	gap: var(--sp-2);
 	height: var(--titlebar-h);
-	padding: 0 var(--sp-3) 0 var(--sp-4);
+	/* 17px + 5px inside the 26px trigger (16px icon) = 22px shared icon rail. */
+	padding: 0 12px 0 17px;
 	border-bottom: 1px solid var(--sidebar-border);
 	flex-shrink: 0;
 	/* Slide the buttons smoothly when fullscreen drops the traffic-light
@@ -93,19 +94,19 @@
 	text-align: center;
 }
 
-/* 任务列表 heading row (search + filter-view actions). Normal-case 13px per
-   the ZCode reference — a quiet divider under the top actions rather than an
-   uppercase micro-label. Its text left-aligns with the section labels below
-   (group px-1 + label px-2 = 8px inset at the same content edge). */
+/* 任务列表 pinned bar (search + filter-view actions). Stays anchored above
+   the scroller so long session lists never push it away. Left 22px aligns
+   with the shared icon rail; right 17px + 5px button inset aligns the filter
+   icon edge with Ctrl+N / Ctrl+, at 22px from the right border. */
 .sidebar-list-title {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	height: 32px;
-	margin: var(--sp-2) 2px var(--sp-1) 0;
-	/* Content edge is px-2 (8px); +4px lines the text up with the section
-	   labels (label px-2 inside group px-1 at the same edge). */
-	padding: 0 8px 0 12px;
+	flex-shrink: 0;
+	height: 34px;
+	margin: 0;
+	padding: 0 17px 0 22px;
+	border-top: 1px solid var(--sidebar-border);
 	font-size: var(--fs-sm);
 	font-weight: 500;
 	color: var(--sidebar-muted);
@@ -115,14 +116,36 @@
 .sidebar-list-title-actions {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-1);
+	gap: 2px;
 }
 
-/* Slightly smaller inside the 32px row so the pair reads as part of the
+/* Slightly smaller inside the 34px row so the pair reads as part of the
    label line rather than a toolbar of its own. */
 .sidebar-list-title-actions .icon-btn {
 	width: 24px;
 	height: 24px;
+}
+
+.sidebar-list-title-actions .icon-btn.is-active {
+	color: var(--sidebar-fg);
+	background: var(--hover);
+}
+
+/* Quiet slim scrollbar that reveals on hover so it never crowds timestamps. */
+[data-slot="sidebar-content"]::-webkit-scrollbar {
+	width: 6px;
+}
+
+[data-slot="sidebar-content"]::-webkit-scrollbar-thumb {
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background-clip: content-box;
+}
+
+[data-slot="sidebar-content"]:hover::-webkit-scrollbar-thumb {
+	background: var(--scrollbar-thumb);
+	background-clip: content-box;
 }
 
 /* Shortcut hints inside the beUI menu buttons (new task / search / settings) */

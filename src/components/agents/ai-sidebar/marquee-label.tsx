@@ -2,14 +2,8 @@
 
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { EASE_OUT } from "@/lib/ease";
 
-const ROW_REVEAL = {
-  duration: 0.16,
-  ease: EASE_OUT,
-} as const;
-
-/** A row label that scrolls its overflow into view while the row is active. */
+/** A row label that truncates cleanly at rest and scrolls on hover when overflowing. */
 export function MarqueeLabel({ active, children }: { active: boolean; children: string }) {
   const reduce = useReducedMotion() ?? false;
   const viewportRef = useRef<HTMLSpanElement>(null);
@@ -21,7 +15,8 @@ export function MarqueeLabel({ active, children }: { active: boolean; children: 
       const viewport = viewportRef.current;
       const label = labelRef.current;
       if (!viewport || !label) return;
-      setDistance(label.scrollWidth > viewport.clientWidth ? label.scrollWidth + 24 : 0);
+      const next = label.scrollWidth > viewport.clientWidth ? label.scrollWidth + 24 : 0;
+      setDistance((prev) => (prev === next ? prev : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -34,23 +29,25 @@ export function MarqueeLabel({ active, children }: { active: boolean; children: 
 
   return (
     <span ref={viewportRef} className="block min-w-0 flex-1 overflow-hidden">
-      <motion.span
-        className="flex w-max items-center gap-6 whitespace-nowrap"
-        animate={{ x: running ? [0, -distance] : 0 }}
-        transition={
-          running
-            ? {
-                duration: Math.max(2.4, distance / 34),
-                ease: "linear",
-                repeat: Number.POSITIVE_INFINITY,
-                repeatDelay: 2,
-              }
-            : ROW_REVEAL
-        }
-      >
-        <span ref={labelRef}>{children}</span>
-        {running ? <span aria-hidden="true">{children}</span> : null}
-      </motion.span>
+      {running ? (
+        <motion.span
+          className="flex w-max items-center gap-6 whitespace-nowrap"
+          animate={{ x: [0, -distance] }}
+          transition={{
+            duration: Math.max(2.4, distance / 34),
+            ease: "linear",
+            repeat: Number.POSITIVE_INFINITY,
+            repeatDelay: 2,
+          }}
+        >
+          <span ref={labelRef}>{children}</span>
+          <span aria-hidden="true">{children}</span>
+        </motion.span>
+      ) : (
+        <span ref={labelRef} className="block truncate">
+          {children}
+        </span>
+      )}
     </span>
   );
 }

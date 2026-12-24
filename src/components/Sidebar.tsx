@@ -5,10 +5,11 @@ import {
 	CalendarClock,
 	ChevronsDownUp,
 	ChevronsUpDown,
-	Funnel,
+	ListFilter,
 	MessageSquare,
 	Pencil,
 	Search,
+	SquarePen,
 } from "lucide-react";
 import type { PiSessionInfo } from "../pi";
 import type { MessageCatalog } from "../i18n";
@@ -536,16 +537,34 @@ export const Sidebar = memo(function Sidebar({
 	const renderResourceIcon = useCallback(
 		(item: SidebarResource, expanded: boolean) => {
 			if (item.kind === "project") {
-				return expanded ? <FolderOpenIcon size={14} /> : <FolderIcon size={14} />;
+				return expanded ? (
+					<FolderOpenIcon
+						size={15}
+						className="text-sidebar-muted transition-colors group-hover/resource:text-sidebar-foreground"
+					/>
+				) : (
+					<FolderIcon
+						size={15}
+						className="text-sidebar-muted transition-colors group-hover/resource:text-sidebar-foreground"
+					/>
+				);
 			}
 			const session = sessionById.get(item.id);
-			if (!session) return <MessageSquare className="size-3.5 opacity-60" />;
+			if (!session) {
+				return (
+					<MessageSquare
+						size={14}
+						strokeWidth={1.6}
+						className="text-sidebar-muted/65 transition-colors group-hover/resource:text-sidebar-foreground/80 group-data-[active=true]/resource:text-sidebar-foreground"
+					/>
+				);
+			}
 			const isWorking = workingPaths.some((p) => sameSessionPath(p, session.path));
 			if (isWorking) {
 				return (
 					<Loader
 						variant="spinner"
-						size={12}
+						size={13}
 						label={t.sidebar.working}
 						className="shrink-0 text-primary"
 					/>
@@ -553,12 +572,18 @@ export const Sidebar = memo(function Sidebar({
 			}
 			// Automation-produced session: calendar icon marks its origin.
 			if (getAutomationBadge(automationBadges, session.path)) {
-				return <CalendarClock size={12} className="text-primary" />;
+				return <CalendarClock size={13.5} strokeWidth={1.75} className="text-primary" />;
 			}
 			if (pinnedSet.has(session.path)) {
-				return <PinIcon size={12} className="text-primary" />;
+				return <PinIcon size={13} className="text-primary" />;
 			}
-			return <MessageSquare className="size-3 opacity-55" />;
+			return (
+				<MessageSquare
+					size={14}
+					strokeWidth={1.6}
+					className="text-sidebar-muted/65 transition-colors group-hover/resource:text-sidebar-foreground/80 group-data-[active=true]/resource:text-sidebar-foreground"
+				/>
+			);
 		},
 		[sessionById, workingPaths, pinnedSet, automationBadges, t.sidebar.working],
 	);
@@ -568,7 +593,7 @@ export const Sidebar = memo(function Sidebar({
 			const session = sessionById.get(item.id);
 			if (!session) return null;
 			return (
-				<span className="text-[11px] text-sidebar-muted tabular-nums">
+				<span className="pl-1.5 text-[11px] text-sidebar-muted/85 tabular-nums">
 					{timeAgo(session.mtimeMs, lang)}
 				</span>
 			);
@@ -807,84 +832,82 @@ export const Sidebar = memo(function Sidebar({
 			    reachable. Compact spacing per the ZCode reference: a tight menu
 			    with the same content inset as the rows below, a divider under
 			    the group, then the 任务列表 heading line. */}
-			<AnimatedSidebarHeader className="gap-0 px-2 pb-0 pt-1">
-				<AnimatedSidebarGroup className="py-1">
-					<AnimatedSidebarMenu className="gap-0">
-						<AnimatedSidebarMenuItem>
-							<AnimatedSidebarMenuButton
-								icon={<PlusIcon size={15} />}
-								badge={
-									<kbd className="sidebar-kbd">
-										{MOD_KEY}
-										{MOD_KEY_SEP}N
-									</kbd>
-								}
-								disabled={busy}
-								onSelect={onNewTask}
-							>
-								{t.sidebar.newTask}
-							</AnimatedSidebarMenuButton>
-						</AnimatedSidebarMenuItem>
-						<AnimatedSidebarMenuItem>
-							<AnimatedSidebarMenuButton
-								icon={<CalendarClock size={15} />}
-								onSelect={onOpenAutomations}
-							>
-								{t.sidebar.automations}
-							</AnimatedSidebarMenuButton>
-						</AnimatedSidebarMenuItem>
-					</AnimatedSidebarMenu>
-				</AnimatedSidebarGroup>
+			<AnimatedSidebarHeader className="gap-0 px-3 py-1.5">
+				<AnimatedSidebarMenu className="gap-0.5">
+					<AnimatedSidebarMenuItem>
+						<AnimatedSidebarMenuButton
+							icon={<SquarePen size={15} strokeWidth={1.75} />}
+							badge={
+								<kbd className="sidebar-kbd">
+									{MOD_KEY}
+									{MOD_KEY_SEP}N
+								</kbd>
+							}
+							disabled={busy}
+							onSelect={onNewTask}
+						>
+							{t.sidebar.newTask}
+						</AnimatedSidebarMenuButton>
+					</AnimatedSidebarMenuItem>
+					<AnimatedSidebarMenuItem>
+						<AnimatedSidebarMenuButton
+							icon={<CalendarClock size={15} strokeWidth={1.75} />}
+							onSelect={onOpenAutomations}
+						>
+							{t.sidebar.automations}
+						</AnimatedSidebarMenuButton>
+					</AnimatedSidebarMenuItem>
+				</AnimatedSidebarMenu>
 			</AnimatedSidebarHeader>
 
-			<AnimatedSidebarContent>
-				{/* 任务列表 heading with search + filter-view actions (ZCode
-				    style). Kept at the top of the scroller so long lists push
-				    it away the same way the section labels do. */}
-				<div className="sidebar-list-title">
-					<span>{t.sidebar.listTitle}</span>
-					<span className="sidebar-list-title-actions">
-						<Tooltip content={`${t.app.search} (${MOD_KEY}${MOD_KEY_SEP}K)`} side="bottom">
-							<button
-								type="button"
-								className="icon-btn"
-								onClick={onOpenSearch}
-								aria-label={t.app.search}
-							>
-								<Search size={14} />
-							</button>
-						</Tooltip>
-						<DropdownMenu>
-							{/* Tooltip outside, Trigger inside: the Trigger clones its
-							    single child to attach the menu wiring, and that child
-							    must be the real focusable element, not a Tooltip. */}
-							<Tooltip content={t.sidebar.filterView} side="bottom">
-								<DropdownMenuTrigger>
-									<button
-										type="button"
-										className="icon-btn"
-										aria-label={t.sidebar.filterView}
-									>
-										<Funnel size={14} />
-									</button>
-								</DropdownMenuTrigger>
-							</Tooltip>
-							<DropdownMenuContent align="end" className="min-w-36">
-								<DropdownMenuRadioGroup
-									value={view}
-									onValueChange={(v) => setView(v as SidebarView)}
+			{/* 任务列表 heading with search + filter-view actions, pinned above
+			    the scroller so it stays reachable when browsing long lists. */}
+			<div className="sidebar-list-title">
+				<span>{t.sidebar.listTitle}</span>
+				<span className="sidebar-list-title-actions">
+					<Tooltip content={`${t.app.search} (${MOD_KEY}${MOD_KEY_SEP}K)`} side="bottom">
+						<button
+							type="button"
+							className="icon-btn"
+							onClick={onOpenSearch}
+							aria-label={t.app.search}
+						>
+							<Search size={14} strokeWidth={1.75} />
+						</button>
+					</Tooltip>
+					<DropdownMenu>
+						{/* Tooltip outside, Trigger inside: the Trigger clones its
+						    single child to attach the menu wiring, and that child
+						    must be the real focusable element, not a Tooltip. */}
+						<Tooltip content={t.sidebar.filterView} side="bottom">
+							<DropdownMenuTrigger>
+								<button
+									type="button"
+									className={cn("icon-btn", view !== "projects" && "is-active")}
+									aria-label={t.sidebar.filterView}
 								>
-									<DropdownMenuRadioItem value="projects">
-										{t.sidebar.viewByProject}
-									</DropdownMenuRadioItem>
-									<DropdownMenuRadioItem value="recent">
-										{t.sidebar.viewRecent}
-									</DropdownMenuRadioItem>
-								</DropdownMenuRadioGroup>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</span>
-				</div>
+									<ListFilter size={14} strokeWidth={1.75} />
+								</button>
+							</DropdownMenuTrigger>
+						</Tooltip>
+						<DropdownMenuContent align="end" className="min-w-36">
+							<DropdownMenuRadioGroup
+								value={view}
+								onValueChange={(v) => setView(v as SidebarView)}
+							>
+								<DropdownMenuRadioItem value="projects">
+									{t.sidebar.viewByProject}
+								</DropdownMenuRadioItem>
+								<DropdownMenuRadioItem value="recent">
+									{t.sidebar.viewRecent}
+								</DropdownMenuRadioItem>
+							</DropdownMenuRadioGroup>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</span>
+			</div>
+
+			<AnimatedSidebarContent className="pt-1 pb-2">
 
 				{view === "recent" ? (
 					// 最近更新: flat buckets, pinned state not specially treated.
@@ -953,9 +976,9 @@ export const Sidebar = memo(function Sidebar({
 										}
 									>
 										{allProjectsExpanded ? (
-											<ChevronsDownUp size={14} />
+											<ChevronsDownUp size={13.5} strokeWidth={1.75} />
 										) : (
-											<ChevronsUpDown size={14} />
+											<ChevronsUpDown size={13.5} strokeWidth={1.75} />
 										)}
 									</button>
 								</Tooltip>
@@ -966,7 +989,7 @@ export const Sidebar = memo(function Sidebar({
 									onClick={onCreateProject}
 									aria-label={t.sidebar.addProject}
 								>
-									<PlusIcon size={14} />
+									<PlusIcon size={13.5} />
 								</button>
 							</Tooltip>
 						</span>
@@ -1008,7 +1031,7 @@ export const Sidebar = memo(function Sidebar({
 										onClick={onNewTaskNoProject}
 										aria-label={t.sidebar.newTask}
 									>
-										<PlusIcon size={14} />
+										<PlusIcon size={13.5} />
 									</button>
 								</Tooltip>
 							</span>
@@ -1022,7 +1045,7 @@ export const Sidebar = memo(function Sidebar({
 				)}
 			</AnimatedSidebarContent>
 
-			<AnimatedSidebarFooter>
+			<AnimatedSidebarFooter className="px-3 py-2">
 				<AnimatedSidebarMenu>
 					<AnimatedSidebarMenuItem>
 						<AnimatedSidebarMenuButton

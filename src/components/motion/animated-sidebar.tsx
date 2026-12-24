@@ -605,7 +605,7 @@ export const AnimatedSidebarContent = forwardRef<
       ref={forwardedRef}
       data-slot="sidebar-content"
       className={cn(
-        "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden overscroll-contain px-2 py-2",
+        "flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pr-1.5 py-2",
         className,
       )}
     />
@@ -659,7 +659,7 @@ export const AnimatedSidebarGroupLabel = forwardRef<
       aria-hidden={collapsed}
       data-slot="sidebar-group-label"
       className={cn(
-        "mb-1 h-7 overflow-hidden px-2 text-[11px] font-medium uppercase tracking-[0.06em] text-sidebar-muted transition-opacity",
+        "mb-1 flex h-7 items-center overflow-hidden px-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-sidebar-muted transition-opacity",
         collapsed ? "opacity-0" : "opacity-100",
         className,
       )}
@@ -790,7 +790,7 @@ export function AnimatedSidebarMenuButton({
       {icon ? (
         <span
           aria-hidden="true"
-          className="relative z-10 grid size-5 shrink-0 place-items-center"
+          className="relative z-10 grid size-4 shrink-0 place-items-center"
         >
           {icon}
         </span>
