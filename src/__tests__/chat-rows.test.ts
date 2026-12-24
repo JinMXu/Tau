@@ -546,4 +546,42 @@ describe("buildChatRows layout stability", () => {
 		expect(textRows[1].last).toBe(true);
 		expect(textRows[0].last).toBe(false);
 	});
+
+	it("surfaces live tool_execution_update partialResult until the final tool result attaches", () => {
+		const liveMessages = [
+			msg("user", [{ kind: "text", text: "run mcp" }]),
+			msg("assistant", [
+				{
+					kind: "tool",
+					id: "call_1",
+					name: "mcp_query",
+					args: '{"q":"status"}',
+					partialResult: "chunk-1...",
+				},
+			]),
+		];
+		const liveRows = buildChatRows(attachToolResults(liveMessages), {
+			working: true,
+			streaming: false,
+		});
+		const liveGroup = liveRows.find((r) => r.kind === "group");
+		expect(liveGroup?.kind === "group").toBe(true);
+		if (!liveGroup || liveGroup.kind !== "group") return;
+		expect(liveGroup.entries[0].result?.args).toBe("chunk-1...");
+		expect(liveGroup.entries[0].resultStreaming).toBe(true);
+		expect(liveGroup.entries[0].running).toBe(true);
+
+		const settledMessages = [
+			...liveMessages,
+			msg("tool", [{ kind: "tool", name: "mcp_query", args: "final-output", result: true }]),
+		];
+		const settledRows = buildChatRows(attachToolResults(settledMessages), {
+			working: false,
+			streaming: false,
+		});
+		const settledGroup = settledRows.find((r) => r.kind === "group");
+		if (!settledGroup || settledGroup.kind !== "group") return;
+		expect(settledGroup.entries[0].result?.args).toBe("final-output");
+		expect(settledGroup.entries[0].resultStreaming).toBe(false);
+	});
 });

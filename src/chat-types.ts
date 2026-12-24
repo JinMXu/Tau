@@ -6,10 +6,16 @@ export type ToolBlock = {
 	kind: "tool";
 	name: string;
 	args: string;
+	/** Tool call ID (`toolCall.id`), used to match live `tool_execution_update` events. */
+	id?: string;
+	/** Live streaming output (`tool_execution_update`) before the final `toolResult` commits. */
+	partialResult?: string;
 	/** Tool *result* (output), as opposed to a tool call (arguments). */
 	result?: boolean;
 	/** Tool result marked as an error by pi. */
 	error?: boolean;
+	/** Images returned by the tool result (base64 payload, no data-url prefix). */
+	images?: { mimeType: string; data: string }[];
 };
 export type Block = TextBlock | ThinkingBlock | ToolBlock;
 

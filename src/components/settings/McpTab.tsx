@@ -5,6 +5,7 @@ import {
 	piMcpRemoveServer,
 	piMcpServers,
 	piMcpSetDisabled,
+	piMcpUpsertServer,
 	type McpServerEntry,
 } from "../../pi";
 import { McpServerDialog } from "../McpServerDialog";
@@ -63,6 +64,23 @@ export function McpTab({
 					entry.name,
 				),
 			);
+		} catch (e) {
+			onNotifyError(String(e));
+		}
+	};
+
+	const importMcpServer = async (entry: McpServerEntry) => {
+		try {
+			const targetScope =
+				entry.source === "shared-project" && mcpScope ? ("project" as const) : ("global" as const);
+			const nextCfg: Record<string, unknown> = { ...entry.config };
+			delete nextCfg.disabled;
+			if (entry.disabled) {
+				nextCfg.enabled = false;
+			}
+			await piMcpUpsertServer(targetScope, mcpScope || null, entry.name, nextCfg);
+			void refreshMcpServers();
+			onNotify(t.settings.mcpImported.replace("{name}", entry.name));
 		} catch (e) {
 			onNotifyError(String(e));
 		}
@@ -176,12 +194,22 @@ export function McpTab({
 										<span className="provider-status" title={entry.sourcePath}>
 											{mcpSourceLabel(entry.source)}
 										</span>
+										{entry.activeInPi === false && (
+											<span className="provider-status" title={t.settings.mcpReadonlyHint}>
+												{t.settings.mcpExternalBadge}
+											</span>
+										)}
 									</div>
 									<span className="mcp-cmd mono">
 										{entry.transport} · {mcpCommandPreview(entry)}
 									</span>
 								</div>
 								<div className="mcp-actions">
+									{entry.activeInPi === false && (
+										<Btn small kind="primary" onClick={() => void importMcpServer(entry)}>
+											{t.settings.mcpImportToPi}
+										</Btn>
+									)}
 									{entry.editable && (
 										<>
 											<Btn

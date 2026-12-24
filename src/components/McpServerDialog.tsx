@@ -93,9 +93,11 @@ function formFromEntry(entry: McpServerEntry, scopeProject: string | null): McpS
 		? c.args.filter((a): a is string => typeof a === "string").join(" ")
 		: "";
 	const timeout =
-		typeof c.requestTimeoutMs === "number" && c.requestTimeoutMs > 0
-			? String(c.requestTimeoutMs)
-			: "";
+		typeof c.timeout === "number" && c.timeout > 0
+			? String(c.timeout)
+			: typeof c.requestTimeoutMs === "number" && c.requestTimeoutMs > 0
+				? String(Math.max(1, Math.round(c.requestTimeoutMs / 1000)))
+				: "";
 	return {
 		name: entry.name,
 		scope:
@@ -133,7 +135,16 @@ function validateForm(
 	return null;
 }
 
-const FORM_KEYS = ["command", "args", "cwd", "env", "url", "headers", "requestTimeoutMs"] as const;
+const FORM_KEYS = [
+	"command",
+	"args",
+	"cwd",
+	"env",
+	"url",
+	"headers",
+	"timeout",
+	"requestTimeoutMs",
+] as const;
 
 function buildConfig(form: McpServerForm, editing: McpServerEntry | null): Record<string, unknown> {
 	const config: Record<string, unknown> = { ...(editing?.config ?? {}) };
@@ -150,8 +161,8 @@ function buildConfig(form: McpServerForm, editing: McpServerEntry | null): Recor
 		const headers = linesToRecord(form.headersText);
 		if (headers && Object.keys(headers).length) config.headers = headers;
 	}
-	const timeout = Number.parseInt(form.timeout, 10);
-	if (Number.isFinite(timeout) && timeout > 0) config.requestTimeoutMs = timeout;
+	const timeout = Number(form.timeout.trim());
+	if (Number.isFinite(timeout) && timeout > 0) config.timeout = timeout;
 	return config;
 }
 
@@ -421,7 +432,7 @@ export function McpServerDialog({
 							type="number"
 							min={1}
 							value={form.timeout}
-							placeholder="30000"
+							placeholder="60"
 							onChange={(v) => patch({ timeout: v })}
 						/>
 					</div>

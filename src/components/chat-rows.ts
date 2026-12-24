@@ -626,13 +626,21 @@ function groupEntryFor(msg: ChatMessage, i: number, item: MessageItem): GroupEnt
 			running: false,
 		};
 	}
-	const resultStreaming = item.attachedStreaming.get(i) ?? false;
+	const attached = item.attached.get(i) ?? null;
+	const hasLivePartial = !b.result && !attached && Boolean(b.partialResult);
+	const result: ToolBlockT | null = b.result
+		? b
+		: (attached ??
+			(hasLivePartial
+				? { kind: "tool", name: b.name, args: b.partialResult!, result: true }
+				: null));
+	const resultStreaming = (item.attachedStreaming.get(i) ?? false) || hasLivePartial;
 	return {
 		kind: "tool",
 		msgId: msg.id,
 		blockIndex: i,
 		block: b,
-		result: b.result ? b : (item.attached.get(i) ?? null),
+		result,
 		resultStreaming,
 		running: (msg.streaming && i === msg.blocks.length - 1) || resultStreaming,
 	};

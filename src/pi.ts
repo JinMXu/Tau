@@ -452,23 +452,23 @@ export interface PiProviderModel {
 	overridden: boolean;
 }
 
-/** models.json model payload (`ModelsJsonModel`); only set fields are written. */
+/** models.json model payload (`ModelsJsonModel`); null clears optional fields. */
 export interface PiProviderModelUpsert {
 	id: string;
-	name?: string;
+	name?: string | null;
 	reasoning?: boolean;
 	input?: string[];
-	contextWindow?: number;
-	maxTokens?: number;
+	contextWindow?: number | null;
+	maxTokens?: number | null;
 }
 
-/** models.json `modelOverrides` patch; an empty patch removes the override. */
+/** models.json `modelOverrides` patch; an empty patch removes the override, null clears a field. */
 export interface PiProviderModelPatch {
-	name?: string;
+	name?: string | null;
 	reasoning?: boolean;
 	input?: string[];
-	contextWindow?: number;
-	maxTokens?: number;
+	contextWindow?: number | null;
+	maxTokens?: number | null;
 }
 
 export async function piProviderModels(provider: string): Promise<PiProviderModel[]> {
@@ -588,6 +588,8 @@ export interface McpServerEntry {
 	sourcePath: string;
 	/** True when the GUI can edit/delete the entry in place. */
 	editable: boolean;
+	/** True when defined in `~/.pi/agent/mcp.json` or `<project>/.pi/mcp.json`. */
+	activeInPi?: boolean;
 	transport: "stdio" | "http" | "socket";
 }
 
@@ -644,16 +646,32 @@ export async function gitGraphLog(project: string, limit = 200): Promise<GitComm
 	return invoke("git_graph_log", { project, limit });
 }
 
-export async function piPackages(): Promise<PiPackageEntry[]> {
-	return invoke("pi_packages");
+export async function piPackages(workspace?: string | null): Promise<PiPackageEntry[]> {
+	return invoke("pi_packages", { workspace: workspace ?? null });
 }
 
-export async function piPackageInstall(source: string): Promise<void> {
-	return invoke("pi_package_install", { source });
+export async function piPackageInstall(
+	source: string,
+	workspace?: string | null,
+	local = false,
+): Promise<void> {
+	return invoke("pi_package_install", {
+		source,
+		workspace: workspace ?? null,
+		local,
+	});
 }
 
-export async function piPackageRemove(source: string): Promise<void> {
-	return invoke("pi_package_remove", { source });
+export async function piPackageRemove(
+	source: string,
+	workspace?: string | null,
+	local = false,
+): Promise<void> {
+	return invoke("pi_package_remove", {
+		source,
+		workspace: workspace ?? null,
+		local,
+	});
 }
 
 /** List skills across every discovery root (user, project, package).

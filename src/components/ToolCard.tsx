@@ -1,4 +1,5 @@
-import { memo, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
 	Brain,
 	ChevronDown,
@@ -145,6 +146,28 @@ export const ToolCard = memo(function ToolCard({
 	const error = block.error || result?.error;
 	const callArgs = block.result ? "" : block.args;
 	const output = (block.result ? block.args : (result?.args ?? "")).replace(/\n+$/, "");
+	const resultImages = useMemo(
+		() => ((block.result ? block.images : result?.images) ?? []).filter((img) => img.data.length > 0),
+		[block.result, block.images, result?.images],
+	);
+	const [preview, setPreview] = useState<number | null>(null);
+	useEffect(() => {
+		if (preview === null) return;
+		const onKey = (e: KeyboardEvent) => {
+			e.stopPropagation();
+			if (e.key === "Escape") {
+				setPreview(null);
+			} else if (e.key === "ArrowRight") {
+				setPreview((v) => (v === null ? v : (v + 1) % resultImages.length));
+			} else if (e.key === "ArrowLeft") {
+				setPreview((v) =>
+					v === null ? v : (v - 1 + resultImages.length) % resultImages.length,
+				);
+			}
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [preview, resultImages.length]);
 	const verb = useMemo(() => toolVerb(block.name, running, t), [block.name, running, t]);
 	const isPath = isFilePathTool(block.name);
 
@@ -230,6 +253,50 @@ export const ToolCard = memo(function ToolCard({
 					</ToolResultOutput>
 				</div>
 			) : null}
+			{resultImages.length > 0 ? (
+				<div className="mt-2 flex flex-wrap gap-2">
+					{resultImages.map((img, i) => (
+						<button
+							key={i}
+							type="button"
+							className="msg-img-btn"
+							aria-label={(t?.chat.imageIndex ?? "Image {n} of {total}")
+								.replace("{n}", String(i + 1))
+								.replace("{total}", String(resultImages.length))}
+							onClick={() => setPreview(i)}
+						>
+							<img
+								src={`data:${img.mimeType};base64,${img.data}`}
+								alt=""
+								className="max-h-40 max-w-full rounded-md border border-border/60 object-contain"
+							/>
+						</button>
+					))}
+				</div>
+			) : null}
+			{preview !== null && resultImages[preview] && typeof document !== "undefined"
+				? createPortal(
+						<div
+							className="img-overlay"
+							role="dialog"
+							aria-modal="true"
+							aria-label={t?.chat.imagePreview ?? "Image preview"}
+							onClick={() => setPreview(null)}
+						>
+							<img
+								src={`data:${resultImages[preview].mimeType};base64,${resultImages[preview].data}`}
+								alt=""
+								onClick={(e) => e.stopPropagation()}
+							/>
+							{resultImages.length > 1 ? (
+								<span className="img-overlay-count">
+									{preview + 1} / {resultImages.length}
+								</span>
+							) : null}
+						</div>,
+						document.body,
+					)
+				: null}
 		</ToolResult>
 	);
 });

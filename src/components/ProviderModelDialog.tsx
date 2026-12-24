@@ -80,26 +80,25 @@ export function ProviderModelDialog({
 		setBusy(true);
 		setError(null);
 		try {
+			const trimmedName = name.trim();
 			if (mode === "edit-override") {
 				const patch: PiProviderModelPatch = {
+					name: trimmedName || null,
 					reasoning,
 					input: image ? ["text", "image"] : ["text"],
+					contextWindow: cwNum ?? null,
+					maxTokens: mtNum ?? null,
 				};
-				const trimmedName = name.trim();
-				if (trimmedName) patch.name = trimmedName;
-				if (cwNum !== undefined) patch.contextWindow = cwNum;
-				if (mtNum !== undefined) patch.maxTokens = mtNum;
 				await piProviderModelOverrideUpsert(provider, trimmedId, patch);
 			} else {
 				const model: PiProviderModelUpsert = {
 					id: trimmedId,
+					name: trimmedName || null,
+					reasoning,
 					input: image ? ["text", "image"] : ["text"],
+					contextWindow: cwNum ?? null,
+					maxTokens: mtNum ?? null,
 				};
-				const trimmedName = name.trim();
-				if (trimmedName) model.name = trimmedName;
-				if (reasoning) model.reasoning = true;
-				if (cwNum !== undefined) model.contextWindow = cwNum;
-				if (mtNum !== undefined) model.maxTokens = mtNum;
 				await piProviderModelUpsert(provider, model);
 			}
 			onSaved(t.settings.modelSaved);

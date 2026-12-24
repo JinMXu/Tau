@@ -53,6 +53,7 @@ export interface ChatWorkspaceState {
 	extensionWidgets: Record<string, { lines: string[]; placement: "aboveEditor" | "belowEditor" }>;
 	extensionStatus: string[];
 	externalDraft: string | null;
+	jumpMessageId: number | null;
 }
 
 export const chatStore = createStore<ChatWorkspaceState>({
@@ -92,6 +93,7 @@ export const chatStore = createStore<ChatWorkspaceState>({
 	extensionWidgets: {},
 	extensionStatus: [],
 	externalDraft: null,
+	jumpMessageId: null,
 });
 
 export function useChatStore<S>(selector: (state: ChatWorkspaceState) => S): S {

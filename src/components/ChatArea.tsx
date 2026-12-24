@@ -627,6 +627,7 @@ const ChatActiveView = memo(function ChatActiveView({
 	const [rightTab, setRightTab] = useState<RightPanelTab>("diff");
 	const [previewFilePath, setPreviewFilePath] = useState<string | null>(null);
 	const [diffScope, setDiffScope] = useState<DiffScope>("all");
+	const jumpMessageId = useChatStore((s) => s.jumpMessageId);
 	const effectiveWorkspace = session?.project ?? workspace;
 	useEffect(() => {
 		setPreviewFilePath(null);
@@ -918,7 +919,7 @@ const ChatActiveView = memo(function ChatActiveView({
 							autoRetry={autoRetry}
 							t={t}
 							searchQuery={searchOpen ? searchQuery : undefined}
-							searchActiveMessageId={activeMessageId}
+							searchActiveMessageId={jumpMessageId ?? activeMessageId}
 							turnStartTime={turnStartTime}
 							turnChanges={turnChanges}
 							onOpenDiff={openDiffPanel}

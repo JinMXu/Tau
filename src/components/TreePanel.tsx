@@ -100,10 +100,10 @@ function extractText(content: unknown): string {
 		.trim();
 }
 
-/** The message text of a user entry (for copy/fork). */
-function entryUserText(entry: PiTreeEntry): string {
-	if (entry.type !== "message" || entry.message?.role !== "user") return "";
-	return extractText(entry.message.content);
+/** The message text of a message entry (for copy). */
+function entryCopyText(entry: PiTreeEntry): string {
+	if (entry.type !== "message") return "";
+	return extractText(entry.message?.content);
 }
 
 function entryRole(entry: PiTreeEntry): "user" | "assistant" | "tool" | "meta" {
@@ -129,15 +129,19 @@ interface FlatNode {
 export function TreePanel({
 	open,
 	data,
+	activeEntryIds,
 	t,
 	onClose,
 	onFork,
+	onJump,
 }: {
 	open: boolean;
 	data: PiTreeData | null;
+	activeEntryIds?: ReadonlySet<string>;
 	t: MessageCatalog;
 	onClose: () => void;
-	onFork: (entryId: string) => void;
+	onFork: (entryId: string, role?: string) => void;
+	onJump?: (entryId: string) => void;
 }) {
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<FilterMode>("default");
@@ -215,6 +219,11 @@ export function TreePanel({
 		} else if (e.key === "End") {
 			e.preventDefault();
 			setSelectedId(visibleIds[visibleIds.length - 1]);
+		} else if (e.key === "Enter") {
+			if (selectedId && onJump && activeEntryIds?.has(selectedId)) {
+				e.preventDefault();
+				onJump(selectedId);
+			}
 		} else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
 			// Standard tree behaviour: Right expands a collapsed branch, Left
 			// collapses an expanded one. Without this the chevron was only
@@ -263,7 +272,7 @@ export function TreePanel({
 
 	const copySelected = async () => {
 		if (!selected) return;
-		const text = entryUserText(selected.entry);
+		const text = entryCopyText(selected.entry);
 		if (!text) return;
 		try {
 			await navigator.clipboard.writeText(text);
@@ -380,16 +389,29 @@ export function TreePanel({
 					<>
 						<span className="tree-actions-hint">{entryLabel(selected.entry, t)}</span>
 						<div className="tree-actions-buttons">
-							{selected.entry.type === "message" && selected.entry.message?.role === "user" && (
-								<button className="btn secondary" onClick={() => onFork(selected.entry.id)}>
-									<BranchIcon size={13} />
-									<span>{t.tree.forkHere}</span>
+							{onJump && activeEntryIds?.has(selected.entry.id) && (
+								<button className="btn secondary" onClick={() => onJump(selected.entry.id)}>
+									<ChevronRightIcon size={13} />
+									<span>{t.tree.jumpHere}</span>
 								</button>
 							)}
-							<button className="btn secondary" onClick={() => void copySelected()}>
-								{copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-								<span>{copied ? t.chat.copied : t.tree.copyText}</span>
-							</button>
+							{selected.entry.type === "message" &&
+								(selected.entry.message?.role === "user" ||
+									selected.entry.message?.role === "assistant") && (
+									<button
+										className="btn secondary"
+										onClick={() => onFork(selected.entry.id, selected.entry.message?.role)}
+									>
+										<BranchIcon size={13} />
+										<span>{t.tree.forkHere}</span>
+									</button>
+								)}
+							{Boolean(entryCopyText(selected.entry)) && (
+								<button className="btn secondary" onClick={() => void copySelected()}>
+									{copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+									<span>{copied ? t.chat.copied : t.tree.copyText}</span>
+								</button>
+							)}
 						</div>
 					</>
 				) : (

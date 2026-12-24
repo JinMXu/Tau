@@ -118,17 +118,23 @@ export function ExtensionsTab({
 	const [skillQuery, setSkillQuery] = useState("");
 	const [extTab, setExtTab] = useState<"skills" | "packages">("skills");
 	const [skillProjectSel, setSkillProjectSel] = useState<string | null>(null);
+	const [packageScope, setPackageScope] = useState<string>("");
 	const skillProject = skillProjectSel ?? workspace ?? null;
-	const cacheHit = extensionCache && extensionCache.workspace === skillProject;
-	const [packages, setPackages] = useState<PiPackageEntry[]>(() => extensionCache?.packages ?? []);
+	const activePackageWorkspace = packageScope || skillProject;
+	const cacheHit = extensionCache && extensionCache.workspace === activePackageWorkspace;
+	const [packages, setPackages] = useState<PiPackageEntry[]>(() =>
+		cacheHit ? (extensionCache?.packages ?? []) : [],
+	);
 	const [skills, setSkills] = useState<PiSkillEntry[]>(() =>
 		cacheHit ? (extensionCache?.skills ?? []) : [],
 	);
-	const [packagesLoading, setPackagesLoading] = useState(!extensionCache);
+	const [packagesLoading, setPackagesLoading] = useState(!cacheHit);
 	const [skillsLoading, setSkillsLoading] = useState(!cacheHit);
 	const [customSource, setCustomSource] = useState("");
 	const [busySource, setBusySource] = useState<string | null>(null);
-	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+	const [pendingRemove, setPendingRemove] = useState<{ source: string; local: boolean } | null>(
+		null,
+	);
 	const [catalog, setCatalog] = useState<CatalogPackage[]>([]);
 	useEffect(() => {
 		if (extTab !== "packages" || catalog.length > 0) return;
@@ -145,15 +151,16 @@ export function ExtensionsTab({
 		if (!extensionCache) {
 			setPackagesLoading(true);
 			setSkillsLoading(true);
-		} else if (extensionCache.workspace !== skillProject) {
+		} else if (extensionCache.workspace !== activePackageWorkspace) {
+			setPackagesLoading(true);
 			setSkillsLoading(true);
 		}
 		try {
-			const pkgs = await piPackages();
+			const pkgs = await piPackages(activePackageWorkspace);
 			const skillList = await piInstalledSkills(pkgs, skillProject);
 			setPackages(pkgs);
 			setSkills(skillList);
-			extensionCache = { packages: pkgs, skills: skillList, workspace: skillProject };
+			extensionCache = { packages: pkgs, skills: skillList, workspace: activePackageWorkspace };
 		} catch {
 			if (!extensionCache) {
 				setPackages([]);
@@ -163,21 +170,27 @@ export function ExtensionsTab({
 			setPackagesLoading(false);
 			setSkillsLoading(false);
 		}
-	}, [skillProject]);
+	}, [activePackageWorkspace, skillProject]);
 	useEffect(() => {
 		void refreshPackages();
 	}, [refreshPackages]);
 
-	const installedNames = new Set(
-		packages.filter((p) => p.packageName).map((p) => p.packageName as string),
+	const targetInstallLocal = Boolean(packageScope);
+	const targetInstallScope = targetInstallLocal ? "project" : "user";
+	const installedNamesInTargetScope = new Set(
+		packages
+			.filter((p) => p.packageName && p.scope === targetInstallScope)
+			.map((p) => p.packageName as string),
 	);
-	const installedSources = new Set(packages.map((p) => p.source));
+	const installedSources = new Set(packages.map((p) => `${p.scope}:${p.source}`));
 	const scopeOptions = Array.from(new Set([...projects, ...(workspace ? [workspace] : [])]));
 
 	const handleInstall = async (source: string) => {
-		setBusySource(source);
+		const local = Boolean(packageScope);
+		const targetWorkspace = local ? packageScope : activePackageWorkspace;
+		setBusySource(`${local ? "project" : "user"}:${source}`);
 		try {
-			await piPackageInstall(source);
+			await piPackageInstall(source, targetWorkspace, local);
 			onNotify(t.settings.installSuccess);
 			void refreshPackages();
 		} catch (e) {
@@ -187,10 +200,11 @@ export function ExtensionsTab({
 		}
 	};
 
-	const handleRemove = async (source: string) => {
-		setBusySource(source);
+	const handleRemove = async (source: string, local: boolean) => {
+		const targetWorkspace = local ? packageScope || activePackageWorkspace : activePackageWorkspace;
+		setBusySource(`${local ? "project" : "user"}:${source}`);
 		try {
-			await piPackageRemove(source);
+			await piPackageRemove(source, targetWorkspace, local);
 			onNotify(t.settings.removeSuccess);
 			void refreshPackages();
 		} catch (e) {
@@ -207,9 +221,9 @@ export function ExtensionsTab({
 					t={t}
 					state={{
 						title: t.settings.removeConfirmTitle,
-						body: t.settings.removeConfirmBody.replace("{name}", pendingRemove),
+						body: t.settings.removeConfirmBody.replace("{name}", pendingRemove.source),
 						confirmLabel: t.settings.remove,
-						onConfirm: () => void handleRemove(pendingRemove),
+						onConfirm: () => void handleRemove(pendingRemove.source, pendingRemove.local),
 					}}
 					onClose={() => setPendingRemove(null)}
 				/>
@@ -293,9 +307,18 @@ export function ExtensionsTab({
 						</div>
 					) : (
 						<>
-							<div className="package-search-row">
+							<div className="mcp-toolbar">
+								{scopeOptions.length > 0 && (
+									<ScopeSelect
+										value={packageScope}
+										options={scopeOptions}
+										allowEmpty={true}
+										t={t}
+										onChange={setPackageScope}
+									/>
+								)}
 								<Input
-									className="w-full"
+									className="flex-1 min-w-0"
 									classNames={{ field: "h-8" }}
 									value={packageQuery}
 									placeholder={t.settings.searchPackages}
@@ -308,9 +331,9 @@ export function ExtensionsTab({
 										.toLowerCase()
 										.includes(packageQuery.trim().toLowerCase()),
 								).map((pkg) => {
-									const installed = installedNames.has(pkg.name);
+									const installed = installedNamesInTargetScope.has(pkg.name);
 									const source = `npm:${pkg.name}`;
-									const busy = busySource === source;
+									const busy = busySource === `${targetInstallScope}:${source}`;
 									return (
 										<li
 											key={pkg.name}
@@ -335,7 +358,11 @@ export function ExtensionsTab({
 												</div>
 											</div>
 											{installed ? (
-												<Btn small disabled={busy} onClick={() => void handleRemove(source)}>
+												<Btn
+													small
+													disabled={busy}
+													onClick={() => void handleRemove(source, targetInstallLocal)}
+												>
 													{busy ? t.settings.packageBusy : t.settings.remove}
 												</Btn>
 											) : (
@@ -374,7 +401,10 @@ export function ExtensionsTab({
 						<Btn
 							kind="primary"
 							small
-							disabled={!customSource.trim() || busySource === customSource.trim()}
+							disabled={
+								!customSource.trim() ||
+								busySource === `${targetInstallScope}:${customSource.trim()}`
+							}
 							onClick={() => {
 								void handleInstall(customSource.trim());
 								setCustomSource("");
@@ -387,21 +417,35 @@ export function ExtensionsTab({
 						<>
 							<h4 className="settings-sub">{t.settings.installed}</h4>
 							<ul className="installed-source-list">
-								{packages.map((p) => (
-									<li key={p.source}>
-										<span className="installed-source" title={p.installedPath ?? undefined}>
-											{p.source}
-										</span>
-										<Btn
-											kind="danger"
-											small
-											disabled={busySource === p.source}
-											onClick={() => setPendingRemove(p.source)}
-										>
-											{t.settings.remove}
-										</Btn>
-									</li>
-								))}
+								{packages.map((p) => {
+									const isLocalPkg = p.scope === "project";
+									const rowBusy = busySource === `${p.scope}:${p.source}`;
+									return (
+										<li key={`${p.scope}:${p.source}`}>
+											<span className="installed-source" title={p.installedPath ?? undefined}>
+												{p.source}
+											</span>
+											<span className={`skill-location ${isLocalPkg ? "project" : "user"}`}>
+												{isLocalPkg
+													? t.settings.packageScopeProject
+													: t.settings.packageScopeUser}
+											</span>
+											<Btn
+												kind="danger"
+												small
+												disabled={rowBusy}
+												onClick={() =>
+													setPendingRemove({
+														source: p.source,
+														local: isLocalPkg,
+													})
+												}
+											>
+												{t.settings.remove}
+											</Btn>
+										</li>
+									);
+								})}
 							</ul>
 						</>
 					)}

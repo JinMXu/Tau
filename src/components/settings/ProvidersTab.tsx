@@ -15,6 +15,7 @@ import {
 	type CustomProviderEntry,
 	type PiProviderModel,
 } from "../../pi";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { CustomProviderDialog } from "../CustomProviderDialog";
 import { Input } from "../motion/input";
 import { Loader } from "../motion/loader";
@@ -38,6 +39,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 	"github-copilot": "GitHub Copilot",
 	"google-vertex": "Google Vertex AI",
 	google: "Google Gemini",
+	"google-ai-ultra": "Google AI Ultra",
 	groq: "Groq",
 	huggingface: "Hugging Face",
 	"kimi-coding": "Kimi",
@@ -75,6 +77,7 @@ const FALLBACK_PROVIDER_IDS = Object.keys(PROVIDER_LABELS);
 const FALLBACK_OAUTH_IDS = new Set([
 	"anthropic",
 	"github-copilot",
+	"google-ai-ultra",
 	"kimi-coding",
 	"meta",
 	"openai",
@@ -295,6 +298,7 @@ function ProviderRow({
 	const [editing, setEditing] = useState(false);
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [confirmReplaceOAuth, setConfirmReplaceOAuth] = useState(false);
 	const [panel, setPanel] = useState<"models" | null>(null);
 	const configured = Boolean(status?.hasKey);
 
@@ -303,7 +307,7 @@ function ProviderRow({
 		setPanel((cur) => (cur === p ? null : p));
 	};
 
-	const save = async () => {
+	const commitSave = async () => {
 		if (!key.trim()) return;
 		setBusy(true);
 		try {
@@ -317,6 +321,15 @@ function ProviderRow({
 		} finally {
 			setBusy(false);
 		}
+	};
+
+	const save = () => {
+		if (!key.trim()) return;
+		if (configured && status?.kind === "oauth") {
+			setConfirmReplaceOAuth(true);
+			return;
+		}
+		void commitSave();
 	};
 
 	const clear = async () => {
@@ -335,6 +348,18 @@ function ProviderRow({
 
 	return (
 		<li className="provider-row">
+			{confirmReplaceOAuth && (
+				<ConfirmDialog
+					t={t}
+					state={{
+						title: t.settings.oauthReplaceTitle,
+						body: t.settings.oauthReplaceBody.replace("{provider}", label),
+						confirmLabel: t.settings.oauthReplaceConfirm,
+						onConfirm: () => void commitSave(),
+					}}
+					onClose={() => setConfirmReplaceOAuth(false)}
+				/>
+			)}
 			<div className="provider-info">
 				<span className="provider-name">{label}</span>
 				<span className={`provider-status ${configured ? "ok" : ""}`}>

@@ -539,6 +539,13 @@ export default function App() {
 	recentWorkspacesRef.current = recentWorkspaces;
 	const sessionsRef = useRef<PiSessionInfo[]>(sessions);
 	sessionsRef.current = sessions;
+	const modelRef = useRef(model);
+	modelRef.current = model;
+	const thinkingLevelRef = useRef(thinkingLevel);
+	thinkingLevelRef.current = thinkingLevel;
+	const [jumpMessageId, setJumpMessageId] = useState<number | null>(null);
+	const jumpTimerRef = useRef<number>(0);
+	useEffect(() => () => window.clearTimeout(jumpTimerRef.current), []);
 
 	// ---- persistence of misc UI state ----
 	// The fields above persist themselves through usePersistedState; only
@@ -941,18 +948,50 @@ export default function App() {
 			if (!target) return;
 			const entry = channelsRef.current.get(target);
 			if (!entry || entry.queuePaused) return;
-			const next = entry.queue[0];
-			if (!next) return;
-			entry.queue = entry.queue.slice(1);
-			if (target === chanRef.current) {
-				queuedRef.current = entry.queue;
-				setQueuedMessages(entry.queue);
-				if (editingQueueId === next.id) setEditingQueueId(null);
-			}
+			const head = entry.queue[0];
+			if (!head) return;
 			// Resolve the effective sender BEFORE sendQueuedMessage sets
 			// working=true: the entry's working flag still reflects the
 			// pre-delivery state.
 			const effective = sender === "steer" && entry.working ? "steer" : "prompt";
+			const batchAll =
+				effective === "steer"
+					? settingsRef.current.steeringMode === "all"
+					: settingsRef.current.followUpMode === "all";
+			let batchCount = 1;
+			if (batchAll && entry.queue.length > 1) {
+				if (effective === "steer") {
+					while (
+						batchCount < entry.queue.length &&
+						entry.queue[batchCount].mode === "steer"
+					) {
+						batchCount++;
+					}
+				} else {
+					batchCount = entry.queue.length;
+				}
+			}
+			const batch = entry.queue.slice(0, batchCount);
+			entry.queue = entry.queue.slice(batchCount);
+			const next: QueuedChatMessage =
+				batch.length === 1
+					? head
+					: {
+							id: head.id,
+							mode: head.mode,
+							text: batch
+								.map((m) => m.text)
+								.filter((s) => s.length > 0)
+								.join("\n\n"),
+							attachments: batch.flatMap((m) => m.attachments),
+						};
+			if (target === chanRef.current) {
+				queuedRef.current = entry.queue;
+				setQueuedMessages(entry.queue);
+				if (editingQueueId && batch.some((m) => m.id === editingQueueId)) {
+					setEditingQueueId(null);
+				}
+			}
 			await sendQueuedMessage(next, effective, target);
 		},
 		[editingQueueId, sendQueuedMessage],
@@ -1244,10 +1283,14 @@ export default function App() {
 							isError?: boolean;
 							content?: {
 								type?: string;
+								id?: string;
 								text?: string;
 								thinking?: string;
 								name?: string;
 								arguments?: unknown;
+								mimeType?: string;
+								mime_type?: string;
+								data?: string;
 							}[];
 					  }
 					| undefined;
@@ -1263,6 +1306,7 @@ export default function App() {
 							if (item.type === "toolCall" || item.type === "tool_call") {
 								return {
 									kind: "tool",
+									...(typeof item.id === "string" && item.id ? { id: item.id } : {}),
 									name: item.name ?? "tool",
 									args: item.arguments !== undefined ? JSON.stringify(item.arguments, null, 2) : "",
 								};
@@ -1290,12 +1334,22 @@ export default function App() {
 						.filter((item) => item.type === "text")
 						.map((item) => item.text ?? "")
 						.join("");
+					const images = (message.content ?? [])
+						.filter(
+							(item): item is { type: string; mimeType?: string; mime_type?: string; data: string } =>
+								item.type === "image" && typeof item.data === "string" && item.data.length > 0,
+						)
+						.map((item) => ({
+							mimeType: item.mimeType || item.mime_type || "image/png",
+							data: item.data,
+						}));
 					const resultBlock: Block = {
 						kind: "tool",
 						name: message.toolName ?? "tool",
 						args: text,
 						result: true,
 						error: message.isError ? true : undefined,
+						...(images.length > 0 ? { images } : {}),
 					};
 					commitStream(
 						(m) => ({ ...m, blocks: [resultBlock], streaming: false }),
@@ -1388,13 +1442,20 @@ export default function App() {
 						// buffered tool deltas without discarding unrelated
 						// text/thinking deltas in the same transition batch.
 						discardPendingDelta("tool");
-						const toolCall = ame.toolCall as { name?: string; arguments?: unknown } | undefined;
+						const toolCall = ame.toolCall as
+							| { id?: string; name?: string; arguments?: unknown }
+							| undefined;
 						patchStream((m) => {
 							const blocks = [...m.blocks];
 							const last = blocks[blocks.length - 1];
 							if (last?.kind === "tool") {
 								blocks[blocks.length - 1] = {
 									kind: "tool",
+									...(typeof toolCall?.id === "string" && toolCall.id
+										? { id: toolCall.id }
+										: last.id
+											? { id: last.id }
+											: {}),
 									name: toolCall?.name ?? last.name,
 									args:
 										toolCall?.arguments !== undefined
@@ -1495,12 +1556,86 @@ export default function App() {
 				});
 				return;
 			}
-			if (event.type === "auto_retry_end") {
+			if (event.type === "auto_retry_end" || event.type === "summarization_retry_finished" || event.type === "summarization_retry_attempt_start") {
 				// The retry resolved: success=true fires on the next good
 				// message_end (the retry run is already streaming), success=false
 				// means retries are exhausted and agent_settled follows with the
 				// full teardown (and the final attempt's error note).
 				if (isCurrent) setAutoRetry(null);
+				return;
+			}
+			if (event.type === "summarization_retry_scheduled") {
+				if (!isCurrent) return;
+				setAutoRetry({
+					attempt: Number(event.attempt) || 0,
+					maxAttempts: Number(event.maxAttempts) || 0,
+					delayMs: Number(event.delayMs) || 0,
+					errorMessage: typeof event.errorMessage === "string" ? event.errorMessage : "",
+					startedAt: Date.now(),
+				});
+				return;
+			}
+			if (event.type === "tool_execution_update") {
+				if (!isCurrent) return;
+				const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+				const toolName = typeof event.toolName === "string" ? event.toolName : "";
+				const pr = event.partialResult as
+					| string
+					| { content?: { type?: string; text?: string }[] }
+					| undefined;
+				const partialText =
+					typeof pr === "string"
+						? pr
+						: Array.isArray(pr?.content)
+							? pr.content
+									.filter((c) => c?.type === "text")
+									.map((c) => c.text ?? "")
+									.join("")
+							: "";
+				if (!partialText) return;
+				setMessages((prev) => {
+					for (let i = prev.length - 1; i >= 0; i--) {
+						const m = prev[i];
+						if (m.role !== "assistant") continue;
+						const bIdx = m.blocks.findIndex(
+							(b) =>
+								b.kind === "tool" &&
+								!b.result &&
+								(toolCallId ? b.id === toolCallId : b.name === toolName),
+						);
+						if (bIdx < 0) continue;
+						const curBlock = m.blocks[bIdx];
+						if (curBlock.kind !== "tool" || curBlock.partialResult === partialText) return prev;
+						const nextBlocks = [...m.blocks];
+						nextBlocks[bIdx] = { ...curBlock, partialResult: partialText };
+						const next = [...prev];
+						next[i] = { ...m, blocks: nextBlocks };
+						return next;
+					}
+					return prev;
+				});
+				return;
+			}
+			if (event.type === "entry_appended") {
+				if (!isCurrent) return;
+				const entry = event.entry as
+					| { type?: string; id?: string; message?: { role?: string } }
+					| undefined;
+				const entryId = typeof entry?.id === "string" ? entry.id : "";
+				const rawRole = entry?.type === "message" ? entry.message?.role : undefined;
+				const targetRole =
+					rawRole === "user" ? "user" : rawRole === "assistant" ? "assistant" : null;
+				if (!entryId || !targetRole) return;
+				setMessages((prev) => {
+					for (let i = prev.length - 1; i >= 0; i--) {
+						if (prev[i].role === targetRole && !prev[i].entryId) {
+							const next = [...prev];
+							next[i] = { ...prev[i], entryId };
+							return next;
+						}
+					}
+					return prev;
+				});
 				return;
 			}
 			if (event.type === "tool_execution_end") {
@@ -1524,6 +1659,34 @@ export default function App() {
 				}
 				return;
 			}
+			if (event.type === "extension_error") {
+				const rawPath = String(event.extensionPath ?? "");
+				const source = rawPath.split(/[/\\]/).filter(Boolean).pop() || "extension";
+				toast(
+					tRef.current.chat.extensionError
+						.replace("{source}", source)
+						.replace("{error}", String(event.error ?? "")),
+				);
+				return;
+			}
+			if (event.type === "compaction_start") {
+				if (isCurrent) toast(tRef.current.chat.compacting);
+				return;
+			}
+			if (event.type === "compaction_end") {
+				if (isCurrent && event.errorMessage && !event.aborted && !event.willRetry) {
+					toast(
+						tRef.current.chat.compactionFailed.replace("{error}", String(event.errorMessage)),
+					);
+				}
+				return;
+			}
+			if (event.type === "thinking_level_changed") {
+				if (isCurrent && typeof event.level === "string") {
+					setThinkingLevel(event.level);
+				}
+				return;
+			}
 		},
 	[
 		deliverQueuedNext,
@@ -1540,6 +1703,7 @@ export default function App() {
 		pendingDeltaRef,
 		setMessages,
 		setChanWorking,
+		setThinkingLevel,
 		discoverNewSession,
 	],
 );
@@ -1778,12 +1942,13 @@ useEffect(() => {
 							blocks.push({ kind: "text", text: b.text });
 						}
 					}
-					if (role === "tool" && resultText) {
+					if (role === "tool" && (resultText || images.length > 0)) {
 						blocks.push({
 							kind: "tool",
 							name: pendingToolNames.shift() ?? "tool_result",
 							args: resultText,
 							result: true,
+							...(images.length > 0 ? { images } : {}),
 						});
 					}
 					if (role === "assistant") {
@@ -1808,7 +1973,7 @@ useEffect(() => {
 						!isUserAbortError(p.errorMessage ?? "")
 							? { error: buildLlmUiError(p.errorMessage ?? "error", Date.now()) }
 							: {}),
-						...(images.length > 0 ? { images } : {}),
+						...(role !== "tool" && images.length > 0 ? { images } : {}),
 					});
 				}
 				clearStream();
@@ -2410,6 +2575,9 @@ useEffect(() => {
 			if (cancelled) return;
 			setModels(list);
 			setModelsLoading(false);
+			const isFreshTask = isNewSessionRef.current;
+			let stateThinkingLevel: string | undefined;
+			let syncedFreshModel = false;
 			try {
 				const stateResp = await handleResponse({ type: "get_state" });
 				if (cancelled) return;
@@ -2419,10 +2587,37 @@ useEffect(() => {
 							thinkingLevel?: string;
 					  }
 					| undefined;
+				stateThinkingLevel = stateData?.thinkingLevel;
 				const current = stateData?.model;
-				if (current) {
+				const currentKey = current ? `${current.provider}/${current.id}` : "";
+				const preferredModel = modelRef.current;
+
+				if (
+					isFreshTask &&
+					preferredModel &&
+					list.some((m) => `${m.provider}/${m.id}` === preferredModel)
+				) {
+					if (currentKey !== preferredModel) {
+						const slash = preferredModel.indexOf("/");
+						const provider = slash >= 0 ? preferredModel.slice(0, slash) : "";
+						const modelId = slash >= 0 ? preferredModel.slice(slash + 1) : preferredModel;
+						try {
+							await handleResponse({
+								type: "set_model",
+								provider,
+								modelId,
+								persist: false,
+							});
+							if (cancelled) return;
+							syncedFreshModel = true;
+						} catch {
+							if (cancelled) return;
+							if (current) setModel(currentKey);
+						}
+					}
+				} else if (current) {
 					// pi's actual session model wins over any stale local value.
-					setModel(`${current.provider}/${current.id}`);
+					setModel(currentKey);
 				} else if (list.length > 0) {
 					// Fall back to the persisted choice, but only when it still
 					// exists in the available models; otherwise pick the first.
@@ -2433,7 +2628,7 @@ useEffect(() => {
 						return `${list[0].provider}/${list[0].id}`;
 					});
 				}
-				if (stateData?.thinkingLevel) setThinkingLevel(stateData.thinkingLevel);
+				if (!isFreshTask && stateThinkingLevel) setThinkingLevel(stateThinkingLevel);
 				// Push the app's permission gate to every (re)connected channel —
 				// a fresh sidecar session always starts at fullAccess.
 				void send(
@@ -2453,7 +2648,22 @@ useEffect(() => {
 				// Always overwrite (even with an empty / off-only list) so levels
 				// from a previously displayed channel or model never linger.
 				setThinkingLevels(levels);
-				if (levels.length) {
+				if (isFreshTask) {
+					const preferredThinking = thinkingLevelRef.current;
+					if (levels.length > 0 && preferredThinking && levels.includes(preferredThinking)) {
+						if (syncedFreshModel || stateThinkingLevel !== preferredThinking) {
+							void send(
+								{ type: "set_thinking_level", level: preferredThinking, persist: false },
+								undefined,
+								chanRef.current,
+							).catch(() => {});
+						}
+					} else if (stateThinkingLevel && (!levels.length || levels.includes(stateThinkingLevel))) {
+						setThinkingLevel(stateThinkingLevel);
+					} else if (levels.length > 0) {
+						setThinkingLevel(levels[0]);
+					}
+				} else if (levels.length) {
 					setThinkingLevel((prev) => (levels.includes(prev) ? prev : levels[0]));
 				}
 			} catch {
@@ -3297,39 +3507,44 @@ useEffect(() => {
 	// 消息分叉（轮次末尾 assistant）：pi 的 fork RPC 固定 position:"before"、
 	// 只接受 user 条目，对 assistant 条目必报 "Invalid entry ID"。改由宿主侧
 	// pi_fork_session 落盘新会话文件（含该条目），再 switch_session 切换。
-	const handleForkMessage = useCallback(async () => {
-		const from = sessionPathRef.current;
-		if (!from) return;
-		try {
-			const res = await forkSessionAt(from);
-			await send(
-				{ type: "switch_session", sessionPath: res.sessionFile },
-				undefined,
-				chanRef.current,
-			);
-			clearTranscript();
-			setStreaming(false);
-			setTextStreaming(false);
-			setWorking(false);
-			setAutoRetry(null);
-			sessionPathRef.current = res.sessionFile;
-			setSelectedSessionPath(res.sessionFile);
-			localStorage.setItem(STORAGE_KEYS.lastSession, res.sessionFile);
-			// channel 条目的 sessionFile 必须同步：re-attach/并发容量/重复打开
-			// 检查都读这里——漏掉会让侧栏点击新会话时误判"无人占用"，试图再开
-			// 一个 pi 进程 resume 同一文件而被后端拒绝（表现为点击无反应）。
-			const forkedChan = chanRef.current ? channelsRef.current.get(chanRef.current) : null;
-			if (forkedChan) {
-				forkedChan.sessionFile = res.sessionFile;
-				syncWorkingPaths();
+	const handleForkAtEntry = useCallback(
+		async (entryId?: string | null) => {
+			const from = sessionPathRef.current;
+			if (!from) return;
+			try {
+				const res = await forkSessionAt(from, entryId);
+				await send(
+					{ type: "switch_session", sessionPath: res.sessionFile },
+					undefined,
+					chanRef.current,
+				);
+				clearTranscript();
+				setStreaming(false);
+				setTextStreaming(false);
+				setWorking(false);
+				setAutoRetry(null);
+				sessionPathRef.current = res.sessionFile;
+				setSelectedSessionPath(res.sessionFile);
+				localStorage.setItem(STORAGE_KEYS.lastSession, res.sessionFile);
+				// channel 条目的 sessionFile 必须同步：re-attach/并发容量/重复打开
+				// 检查都读这里——漏掉会让侧栏点击新会话时误判"无人占用"，试图再开
+				// 一个 pi 进程 resume 同一文件而被后端拒绝（表现为点击无反应）。
+				const forkedChan = chanRef.current ? channelsRef.current.get(chanRef.current) : null;
+				if (forkedChan) {
+					forkedChan.sessionFile = res.sessionFile;
+					syncWorkingPaths();
+				}
+				await refreshSessions();
+				await loadHistory(res.sessionFile);
+				toast(t.chat.forked);
+			} catch (e) {
+				setError(String(e));
 			}
-			await refreshSessions();
-			await loadHistory(res.sessionFile);
-			toast(t.chat.forked);
-		} catch (e) {
-			setError(String(e));
-		}
-	}, [refreshSessions, loadHistory, toast, t, clearTranscript, syncWorkingPaths]);
+		},
+		[refreshSessions, loadHistory, toast, t, clearTranscript, syncWorkingPaths],
+	);
+
+	const handleForkMessage = useCallback(() => handleForkAtEntry(null), [handleForkAtEntry]);
 
 	// ---- /tree: build the session tree from the JSONL file and open the
 	// navigator. The RPC get_tree is not used: pi serializes the tree as one
@@ -3705,6 +3920,7 @@ useEffect(() => {
 			extensionWidgets,
 			extensionStatus: extensionStatusList,
 			externalDraft,
+			jumpMessageId,
 		});
 	}, [
 		selectedSession,
@@ -3741,6 +3957,7 @@ useEffect(() => {
 		extensionWidgets,
 		extensionStatusList,
 		externalDraft,
+		jumpMessageId,
 	]);
 
 	const chatActions = useMemo<ChatWorkspaceActions>(
@@ -4030,11 +4247,31 @@ useEffect(() => {
 					<TreePanel
 						open={treeOpen}
 						data={treeData}
+						activeEntryIds={
+							new Set(
+								chatStore
+									.getState()
+									.messages.map((m) => m.entryId)
+									.filter((id): id is string => Boolean(id)),
+							)
+						}
 						t={t}
 						onClose={() => setTreeOpen(false)}
-						onFork={async (entryId) => {
+						onJump={(entryId) => {
+							const hit = chatStore.getState().messages.find((m) => m.entryId === entryId);
+							if (!hit) return;
 							setTreeOpen(false);
-							await handleForkFromMessage(entryId);
+							setJumpMessageId(hit.id);
+							window.clearTimeout(jumpTimerRef.current);
+							jumpTimerRef.current = window.setTimeout(() => setJumpMessageId(null), 1500);
+						}}
+						onFork={async (entryId, role) => {
+							setTreeOpen(false);
+							if (role === "assistant") {
+								await handleForkAtEntry(entryId);
+							} else {
+								await handleForkFromMessage(entryId);
+							}
 						}}
 					/>
 				)}

@@ -231,7 +231,7 @@ export function GeneralTab({
 						<Btn
 							kind={trustDecision === true ? "primary" : "secondary"}
 							small
-							disabled={!workspace}
+							disabled={!workspace || noProject}
 							onClick={() => onSetProjectTrust(trustDecision === true ? null : true)}
 						>
 							{t.settings.trustTrust}
@@ -239,7 +239,7 @@ export function GeneralTab({
 						<Btn
 							kind={trustDecision === false ? "danger" : "secondary"}
 							small
-							disabled={!workspace}
+							disabled={!workspace || noProject}
 							onClick={() => onSetProjectTrust(trustDecision === false ? null : false)}
 						>
 							{t.settings.trustDeny}
