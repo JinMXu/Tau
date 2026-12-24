@@ -47,6 +47,8 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Verify tag matches app version
         shell: bash
@@ -76,6 +78,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Extract release notes
+        id: notes
+        shell: bash
+        run: node scripts/extract-release-notes.mjs "${GITHUB_REF_NAME}" --github-output
+
       - name: Build and publish release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -83,7 +90,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Tau ${{ github.ref_name }}"
-          releaseBody: "下载对应平台的安装包覆盖安装即可。应用内「设置 → 关于 → 检查更新」也会提示此新版本。"
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
 
