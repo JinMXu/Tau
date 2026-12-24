@@ -101,41 +101,77 @@ export function MinusIcon(props: IconProps) {
 	return lucide(Minus, props);
 }
 
-/** Exact Windows window-caption maximize square (crisp 1px geometry). */
-export function MaximizeIcon({ size = 16, ...props }: IconProps) {
+/** Windows 11 Fluent caption minimize icon (1:1 12x12 pixel grid). */
+export function WindowMinimizeIcon({ size = 12, ...props }: IconProps) {
 	return (
 		<svg
 			width={size}
 			height={size}
-			viewBox="0 0 24 24"
+			viewBox="0 0 12 12"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth={1.5}
+			strokeWidth={1.1}
 			strokeLinecap="round"
-			strokeLinejoin="round"
 			{...props}
 		>
-			<rect x="6.5" y="6.5" width="11" height="11" rx="0.5" />
+			<path d="M1.5 6.5h9" />
 		</svg>
 	);
 }
 
-/** Exact Windows window-caption restore overlapping squares. */
-export function RestoreWindowIcon({ size = 16, ...props }: IconProps) {
+/** Windows 11 Fluent caption maximize square (1:1 12x12 pixel grid). */
+export function MaximizeIcon({ size = 12, ...props }: IconProps) {
 	return (
 		<svg
 			width={size}
 			height={size}
-			viewBox="0 0 24 24"
+			viewBox="0 0 12 12"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth={1.5}
+			strokeWidth={1.1}
 			strokeLinecap="round"
 			strokeLinejoin="round"
 			{...props}
 		>
-			<rect x="8.5" y="8.5" width="9" height="9" rx="0.5" />
-			<path d="M15.5 8.5v-2h-9v9h2" />
+			<rect x="1.5" y="1.5" width="9" height="9" rx="1.5" />
+		</svg>
+	);
+}
+
+/** Windows 11 Fluent caption restore overlapping squares (1:1 12x12 pixel grid). */
+export function RestoreWindowIcon({ size = 12, ...props }: IconProps) {
+	return (
+		<svg
+			width={size}
+			height={size}
+			viewBox="0 0 12 12"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth={1.1}
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			{...props}
+		>
+			<rect x="1.5" y="3.5" width="7" height="7" rx="1.25" />
+			<path d="M3.5 3.5V2.75A1.25 1.25 0 0 1 4.75 1.5h4.5A1.25 1.25 0 0 1 10.5 2.75v4.5A1.25 1.25 0 0 1 9.25 8.5H8.5" />
+		</svg>
+	);
+}
+
+/** Windows 11 Fluent caption close icon (1:1 12x12 pixel grid). */
+export function WindowCloseIcon({ size = 12, ...props }: IconProps) {
+	return (
+		<svg
+			width={size}
+			height={size}
+			viewBox="0 0 12 12"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth={1.15}
+			strokeLinecap="round"
+			{...props}
+		>
+			<path d="M2 2l8 8M10 2l-8 8" />
 		</svg>
 	);
 }

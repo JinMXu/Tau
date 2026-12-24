@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { MessageCatalog } from "../i18n";
 import { isMac, isWin } from "../platform";
-import { MaximizeIcon, MinusIcon, RestoreWindowIcon, XIcon } from "../icons";
+import { MaximizeIcon, RestoreWindowIcon, WindowCloseIcon, WindowMinimizeIcon } from "../icons";
 
 /** Mirrors the (non-exported) ResizeDirection union in @tauri-apps/api. */
 type ResizeDirection =
@@ -134,7 +134,7 @@ export function WindowControls({ t }: { t: MessageCatalog }) {
 					aria-label={t.menu.minimize}
 					onClick={() => void currentWindow()?.minimize()}
 				>
-					<MinusIcon size={13} />
+					<WindowMinimizeIcon size={12} />
 				</button>
 				<button
 					type="button"
@@ -152,7 +152,7 @@ export function WindowControls({ t }: { t: MessageCatalog }) {
 					aria-label={t.menu.close}
 					onClick={() => void currentWindow()?.close()}
 				>
-					<XIcon size={14} />
+					<WindowCloseIcon size={12} />
 				</button>
 			</div>
 		</>
