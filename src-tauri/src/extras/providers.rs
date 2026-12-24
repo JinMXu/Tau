@@ -130,6 +130,8 @@ fn validate_custom_provider(id: &str, config: &serde_json::Value) -> Result<(), 
 			"headers",
 			"compat",
 			"modelOverrides",
+			"classifierModelOverrides",
+			"imageModelOverrides",
 			"apiKey",
 			"oauth",
 			"authHeader",
@@ -137,7 +139,7 @@ fn validate_custom_provider(id: &str, config: &serde_json::Value) -> Result<(), 
 		if !OVERLAY_KEYS.iter().any(|k| obj.contains_key(*k)) {
 			return Err(
 				"provider config requires at least one of: models, baseUrl, headers, compat, \
-				 modelOverrides, apiKey, oauth, authHeader"
+				 modelOverrides, classifierModelOverrides, imageModelOverrides, apiKey, oauth, authHeader"
 					.into(),
 			);
 		}

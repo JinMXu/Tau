@@ -168,7 +168,7 @@ flowchart TD
   - `sidecar.mjs` + `session-controller.mjs`：常驻多路守护进程与会话通道调度、`parseSessionEntries`、HTML 导出与包管理（通过 SDK `takeOverStdout()` 接管 stdout、以 `capture` 模式运行包命令，并由 `exposeBundledNpm()` 经 `PATH` 暴露内置 `npm` 启动器）。
   - `tau-extension.mjs`：通过 `additionalExtensionPaths` 注入，利用 SDK `registerTool` 注册 `tau_open_in_editor`、`todo` 与 `tau_create_automation`。
   - `session-host.mjs`：`TAU_PI_RPC=isolated` 模式下的单频道进程入口。
-- **Pi SDK 基线**：当前锁定 `@earendil-works/pi-coding-agent ^1.10.0`（见 [`scripts/pi-runtime-lock.json`](scripts/pi-runtime-lock.json)）。升级 SDK 时同步更新 `scripts/vendor-pi.mjs`、锁文件与 `session-controller.mjs` / `session-host.mjs`，并运行 `npm run test:protocol`。
+- **Pi SDK 基线**：当前锁定 `@earendil-works/pi-coding-agent ^1.11.0`（见 [`scripts/pi-runtime-lock.json`](scripts/pi-runtime-lock.json)）。升级 SDK 时同步更新 `scripts/vendor-pi.mjs`、锁文件与 `session-controller.mjs` / `session-host.mjs`，并运行 `npm run test:protocol`。
 
 </details>
 
@@ -245,7 +245,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 | UI 与动效       | **beUI** 零色相组件库 + `motion` + CSS 合成层动效 + **OpenMono** 内置字体      |
 | Markdown 与代码 | `markstream-react`（增量流式、KaTeX / Mermaid）+ `shiki`（beUI `<CodeBlock>`） |
 | Rust 后端       | `pi/` · `sidecar.rs` · `automations/` · `extras/` · `update.rs`                |
-| Agent 运行时    | Pi Coding Agent SDK（`^1.10.0`，由 `sidecar.mjs` 单进程守护复用）              |
+| Agent 运行时    | Pi Coding Agent SDK（`^1.11.0`，由 `sidecar.mjs` 单进程守护复用）              |
 | 状态与存储      | `chatStore` + `localStorage` + 本地会话 JSONL 直读                             |
 
 ---

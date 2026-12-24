@@ -538,7 +538,15 @@ async function shutdown(exitCode = 0, signal) {
 	await Promise.allSettled(active.map((c) => c.dispose()));
 	if (modelRuntimePromise) {
 		await modelRuntimePromise
-			.then((rt) => rt.settleCredentialWrites?.())
+			.then(async (rt) => {
+				await rt.settleCredentialWrites?.();
+				rt.dispose?.();
+			})
+			.catch(() => {});
+	}
+	if (builtinCatalogRuntimePromise) {
+		await builtinCatalogRuntimePromise
+			.then((rt) => rt.dispose?.())
 			.catch(() => {});
 	}
 	process.stdin.pause();

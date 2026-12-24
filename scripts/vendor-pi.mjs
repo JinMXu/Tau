@@ -53,7 +53,7 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 
-const PI_VERSION_DEFAULT = "1.10.0";
+const PI_VERSION_DEFAULT = "1.11.0";
 // LTS, ≥20 required by pi. Floor is v22.15.0: zlib gained zstd support there
 // (zlib.createZstdDecompress), and pi's HTTP client dies with an unhandled
 // `TypeError: zlib.createZstdDecompress is not a function` as soon as any
@@ -78,7 +78,7 @@ const die = (m) => {
 };
 
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(PI_VERSION)) {
-	die(`invalid --pi version '${PI_VERSION}' (expected semver e.g. 1.10.0)`);
+	die(`invalid --pi version '${PI_VERSION}' (expected semver e.g. 1.11.0)`);
 }
 if (!/^v\d+\.\d+\.\d+$/.test(NODE_VERSION)) {
 	die(`invalid --node version '${NODE_VERSION}' (expected vMAJOR.MINOR.PATCH e.g. v22.23.2)`);
