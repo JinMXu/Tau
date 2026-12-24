@@ -418,7 +418,7 @@
 	overflow: hidden;
 	align-self: stretch;
 	background: var(--sidebar-bg);
-	border-left: 1px solid var(--border-1);
+	border-left: 1px solid var(--dsh-border-l1);
 	/* The open width comes from the component's inline style (user-resizable,
 	   persisted); the transition animates the 0 鈫?width open. */
 	transition: width 320ms cubic-bezier(0.32, 0.72, 0, 1);

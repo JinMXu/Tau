@@ -226,6 +226,7 @@ export function SettingsPanel({
 					<WindowControls t={t} />
 				</header>
 
+				<div className="settings-canvas">
 				<div className="settings-body">
 					{(toastMsg || errorMsg) && (
 						<div className={`settings-flash ${errorMsg ? "error" : ""}`}>
@@ -323,6 +324,7 @@ export function SettingsPanel({
 							onCompactArchived={onCompactArchived}
 						/>
 					)}
+				</div>
 				</div>
 			</div>
 		</div>

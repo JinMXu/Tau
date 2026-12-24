@@ -418,6 +418,7 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 					<WindowControls t={t} />
 				</div>
 			</header>
+			<div className="chat-surface">
 			{updateBanner}
 			<ChatErrorBanner />
 			<div className="chat-scroll welcome">
@@ -505,6 +506,7 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 						</span>
 					</div>
 				</motion.div>
+			</div>
 			</div>
 		</main>
 	);
@@ -850,6 +852,7 @@ const ChatActiveView = memo(function ChatActiveView({
 				</div>
 			</header>
 
+			<div className="chat-surface">
 			{updateBanner}
 
 			<ChatErrorBanner />
@@ -966,6 +969,7 @@ const ChatActiveView = memo(function ChatActiveView({
 					branch={gitState?.isRepository ? (gitState.currentBranch ?? null) : null}
 					t={t}
 				/>
+			</div>
 			</div>
 		</main>
 	);

@@ -1659,8 +1659,8 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	align-items: center;
 	gap: 8px;
 	padding: 6px 12px;
-	border-bottom: 1px solid var(--menu-border);
-	background: var(--panel-bg, var(--chat-bg));
+	border-bottom: 1px solid var(--dsh-border-l1);
+	background: var(--card-bg);
 }
 
 .session-search-bar input {

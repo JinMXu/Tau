@@ -103,9 +103,8 @@
 	justify-content: space-between;
 	flex-shrink: 0;
 	height: 34px;
-	margin: 0;
+	margin: 6px 0 0;
 	padding: 0 17px 0 22px;
-	border-top: 1px solid var(--sidebar-border);
 	font-size: var(--fs-sm);
 	font-weight: 500;
 	color: var(--sidebar-muted);
@@ -159,11 +158,9 @@
 	width: 3px;
 	flex-shrink: 0;
 	cursor: col-resize;
-	/* Match the chat background: a transparent strip here would show the
-	   shell/app background, which with the tone scales sits between the
-	   sidebar and chat colors and reads as sidebar color bleeding into the
-	   chat. The hover state below still overrides on mouse-over. */
-	background: var(--dsh-bg-base);
+	/* Match the chrome background so the handle blends seamlessly into the
+	   frame until hovered. */
+	background: var(--sidebar-bg);
 	position: relative;
 	z-index: 5;
 	transition: background var(--dur) var(--ease);

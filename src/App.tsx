@@ -3840,7 +3840,7 @@ useEffect(() => {
 			side="left"
 			variant="sidebar"
 			collapsible="offcanvas"
-			panelClassName="h-full bg-sidebar"
+			panelClassName="h-full bg-sidebar border-r-0"
 		>
 			<Sidebar
 				t={t}

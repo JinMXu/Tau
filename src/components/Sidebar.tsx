@@ -1046,7 +1046,7 @@ export const Sidebar = memo(function Sidebar({
 				)}
 			</AnimatedSidebarContent>
 
-			<AnimatedSidebarFooter className="px-3 py-2">
+			<AnimatedSidebarFooter className="border-t-0 px-3 py-2">
 				<AnimatedSidebarMenu>
 					<AnimatedSidebarMenuItem>
 						<AnimatedSidebarMenuButton

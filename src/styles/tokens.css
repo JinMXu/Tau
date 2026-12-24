@@ -25,18 +25,19 @@
 	--chat-gutter: 24px;
 
 	/* surface tokens 鈥?light (Mist default) */
-	--app-bg: #f6f6f6;
+	--app-bg: #f2f2f3;
 	--app-fg: #171717;
 	--app-muted: #737373;
 	--app-border: oklch(15% 0 0 / 0.075);
-	--sidebar-bg: #f5f5f5;
+	--sidebar-bg: #f2f2f3;
 	--sidebar-fg: #171717;
 	--sidebar-muted: #737373;
 	--sidebar-border: oklch(15% 0 0 / 0.06);
 	--sidebar-hover: oklch(15% 0 0 / 0.045);
 	--sidebar-active: #ffffff;
 	--sidebar-active-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 8px -3px rgb(0 0 0 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.9);
-	--panel-bg: #fcfcfc;
+	--panel-bg: #ffffff;
+	--canvas-edge: oklch(15% 0 0 / 0.065);
 	--card-bg: #ffffff;
 	--card-border: oklch(15% 0 0 / 0.085);
 	--input-bg: #ffffff;
@@ -46,9 +47,9 @@
 	--accent-hover: #2e2e2e;
 	--accent-soft: oklch(15% 0 0 / 0.07);
 	--accent-fg: #ffffff;
-	--user-bubble: #f2f2f2;
-	--code-bg: #f7f7f7;
-	--tool-bg: #f5f5f5;
+	--user-bubble: #f3f3f5;
+	--code-bg: #f6f6f7;
+	--tool-bg: #f5f5f6;
 	--tool-border: oklch(15% 0 0 / 0.075);
 	--ok: oklch(54% 0.15 155);
 	--err: oklch(57% 0.21 25);
@@ -158,30 +159,31 @@
 }
 
 html[data-theme="dark"] {
-	--app-bg: #111111;
+	--app-bg: #151517;
 	--app-fg: #f5f5f5;
 	--app-muted: #999999;
 	--app-border: rgb(255 255 255 / 0.07);
-	--sidebar-bg: #121212;
+	--sidebar-bg: #151517;
 	--sidebar-fg: #f5f5f5;
 	--sidebar-muted: #8a8a8a;
 	--sidebar-border: rgb(255 255 255 / 0.06);
 	--sidebar-hover: rgb(255 255 255 / 0.05);
-	--sidebar-active: #222222;
+	--sidebar-active: #232327;
 	--sidebar-active-shadow: 0 1px 2px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.05);
-	--panel-bg: #151515;
-	--card-bg: #1c1c1c;
+	--panel-bg: #0c0c0e;
+	--canvas-edge: rgb(255 255 255 / 0.055);
+	--card-bg: #151518;
 	--card-border: rgb(255 255 255 / 0.08);
-	--input-bg: #1a1a1a;
+	--input-bg: #131316;
 	--hover: rgb(255 255 255 / 0.055);
 	--active: rgb(255 255 255 / 0.09);
 	--accent: #f5f5f5;
 	--accent-hover: #ffffff;
 	--accent-soft: rgb(255 255 255 / 0.09);
 	--accent-fg: #141414;
-	--user-bubble: #232323;
-	--code-bg: #121212;
-	--tool-bg: #1a1a1a;
+	--user-bubble: #1d1d21;
+	--code-bg: #121215;
+	--tool-bg: #17171b;
 	--tool-border: rgb(255 255 255 / 0.075);
 	--ok: oklch(70% 0.18 155);
 	--err: oklch(66% 0.2 25);
@@ -189,7 +191,7 @@ html[data-theme="dark"] {
 	--warn: oklch(78% 0.18 75);
 	--selection: rgb(255 255 255 / 0.2);
 	--composer-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 12px 32px -12px rgb(0 0 0 / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.05);
-	--menu-bg: #1f1f1f;
+	--menu-bg: #1b1b1f;
 	--menu-border: rgb(255 255 255 / 0.1);
 	--scrollbar-thumb: rgb(255 255 255 / 0.14);
 
@@ -200,10 +202,10 @@ html[data-theme="dark"] {
 	--status-run: var(--accent);
 	--shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
 	--shadow-2: 0 10px 34px -10px rgb(0 0 0 / 0.72);
-	--cb-bg: #121212;
-	--cb-header-bg: #1c1c1c;
+	--cb-bg: #121215;
+	--cb-header-bg: #19191d;
 	--cb-fg: #f5f5f5;
-	--cb-border: #262626;
+	--cb-border: #25252a;
 	--cb-muted: #8a8a8a;
 
 	/* Content tokens 鈥?dark (Warm Obsidian) */
@@ -216,8 +218,8 @@ html[data-theme="dark"] {
 	--dsh-brand: var(--accent);
 	--dsh-brand-hover: var(--accent-hover);
 	--dsh-code-block: var(--code-bg);
-	--dsh-code-banner: #1c1c1c;
-	--dsh-inline-code: #242424;
+	--dsh-code-banner: #19191d;
+	--dsh-inline-code: #1f1f24;
 	--dsh-bubble: var(--user-bubble);
 	--dsh-border-l1: rgb(255 255 255 / 0.05);
 	--dsh-border-l2: rgb(255 255 255 / 0.08);
@@ -298,9 +300,9 @@ textarea {
 	flex: 1;
 	min-width: 0;
 	display: flex;
-	/* Match the chat background so no seam shows between the sidebar edge
-	   and the chat (e.g. via the resizer / sub-pixel rounding). */
-	background: var(--dsh-bg-base);
+	/* Match the chrome background so the L-shaped frame around the inset
+	   chat canvas is seamless with the sidebar and resizer. */
+	background: var(--sidebar-bg);
 }
 
 .chat-area-shell.hidden {

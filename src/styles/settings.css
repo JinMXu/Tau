@@ -4,7 +4,7 @@
 	min-width: 0;
 	display: flex;
 	flex-direction: row;
-	background: var(--panel-bg);
+	background: var(--sidebar-bg);
 }
 
 .settings-nav {
@@ -13,7 +13,6 @@
 	display: flex;
 	flex-direction: column;
 	background: var(--sidebar-bg);
-	border-right: 1px solid var(--sidebar-border);
 	color: var(--sidebar-fg);
 }
 
@@ -120,8 +119,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	justify-content: space-between;
 	gap: 10px;
 	padding: 0 20px;
-	border-bottom: 1px solid var(--border-1);
-	background: var(--panel-bg);
+	background: var(--sidebar-bg);
 	user-select: none;
 }
 
@@ -135,6 +133,19 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	font-weight: 600;
 	letter-spacing: -0.01em;
 	color: var(--text-1);
+}
+
+.settings-canvas {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--panel-bg);
+	border-radius: 12px;
+	margin: 0 8px 8px 0;
+	box-shadow: inset 0 0 0 1px var(--canvas-edge);
 }
 
 .settings-body {
