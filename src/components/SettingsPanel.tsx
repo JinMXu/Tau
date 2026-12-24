@@ -30,6 +30,9 @@ import { GeneralTab } from "./settings/GeneralTab";
 import { McpTab } from "./settings/McpTab";
 import { PromptTab } from "./settings/PromptTab";
 import { ProvidersTab } from "./settings/ProvidersTab";
+import { WindowControls, windowDragProps } from "./TitleBar";
+import { isWin } from "../platform";
+import { cn } from "@/lib/utils";
 
 export type SettingsPage =
 	| "general"
@@ -176,15 +179,17 @@ export function SettingsPanel({
 	return (
 		<div className="settings-panel">
 			<nav className="settings-nav">
-				<Button
-					variant="ghost"
-					size="sm"
-					className="settings-back justify-start rounded-lg"
-					onClick={onClose}
-				>
-					<ChevronLeftIcon size={15} />
-					<span>{t.settings.back}</span>
-				</Button>
+				<div className="settings-nav-top" {...windowDragProps}>
+					<Button
+						variant="ghost"
+						size="sm"
+						className="settings-back justify-start rounded-lg"
+						onClick={onClose}
+					>
+						<ChevronLeftIcon size={15} />
+						<span>{t.settings.back}</span>
+					</Button>
+				</div>
 				<div className="settings-nav-scroll">
 					{navGroups.map((group) => (
 						<div className="settings-nav-group" key={group.label}>
@@ -213,8 +218,12 @@ export function SettingsPanel({
 			</nav>
 
 			<div className="settings-content">
-				<header className="settings-content-header">
+				<header
+					className={cn("settings-topbar", isWin && "has-win-controls")}
+					{...windowDragProps}
+				>
 					<h2>{activePageLabel}</h2>
+					<WindowControls t={t} />
 				</header>
 
 				<div className="settings-body">

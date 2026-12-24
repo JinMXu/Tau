@@ -18,6 +18,11 @@
 	background: var(--dsh-bg-base);
 }
 
+.chat-header.has-win-controls,
+.welcome-topbar.has-win-controls {
+	padding-right: 0;
+}
+
 .chat-header-left {
 	display: flex;
 	align-items: center;
@@ -28,142 +33,27 @@
 	transition: padding-left 0.2s var(--ease);
 }
 
-/* In-app menu bar (Windows): brand name + App/Edit/View dropdown menus, shown
-   inside the custom window title bar (see .titlebar) so the menu bar shares
-   the same row as the minimize / zoom / close window controls. */
-.app-menu-bar {
-	display: flex;
-	align-items: center;
-	gap: 2px;
+/* ==================== Windows caption controls ====================
+   Embedded directly into the right end of the active view's top bar
+   (.chat-header / .welcome-topbar / .settings-topbar) for a single-row
+   frameless chrome matching ZCode. */
+.win-controls-sep {
+	width: 1px;
+	height: 14px;
+	margin: 0 2px 0 4px;
+	background: var(--border-1);
 	flex-shrink: 0;
-}
-
-.app-brand {
-	font-size: var(--fs-sm);
-	font-weight: 600;
-	color: var(--text-1);
-	letter-spacing: 0.02em;
-	margin-right: 6px;
-	user-select: none;
-}
-
-.app-menu {
-	position: relative;
-	display: flex;
-}
-
-.app-menu-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	height: 26px;
-	line-height: 1;
-	padding: 0 8px;
-	border-radius: var(--r-sm);
-	font-size: var(--fs-sm);
-	color: var(--text-2);
-	transition:
-		background var(--dur) var(--ease),
-		color var(--dur) var(--ease);
-}
-
-.app-menu-btn:hover,
-.app-menu-btn.open {
-	background: var(--hover);
-	color: var(--text-1);
-}
-
-.app-menu-pop {
-	position: absolute;
-	top: calc(100% + 4px);
-	left: 0;
-	min-width: 200px;
-	background: var(--menu-bg);
-	border: 1px solid var(--menu-border);
-	border-radius: 12px;
-	backdrop-filter: blur(16px);
-	-webkit-backdrop-filter: blur(16px);
-	box-shadow: var(--shadow-2);
-	padding: 4px;
-	z-index: 1000;
-	animation: menu-pop-in 0.1s var(--ease);
-}
-
-.app-menu-pop button {
-	display: flex;
-	align-items: center;
-	width: 100%;
-	padding: 6px 9px;
-	border-radius: 8px;
-	font-size: var(--fs-sm);
-	text-align: left;
-	color: var(--text-1);
-	transition: background var(--dur) var(--ease);
-}
-
-.app-menu-pop button:hover {
-	background: var(--hover);
-}
-
-.app-menu-pop kbd {
-	margin-left: auto;
-	padding-left: 24px;
-	font-family: var(--font-mono);
-	font-size: var(--fs-xs);
-	color: var(--text-3);
-}
-
-.menu-sep {
-	height: 1px;
-	margin: 4px 6px;
-	background: var(--dsh-border-l2);
-}
-
-@keyframes menu-pop-in {
-	from {
-		opacity: 0;
-		transform: translateY(-3px);
-	}
-	to {
-		opacity: 1;
-		transform: none;
-	}
-}
-
-/* ==================== Custom window title bar (Windows) ====================
-   The Windows windows are undecorated; this bar IS the title bar. The menu
-   bar (brand + App/Edit/View) sits on the left, sharing the same row as the
-   minimize / zoom / close window controls on the right. */
-.titlebar {
-	height: var(--titlebar-h);
-	flex-shrink: 0;
-	display: flex;
-	align-items: center;
-	background: var(--app-bg);
-	border-bottom: 1px solid var(--border-1);
-	user-select: none;
-}
-
-.titlebar-left {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	padding: 0 var(--sp-2);
-}
-
-.titlebar-drag {
-	flex: 1;
-	align-self: stretch;
 }
 
 .titlebar-controls {
 	display: flex;
 	align-items: stretch;
 	align-self: stretch;
+	flex-shrink: 0;
 }
 
 .win-btn {
-	width: 44px;
+	width: 40px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -250,18 +140,16 @@ html[data-platform="macos"] .shell.collapsed .collapsed-actions {
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
+	height: 100%;
 }
 
-.welcome-workspace-pill {
+.welcome-workspace-crumb {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	max-width: 280px;
-	padding: 3px 10px;
-	border-radius: 999px;
-	border: 1px solid var(--border-1);
-	background: var(--tool-bg);
-	font-size: var(--fs-xs);
+	max-width: 380px;
+	min-width: 0;
+	font-size: var(--fs-sm);
 }
 
 html[data-platform="macos"] .shell.collapsed .welcome-topbar {
@@ -355,6 +243,7 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	align-items: center;
 	gap: 8px;
 	flex-shrink: 0;
+	height: 100%;
 }
 
 .header-diff-btn {

@@ -16,6 +16,7 @@ import {
 	CopyIcon,
 	DownloadIcon,
 	EditIcon,
+	FolderIcon,
 	FolderOpenIcon,
 	MoreIcon,
 	PanelLeftOpenIcon,
@@ -41,7 +42,9 @@ function sameTodos(a: TodoItem[], b: TodoItem[]): boolean {
 	return true;
 }
 import { searchMessages } from "./message-utils";
-import { MOD_KEY, MOD_KEY_SEP, isMac } from "../platform";
+import { MOD_KEY, MOD_KEY_SEP, isWin } from "../platform";
+import { WindowControls, windowDragProps } from "./TitleBar";
+import { cn } from "@/lib/utils";
 import { isNoProjectPath } from "../lib/no-project";
 import { useProjectLabeler } from "../stores/project-store";
 import { useChatActions, useChatStore } from "../stores/chat-store";
@@ -374,8 +377,8 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 	return (
 		<main className="chat">
 			<header
-				className="welcome-topbar"
-				data-tauri-drag-region={isMac ? "deep" : undefined}
+				className={cn("welcome-topbar", isWin && "has-win-controls")}
+				{...windowDragProps}
 			>
 				<div className="welcome-topbar-left">
 					{sidebarCollapsed && (
@@ -391,14 +394,17 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 						/>
 					)}
 					{projectLabel && (
-						<div className="welcome-workspace-pill" title={projectPathTitle}>
-							<span className="truncate font-medium text-foreground/85">
+						<div className="welcome-workspace-crumb" title={projectPathTitle}>
+							<FolderIcon size={14} className="shrink-0 text-muted-foreground" />
+							<span className="shrink-0 font-medium text-foreground/85">
 								{projectLabel}
 							</span>
 							{gitState?.isRepository && gitState.currentBranch ? (
 								<>
-									<span className="text-muted-foreground/50">·</span>
-									<span className="truncate font-mono text-[11px] text-muted-foreground">
+									<span className="text-muted-foreground/45" aria-hidden="true">
+										·
+									</span>
+									<span className="max-w-[220px] truncate font-mono text-[11.5px] text-muted-foreground">
 										{gitState.currentBranch}
 									</span>
 								</>
@@ -409,6 +415,7 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 				<div className="welcome-topbar-right">
 					<ChatHeaderStatusChips />
 					<ConnectionPill connected={connected} label={t.app.connected} />
+					<WindowControls t={t} />
 				</div>
 			</header>
 			{updateBanner}
@@ -693,7 +700,10 @@ const ChatActiveView = memo(function ChatActiveView({
 
 	return (
 		<main className="chat">
-			<header className="chat-header" data-tauri-drag-region={isMac ? "deep" : undefined}>
+			<header
+				className={cn("chat-header", isWin && "has-win-controls")}
+				{...windowDragProps}
+			>
 				<div className="chat-header-left">
 					{sidebarCollapsed && (
 						<CollapsedActions
@@ -836,6 +846,7 @@ const ChatActiveView = memo(function ChatActiveView({
 							</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
+					<WindowControls t={t} />
 				</div>
 			</header>
 

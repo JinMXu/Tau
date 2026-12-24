@@ -63,7 +63,8 @@ import {
 	SettingsIcon,
 	TrashIcon,
 } from "../icons";
-import { MOD_KEY, MOD_KEY_SEP, isMac, sameSessionPath } from "../platform";
+import { MOD_KEY, MOD_KEY_SEP, sameSessionPath } from "../platform";
+import { windowDragProps } from "./TitleBar";
 import { useProjectLabeler } from "../stores/project-store";
 import { getAutomationBadge, type AutomationBadge } from "../lib/automations";
 import { STORAGE_KEYS } from "../app-constants";
@@ -792,7 +793,7 @@ export const Sidebar = memo(function Sidebar({
 
 	return (
 		<>
-			<div className="sidebar-brand" data-tauri-drag-region={isMac ? "deep" : undefined}>
+			<div className="sidebar-brand" {...windowDragProps}>
 				<Tooltip content={t.sidebar.collapse} side="bottom">
 					<AnimatedSidebarTrigger
 						className="icon-btn size-[26px] rounded-[var(--r-sm)]"

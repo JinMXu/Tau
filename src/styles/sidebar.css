@@ -24,7 +24,6 @@
 	height: var(--titlebar-h);
 	/* 17px + 5px inside the 26px trigger (16px icon) = 22px shared icon rail. */
 	padding: 0 12px 0 17px;
-	border-bottom: 1px solid var(--sidebar-border);
 	flex-shrink: 0;
 	/* Slide the buttons smoothly when fullscreen drops the traffic-light
 	   clearance (the flip is deferred until the transition settles) and

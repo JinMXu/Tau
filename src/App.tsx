@@ -13,7 +13,6 @@ import {
 	importSession,
 	listArchivedSessions,
 	listSessions,
-	newWindow,
 	openWorkspace,
 	readSession,
 	readTree,
@@ -54,7 +53,7 @@ import {
 import { AnimatedToastStack } from "./components/motion/animated-toast-stack";
 import { TooltipProvider } from "./components/motion/tooltip";
 import { ChatArea } from "./components/ChatArea";
-import { TitleBar } from "./components/TitleBar";
+import { WindowResizeEdges } from "./components/TitleBar";
 import { chatMessageToMarkdown, retryTextFor } from "./components/message-utils";
 import type { ExtensionRequest } from "./components/ExtensionDialog";
 import type { PiTreeData } from "./components/TreePanel";
@@ -4058,20 +4057,7 @@ useEffect(() => {
 		<div
 			className={`app${fullscreen ? " fullscreen" : ""}${fsTransitioning ? " fs-transitioning" : ""}`}
 		>
-			{isWin && (
-				<TitleBar
-					t={t}
-					onNewWindow={() => void newWindow()}
-					onOpenSettings={() => openSettings("about")}
-					onCheckUpdates={() => {
-						openSettings("about");
-						void handleCheckUpdates();
-					}}
-					onToggleSidebar={toggleSidebar}
-					onSessionInfo={() => void openSessionInfo()}
-					onTree={() => void openTree()}
-				/>
-			)}
+			{isWin && <WindowResizeEdges />}
 			<AnimatedSidebarProvider
 				open={!sidebarCollapsed}
 				onOpenChange={(o) => setSidebarCollapsed(!o)}
