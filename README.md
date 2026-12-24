@@ -37,7 +37,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>开箱即用的内置运行时</h3>
-      <p>内置对应宿主平台的 Node 与 <code>@earendil-works/pi-coding-agent</code>，无需全局安装 Node.js 或 <code>pi</code> CLI；单进程常驻 Agent Daemon 多路复用多个窗口与会话频道。</p>
+      <p>内置对应宿主平台的 Node、配套 npm 与 <code>@earendil-works/pi-coding-agent</code>，安装 Pi 扩展/技能与运行会话均无需全局安装 Node.js、<code>npm</code> 或 <code>pi</code> CLI；单进程常驻 Agent Daemon 多路复用多个窗口与会话频道。</p>
     </td>
     <td width="50%" valign="top">
       <h3>零色相极简工作台与丝滑流式输出</h3>
@@ -165,10 +165,10 @@ flowchart TD
   `prompt` · `steer` · `follow_up` · `abort` · `new_session` · `compact` · `set_model` · `set_thinking_level` · `get_available_models` · `get_state` · `get_available_thinking_levels` · `set_session_name` · `switch_session` · `fork` · `clone` · `get_messages` · `get_session_stats` · `extension_ui_response` · `set_auto_retry` · `set_auto_compaction` · `set_steering_mode` · `set_follow_up_mode`
 - **图像附件格式**：`{ "type": "image", "mimeType": "...", "data": "<base64>" }`
 - **Sidecar 模块结构**（`src-tauri/resources/agent-sidecar/`）：
-  - `sidecar.mjs` + `session-controller.mjs`：常驻多路守护进程与会话通道调度、`parseSessionEntries`、HTML 导出与包管理。
+  - `sidecar.mjs` + `session-controller.mjs`：常驻多路守护进程与会话通道调度、`parseSessionEntries`、HTML 导出与包管理（通过 SDK `takeOverStdout()` 接管 stdout、以 `capture` 模式运行包命令，并由 `exposeBundledNpm()` 经 `PATH` 暴露内置 `npm` 启动器）。
   - `tau-extension.mjs`：通过 `additionalExtensionPaths` 注入，利用 SDK `registerTool` 注册 `tau_open_in_editor`、`todo` 与 `tau_create_automation`。
   - `session-host.mjs`：`TAU_PI_RPC=isolated` 模式下的单频道进程入口。
-- **Pi SDK 基线**：当前锁定 `@earendil-works/pi-coding-agent ^1.7.0`（见 [`scripts/pi-runtime-lock.json`](scripts/pi-runtime-lock.json)）。升级 SDK 时同步更新 `scripts/vendor-pi.mjs`、锁文件与 `session-controller.mjs` / `session-host.mjs`，并运行 `npm run test:protocol`。
+- **Pi SDK 基线**：当前锁定 `@earendil-works/pi-coding-agent ^1.10.0`（见 [`scripts/pi-runtime-lock.json`](scripts/pi-runtime-lock.json)）。升级 SDK 时同步更新 `scripts/vendor-pi.mjs`、锁文件与 `session-controller.mjs` / `session-host.mjs`，并运行 `npm run test:protocol`。
 
 </details>
 
@@ -180,7 +180,7 @@ flowchart TD
 
 - **[Node.js](https://nodejs.org)** ≥ 20（CI 使用 Node 22）
 - **[Rust](https://www.rust-lang.org)** stable（建议 1.85+）
-- 运行依赖使用内置 Pi 运行时（`npm run vendor:pi` 会按宿主平台拉取 Node 与 Pi SDK 至 `src-tauri/resources/pi-runtime/`，约 100 MB，不入库；`tauri build` 时也会自动执行）
+- 运行依赖使用内置 Pi 运行时（`npm run vendor:pi` 会按宿主平台拉取 Node、配套 npm 与 Pi SDK 至 `src-tauri/resources/pi-runtime/`，约 100 MB，不入库；`tauri build` 时也会自动执行）
 
 ### 常用命令
 
@@ -245,7 +245,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 | UI 与动效       | **beUI** 零色相组件库 + `motion` + CSS 合成层动效 + **OpenMono** 内置字体      |
 | Markdown 与代码 | `markstream-react`（增量流式、KaTeX / Mermaid）+ `shiki`（beUI `<CodeBlock>`） |
 | Rust 后端       | `pi/` · `sidecar.rs` · `automations/` · `extras/` · `update.rs`                |
-| Agent 运行时    | Pi Coding Agent SDK（`^1.7.0`，由 `sidecar.mjs` 单进程守护复用）               |
+| Agent 运行时    | Pi Coding Agent SDK（`^1.10.0`，由 `sidecar.mjs` 单进程守护复用）              |
 | 状态与存储      | `chatStore` + `localStorage` + 本地会话 JSONL 直读                             |
 
 ---

@@ -3,12 +3,20 @@
 //
 // Produces src-tauri/resources/pi-runtime/:
 //   node/node.exe (Windows) | node/node (macOS/Linux)      — standalone Node runtime
+//   npm/                                                   — the npm shipped with that Node release
+//   bin/npm.cmd (Windows) | bin/npm (macOS/Linux)          — starts that npm on that node
 //   node_modules/…/pi-coding-agent/dist/bundle/cli.js      — npm-installed pi
 //   manifest.json                                          — version stamp
 //
 // tauri.conf.json maps that folder into the bundle as `pi-runtime/`, and the
 // Rust probe chain (probe_vendored_dir) picks it up ahead of PATH lookups, so
 // end users never need to install the pi CLI themselves.
+//
+// npm ships with the runtime because pi's package manager shells out to `npm`
+// to install extensions and skills, and Tau's premise is that the machine has
+// no Node.js: without it every package install fails with `spawn npm ENOENT`.
+// The launcher in bin/ is what the SDK's `npm` resolves to — see
+// exposeBundledNpm() in session-controller.mjs.
 //
 // Usage:
 //   node scripts/vendor-pi.mjs            # skip when the manifest already matches
@@ -18,9 +26,13 @@
 // Note: run it through `node` (or `npm run vendor:pi -- --pi=…/--node=…`) —
 // `npm run vendor:pi -- --force` does NOT work, npm swallows `--force` itself.
 //
-// The Node download matches the host platform: the win-x64 node.exe on
-// Windows, the official <platform>-<arch> tarball elsewhere (extraction
-// uses the system `tar`). Run from the repo root via `npm run vendor:pi`.
+// The Node download matches the host platform: the official win-x64 zip on
+// Windows, the <platform>-<arch> tarball elsewhere. Each archive is verified
+// against nodejs.org's SHASUMS256.txt and carries the runtime and its npm, so
+// one download and one checksum cover both. Extraction uses Windows' own
+// bsdtar (System32) on Windows — a GNU tar on PATH, as in Git Bash, cannot
+// read zip — and the system `tar` elsewhere. Run from the repo root via
+// `npm run vendor:pi`.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -37,11 +49,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { Readable } from "node:stream";
-import { basename, dirname, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 
-const PI_VERSION_DEFAULT = "1.7.0";
+const PI_VERSION_DEFAULT = "1.10.0";
 // LTS, ≥20 required by pi. Floor is v22.15.0: zlib gained zstd support there
 // (zlib.createZstdDecompress), and pi's HTTP client dies with an unhandled
 // `TypeError: zlib.createZstdDecompress is not a function` as soon as any
@@ -66,7 +78,7 @@ const die = (m) => {
 };
 
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(PI_VERSION)) {
-	die(`invalid --pi version '${PI_VERSION}' (expected semver e.g. 1.7.0)`);
+	die(`invalid --pi version '${PI_VERSION}' (expected semver e.g. 1.10.0)`);
 }
 if (!/^v\d+\.\d+\.\d+$/.test(NODE_VERSION)) {
 	die(`invalid --node version '${NODE_VERSION}' (expected vMAJOR.MINOR.PATCH e.g. v22.23.2)`);
@@ -76,6 +88,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dest = resolve(root, "src-tauri", "resources", "pi-runtime");
 const manifestPath = resolve(dest, "manifest.json");
 const nodeExe = resolve(dest, "node", process.platform === "win32" ? "node.exe" : "node");
+// Outside `dest/node_modules` on purpose: `npm ci` of the pi tree prunes
+// whatever it does not own.
+const npmDir = resolve(dest, "npm");
+const npmCli = resolve(npmDir, "bin", "npm-cli.js");
+const npmLauncher = resolve(dest, "bin", process.platform === "win32" ? "npm.cmd" : "npm");
 const cliJs = resolve(
 	dest,
 	"node_modules",
@@ -122,6 +139,9 @@ function manifestMatches() {
 			m.platform === process.platform &&
 			m.arch === process.arch &&
 			existsSync(nodeExe) &&
+			// Runtimes vendored before npm shipped have no package manager.
+			existsSync(npmCli) &&
+			existsSync(npmLauncher) &&
 			existsSync(cliJs)
 		);
 	} catch {
@@ -129,17 +149,27 @@ function manifestMatches() {
 	}
 }
 
-/// Verify `filePath` against the official nodejs.org SHASUMS256.txt for this
-/// release. This is the supply-chain anchor for the runtime we ship inside
-/// the installer — without it, a compromised nodejs.org response (or CDN)
-/// means arbitrary code execution on every user machine.
+let shasumsPromise = null;
+
+/// SHASUMS256.txt of this Node release, fetched once per run. This is the
+/// supply-chain anchor for the runtime we ship inside the installer — without
+/// it, a compromised nodejs.org response (or CDN) means arbitrary code
+/// execution on every user machine.
+function loadShasums() {
+	if (!shasumsPromise) {
+		const url = `https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt`;
+		log(`loading ${url}`);
+		shasumsPromise = fetch(url, { redirect: "follow" }).then((res) => {
+			if (!res.ok) die(`SHASUMS256.txt download failed: HTTP ${res.status}`);
+			return res.text();
+		});
+	}
+	return shasumsPromise;
+}
+
+/// Verify `filePath` against one line of it.
 async function verifyShasums(filePath, artifactName) {
-	const url = `https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt`;
-	log(`verifying ${artifactName} against ${url}`);
-	const res = await fetch(url, { redirect: "follow" });
-	if (!res.ok) die(`SHASUMS256.txt download failed: HTTP ${res.status}`);
-	const shasums = await res.text();
-	const expected = shasums
+	const expected = (await loadShasums())
 		.split("\n")
 		.map((l) => l.trim().split(/\s+/))
 		.find((parts) => parts.length === 2 && parts[1] === artifactName)?.[0];
@@ -150,49 +180,130 @@ async function verifyShasums(filePath, artifactName) {
 			`SHA256 MISMATCH for ${artifactName}: expected ${expected}, got ${actual} — refusing to vendor a tampered runtime`,
 		);
 	}
-	log(`sha256 verified: ${actual.slice(0, 12)}…`);
+	log(`sha256 verified: ${artifactName} (${actual.slice(0, 12)}…)`);
+}
+
+/// Windows ships bsdtar as System32\tar.exe. A `tar` earlier on PATH can be
+/// GNU tar (Git Bash), which cannot read zip.
+function windowsTar() {
+	const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+	const bundled = systemRoot && resolve(systemRoot, "System32", "tar.exe");
+	return bundled && existsSync(bundled) ? bundled : "tar";
 }
 
 async function downloadNode() {
 	mkdirSync(dirname(nodeExe), { recursive: true });
-	if (process.platform === "win32") {
-		const url = `https://nodejs.org/dist/${NODE_VERSION}/win-x64/node.exe`;
-		log(`downloading ${url}`);
-		const res = await fetch(url, { redirect: "follow" });
-		if (!res.ok) die(`node download failed: HTTP ${res.status} (${url})`);
-		const partPath = `${nodeExe}.part`;
-		rmSync(partPath, { force: true });
-		try {
-			await pipeline(Readable.fromWeb(res.body), createWriteStream(partPath));
-			await verifyShasums(partPath, `win-x64/node.exe`);
-			renameSync(partPath, nodeExe);
-		} catch (err) {
-			rmSync(partPath, { force: true });
-			throw err;
-		}
-	} else {
-		const distName = `node-${NODE_VERSION}-${process.platform}-${process.arch}`;
-		const url = `https://nodejs.org/dist/${NODE_VERSION}/${distName}.tar.gz`;
-		log(`downloading ${url}`);
-		const res = await fetch(url, { redirect: "follow" });
-		if (!res.ok) die(`node download failed: HTTP ${res.status} (${url})`);
-		const tmp = resolve(dest, ".node-download");
-		rmSync(tmp, { recursive: true, force: true });
-		mkdirSync(tmp, { recursive: true });
-		try {
-			const tarball = resolve(tmp, "node.tar.gz");
-			await pipeline(Readable.fromWeb(res.body), createWriteStream(tarball));
-			await verifyShasums(tarball, `${distName}.tar.gz`);
-			const untar = spawnSync("tar", ["-xzf", tarball, "-C", tmp], { stdio: "inherit" });
+	// One verified archive holds the runtime and its npm. It is unpacked into a
+	// scratch dir inside `dest` (same volume, so the moves below are renames);
+	// only those two are kept.
+	const win32 = process.platform === "win32";
+	const distName = `node-${NODE_VERSION}-${win32 ? "win-x64" : `${process.platform}-${process.arch}`}`;
+	const artifact = win32 ? `${distName}.zip` : `${distName}.tar.gz`;
+	const url = `https://nodejs.org/dist/${NODE_VERSION}/${artifact}`;
+	log(`downloading ${url}`);
+	const res = await fetch(url, { redirect: "follow" });
+	if (!res.ok) die(`node download failed: HTTP ${res.status} (${url})`);
+	const tmp = resolve(dest, ".node-download");
+	rmSync(tmp, { recursive: true, force: true });
+	mkdirSync(tmp, { recursive: true });
+	try {
+		const archive = resolve(tmp, artifact);
+		await pipeline(Readable.fromWeb(res.body), createWriteStream(archive));
+		await verifyShasums(archive, artifact);
+		const member = win32 ? `${distName}/node.exe` : `${distName}/bin/node`;
+		const npmMember = win32 ? `${distName}/node_modules/npm` : `${distName}/lib/node_modules/npm`;
+		const memberPath = resolve(tmp, member);
+		const npmMemberPath = resolve(tmp, npmMember);
+		// Naming the two members skips the rest of the archive (headers, docs,
+		// corepack). Should a tar not unpack a named directory's contents, the
+		// whole archive is the fallback.
+		for (const extra of [[member, npmMember], []]) {
+			const untar = spawnSync(
+				win32 ? windowsTar() : "tar",
+				[win32 ? "-xf" : "-xzf", archive, "-C", tmp, ...extra],
+				{ stdio: "inherit" },
+			);
+			if (untar.error) die(`tar failed to start: ${untar.error.message}`);
 			if (untar.status !== 0) die(`tar extraction failed (exit ${untar.status})`);
-			renameSync(resolve(tmp, distName, "bin", "node"), nodeExe);
-			chmodSync(nodeExe, 0o755);
-		} finally {
-			rmSync(tmp, { recursive: true, force: true });
+			if (existsSync(memberPath) && existsSync(npmMemberPath)) break;
+			if (extra.length > 0) log("partial extraction — unpacking the whole archive");
 		}
+		if (!existsSync(memberPath) || !existsSync(npmMemberPath)) {
+			die(`${artifact} holds neither ${member} nor ${npmMember}`);
+		}
+		// The zip's node.exe is the standalone win-x64/node.exe artifact; prove
+		// it rather than trust the packaging.
+		if (win32) await verifyShasums(memberPath, "win-x64/node.exe");
+		renameSync(memberPath, nodeExe);
+		rmSync(npmDir, { recursive: true, force: true });
+		renameSync(npmMemberPath, npmDir);
+		if (!win32) chmodSync(nodeExe, 0o755);
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
 	}
-	const mb = (statSync(nodeExe).size / 1024 / 1024).toFixed(1);
-	log(`${basename(nodeExe)} written (${mb} MB)`);
+	const mb = (p) => (statSync(p).size / 1024 / 1024).toFixed(1);
+	log(`${basename(nodeExe)} written (${mb(nodeExe)} MB), npm unpacked into ${npmDir}`);
+}
+
+/// `npm` for PATH: starts the vendored npm on the vendored node, wherever the
+/// runtime ends up installed. A launcher of our own rather than Node's shims,
+/// which expect npm under node_modules/ and, on macOS, reach it through a
+/// symlink.
+function writeNpmLauncher() {
+	mkdirSync(dirname(npmLauncher), { recursive: true });
+	if (process.platform === "win32") {
+		writeFileSync(
+			npmLauncher,
+			[
+				"@ECHO OFF",
+				"REM Tau: the npm vendored with the runtime, on the node vendored with it.",
+				'"%~dp0..\\node\\node.exe" "%~dp0..\\npm\\bin\\npm-cli.js" %*',
+				"exit /b %ERRORLEVEL%",
+				"",
+			].join("\r\n"),
+		);
+	} else {
+		writeFileSync(
+			npmLauncher,
+			[
+				"#!/bin/sh",
+				"# Tau: the npm vendored with the runtime, on the node vendored with it.",
+				'here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+				'exec "$here/../node/node" "$here/../npm/bin/npm-cli.js" "$@"',
+				"",
+			].join("\n"),
+		);
+		chmodSync(npmLauncher, 0o755);
+	}
+}
+
+/// The vendored npm is what installs pi packages on machines without Node.js:
+/// refuse to vendor a runtime where it does not resolve. `npm` is looked up on
+/// PATH the way the SDK runs it — through cmd.exe on Windows, directly
+/// elsewhere — and on a PATH without any other npm, so a Node.js on the build
+/// machine cannot hide a broken one.
+function assertBundledNpm() {
+	const win32 = process.platform === "win32";
+	const env = { ...process.env };
+	const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+	const systemDir = win32
+		? join(process.env.SystemRoot || process.env.WINDIR || "C:\\Windows", "System32")
+		: null;
+	env[pathKey] = [systemDir, "/usr/bin", "/bin", dirname(npmLauncher)].filter(Boolean).join(delimiter);
+	if (win32) {
+		const pathextKey = Object.keys(env).find((k) => k.toUpperCase() === "PATHEXT") ?? "PATHEXT";
+		env[pathextKey] = ".COM;.EXE;.BAT;.CMD";
+	}
+	const probe = win32
+		? spawnSync(join(systemDir, "cmd.exe"), ["/d", "/c", "npm --version"], { encoding: "utf8", env })
+		: spawnSync("npm", ["--version"], { encoding: "utf8", env });
+	const version = (probe.stdout ?? "").trim();
+	if (probe.error || probe.status !== 0 || !/^\d+\.\d+\.\d+$/.test(version)) {
+		const reason = probe.error?.message ?? (probe.stderr ?? "").trim().slice(0, 400);
+		die(`vendored npm does not resolve through ${npmLauncher} (exit ${probe.status}): ${reason}`);
+	}
+	log(`npm ${version} resolves through bin/`);
+	return version;
 }
 
 /// Guard the zstd floor at vendor time: pi's HTTP client calls
@@ -288,7 +399,9 @@ if (force) {
 }
 
 await downloadNode();
+writeNpmLauncher();
 assertNodeHasZstd();
+const npmVersion = assertBundledNpm();
 installPi();
 
 if (!existsSync(cliJs)) die(`pi entrypoint missing after install: ${cliJs}`);
@@ -299,6 +412,7 @@ writeFileSync(
 		{
 			pi: PI_VERSION,
 			node: NODE_VERSION,
+			npm: npmVersion,
 			platform: process.platform,
 			arch: process.arch,
 			vendoredAt: new Date().toISOString(),
@@ -329,4 +443,4 @@ for (const profile of ["debug", "release"]) {
 	}
 }
 
-log(`done — pi ${PI_VERSION}, node ${NODE_VERSION} → ${dest}`);
+log(`done — pi ${PI_VERSION}, node ${NODE_VERSION}, npm ${npmVersion} → ${dest}`);
