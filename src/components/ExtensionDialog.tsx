@@ -23,6 +23,25 @@ const INPUT_CLS = {
 	input: "text-[13px] leading-5",
 };
 
+const TRUST_PROMPT_RE = /^Trust project folder\?\r?\n([^\r\n]+)\r?\n\r?\nThis allows /;
+const TRUST_PARENT_OPTION_RE = /^Trust parent folder \((.+)\)$/;
+
+function parseTrustPrompt(request: ExtensionRequest): string | null {
+	if (request.method !== "select" || !request.title) return null;
+	const match = TRUST_PROMPT_RE.exec(request.title);
+	return match?.[1]?.trim() || null;
+}
+
+function localizeTrustOption(option: string, t: MessageCatalog): string {
+	if (option === "Trust") return t.extension.trustFolder;
+	const parentMatch = TRUST_PARENT_OPTION_RE.exec(option);
+	if (parentMatch) return t.extension.trustParentFolder.replace("{path}", parentMatch[1]);
+	if (option === "Trust (this session only)") return t.extension.trustSession;
+	if (option === "Do not trust") return t.extension.doNotTrust;
+	if (option === "Do not trust (this session only)") return t.extension.doNotTrustSession;
+	return option;
+}
+
 export function ExtensionDialog({
 	request,
 	onRespond,
@@ -49,7 +68,8 @@ export function ExtensionDialog({
 	const cancel = () =>
 		respond(request.method === "confirm" ? { confirmed: false } : { cancelled: true });
 
-	const title = request.title || t.extension.confirm;
+	const trustFolder = parseTrustPrompt(request);
+	const title = trustFolder ? t.extension.trustTitle : request.title || t.extension.confirm;
 
 	return (
 		<Modal
@@ -61,6 +81,17 @@ export function ExtensionDialog({
 			closeOnBackdrop={false}
 			initialFocusRef={request.method === "editor" ? editorRef : inputRef}
 		>
+			{trustFolder && (
+				<>
+					<div
+						className="mb-2.5 truncate rounded-lg border border-border bg-secondary/70 px-2.5 py-1.5 font-mono text-xs text-foreground"
+						title={trustFolder}
+					>
+						{trustFolder}
+					</div>
+					<p className="extension-message">{t.extension.trustDescription}</p>
+				</>
+			)}
 			{request.method === "confirm" && <p className="extension-message">{request.message}</p>}
 			{request.method === "select" && (
 				<div className="extension-options">
@@ -72,7 +103,7 @@ export function ExtensionDialog({
 							className="w-full justify-start rounded-lg"
 							onClick={() => respond({ value: option })}
 						>
-							{option}
+							{trustFolder ? localizeTrustOption(option, t) : option}
 						</Button>
 					))}
 				</div>

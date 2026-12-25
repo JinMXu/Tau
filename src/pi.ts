@@ -180,7 +180,7 @@ export function send(
 	chan?: string | null,
 ): Promise<unknown> {
 	return invoke("pi_send", {
-		command: { ...command, id },
+		command: id === undefined ? command : { ...command, id },
 		chan: chan ?? null,
 	});
 }

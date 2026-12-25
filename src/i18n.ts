@@ -795,6 +795,14 @@ export const messages = {
 			confirm: "确认",
 			ok: "确定",
 			cancel: "取消",
+			trustTitle: "信任此项目目录？",
+			trustDescription:
+				"信任后将允许加载该目录的 .pi 配置与资源、自动安装缺失的项目包，并运行项目扩展。",
+			trustFolder: "信任此项目",
+			trustParentFolder: "信任父目录 ({path})",
+			trustSession: "仅本次会话信任",
+			doNotTrust: "不信任",
+			doNotTrustSession: "仅本次会话不信任",
 		},
 		tree: {
 			userMessage: "用户消息",
@@ -1723,6 +1731,14 @@ export const messages = {
 			confirm: "Confirm",
 			ok: "OK",
 			cancel: "Cancel",
+			trustTitle: "Trust project folder?",
+			trustDescription:
+				"This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.",
+			trustFolder: "Trust",
+			trustParentFolder: "Trust parent folder ({path})",
+			trustSession: "Trust (this session only)",
+			doNotTrust: "Do not trust",
+			doNotTrustSession: "Do not trust (this session only)",
 		},
 		tree: {
 			userMessage: "User message",

@@ -386,14 +386,19 @@ export async function createSessionController(sdk, options, callbacks) {
 				opts?.signal?.removeEventListener("abort", onAbort);
 				pendingExtensionRequests.delete(id);
 			};
+			const dismiss = () => {
+				safeEmit({ type: "extension_ui_request", id, method: "dismiss" });
+			};
 			const onAbort = () => {
 				cleanup();
+				dismiss();
 				resolveDialog(defaultValue);
 			};
 			opts?.signal?.addEventListener("abort", onAbort, { once: true });
 			if (opts?.timeout) {
 				timeoutId = setTimeout(() => {
 					cleanup();
+					dismiss();
 					resolveDialog(defaultValue);
 				}, opts.timeout);
 			}
@@ -404,6 +409,7 @@ export async function createSessionController(sdk, options, callbacks) {
 				},
 				cancel: () => {
 					cleanup();
+					dismiss();
 					resolveDialog(defaultValue);
 				},
 				reject: rejectDialog,

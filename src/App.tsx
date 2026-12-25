@@ -1068,6 +1068,22 @@ export default function App() {
 					toast(String(event.message ?? ""));
 					return;
 				}
+				if (method === "dismiss") {
+					const dismissedId = String(event.id ?? "");
+					const entry = channelsRef.current.get(chan) ?? null;
+					if (entry && entry.pendingExtension?.id === dismissedId) {
+						entry.pendingExtension = null;
+					}
+					if (
+						extensionRequestChanRef.current === chan &&
+						extensionRequestRef.current?.id === dismissedId
+					) {
+						extensionRequestRef.current = null;
+						extensionRequestChanRef.current = null;
+						setExtensionRequest(null);
+					}
+					return;
+				}
 				if (
 					method === "select" ||
 					method === "confirm" ||
