@@ -1,6 +1,7 @@
 import {
 	memo,
 	useCallback,
+	useDeferredValue,
 	useEffect,
 	useMemo,
 	useRef,
@@ -38,6 +39,7 @@ import {
 import { Composer } from "./Composer";
 import { MessageList, SubagentLivePanel } from "./MessageList";
 import { MessageScroller } from "./agents/message-scroller";
+import type { PreviewRailItem } from "./motion/preview-rail";
 import { TodoPanel } from "./TodoPanel";
 import { DiffSidebar, type DiffScope, type RightPanelTab } from "./DiffSidebar";
 import { deriveTurnChanges, extractTodos, type TodoItem } from "./chat-rows";
@@ -184,6 +186,90 @@ const SCROLLER_LABELS_ZH = {
 	goToMessage: "跳转到第 {index}/{total} 条消息",
 } as const;
 
+const RAIL_TITLE_LIMIT = 56;
+const RAIL_DESC_LIMIT = 88;
+
+function truncateRailText(text: string, limit: number): string {
+	if (text.length <= limit) return text;
+	const excerpt = text.slice(0, limit);
+	const boundary = excerpt.lastIndexOf(" ");
+	return `${excerpt.slice(0, boundary > limit * 0.65 ? boundary : limit).trim()}…`;
+}
+
+function plainMessageText(msg: ChatMessage): string {
+	const out: string[] = [];
+	for (const b of msg.blocks) {
+		if (b.kind === "text" && b.text) out.push(b.text);
+	}
+	return out.join(" ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Pure data-driven PreviewRail builder for virtualized transcripts (150+ rows).
+ * Reads only committed `messages` — zero DOM scanning, works for offscreen rows.
+ */
+export function buildDataRailItems(
+	messages: ChatMessage[],
+	labels: { preview: string; goToUser: string; goToAssistant: string; goToMessage: string },
+): PreviewRailItem[] {
+	const textMessages = messages.filter(
+		(m) => (m.role === "user" || m.role === "assistant") && plainMessageText(m).length > 0,
+	);
+	const userMessages = textMessages.filter((m) => m.role === "user");
+	const sources = userMessages.length >= 2 ? userMessages : textMessages;
+	if (sources.length === 0) return [];
+
+	const nextAssistantById = new Map<number, ChatMessage>();
+	let nextAssistant: ChatMessage | undefined;
+	for (let i = textMessages.length - 1; i >= 0; i--) {
+		const m = textMessages[i];
+		if (m.role === "user") {
+			if (nextAssistant) nextAssistantById.set(m.id, nextAssistant);
+		} else if (m.role === "assistant") {
+			nextAssistant = m;
+		}
+	}
+
+	const total = sources.length;
+	return sources.map((msg, index) => {
+		const text = plainMessageText(msg);
+		const assistant = msg.role === "user" ? nextAssistantById.get(msg.id) : undefined;
+		const assistantText = assistant ? plainMessageText(assistant) : "";
+		let label = labels.preview;
+		let description: string | undefined;
+		if (text.length > 0 && text.length <= RAIL_TITLE_LIMIT) {
+			label = text;
+			description = assistantText ? truncateRailText(assistantText, RAIL_DESC_LIMIT) : undefined;
+		} else if (text.length > RAIL_TITLE_LIMIT) {
+			const excerpt = text.slice(0, RAIL_TITLE_LIMIT);
+			const boundary = excerpt.lastIndexOf(" ");
+			const end = boundary > RAIL_TITLE_LIMIT * 0.65 ? boundary : RAIL_TITLE_LIMIT;
+			label = `${text.slice(0, end).trim()}…`;
+			const rest = assistantText || text.slice(end).trim();
+			description = rest ? truncateRailText(rest, RAIL_DESC_LIMIT) : undefined;
+		}
+		const template =
+			msg.role === "user"
+				? labels.goToUser
+				: msg.role === "assistant"
+					? labels.goToAssistant
+					: labels.goToMessage;
+		return {
+			id: `msg-${msg.id}`,
+			label,
+			description,
+			ariaLabel: template.replace("{index}", String(index + 1)).replace("{total}", String(total)),
+		};
+	});
+}
+
+const RAIL_LABELS_EN = {
+	preview: "Message",
+	goToUser: "Go to user message {index} of {total}",
+	goToAssistant: "Go to assistant message {index} of {total}",
+	goToMessage: "Go to conversation message {index} of {total}",
+} as const;
+
 /**
  * Primitive selector that changes only when a todo tool call is added or its
  * arguments grow inside `stream`, so `text_delta` / `thinking_delta` frames
@@ -282,6 +368,7 @@ const ChatTranscriptPane = memo(function ChatTranscriptPane({
 	const jumpMessageId = useChatStore((s) => s.jumpMessageId);
 
 	const [listWindowing, setListWindowing] = useState(false);
+	const [railJumpId, setRailJumpId] = useState<number | null>(null);
 	const turnActive = showTurnWait || streaming;
 	const [turnStartTime, setTurnStartTime] = useState<number | null>(null);
 	useEffect(() => {
@@ -291,17 +378,37 @@ const ChatTranscriptPane = memo(function ChatTranscriptPane({
 			setTurnStartTime(null);
 		}
 	}, [turnActive]);
+	useEffect(() => {
+		setRailJumpId(null);
+	}, [sessionPath, searchActiveMessageId, jumpMessageId]);
+
+	const isZh = t.app.close === "关闭";
+	const dataRailItems = useMemo(
+		() =>
+			listWindowing
+				? buildDataRailItems(messages, isZh ? SCROLLER_LABELS_ZH : RAIL_LABELS_EN)
+				: undefined,
+		[listWindowing, messages, isZh],
+	);
+	const handleExternalRailSelect = useCallback((item: PreviewRailItem) => {
+		if (!item.id.startsWith("msg-")) return;
+		const parsed = Number(item.id.slice(4));
+		if (Number.isFinite(parsed)) setRailJumpId(parsed);
+	}, []);
 
 	return (
 		<MessageScroller
 			viewportRef={scrollerRef}
 			resetKey={sessionPath ?? messages[0]?.id ?? "empty"}
 			busy={working || streaming}
-			navigation={listWindowing ? undefined : "rail"}
+			navigation="rail"
+			externalRailItems={dataRailItems}
+			externalActiveRailId={railJumpId !== null ? `msg-${railJumpId}` : undefined}
+			onExternalRailSelect={dataRailItems ? handleExternalRailSelect : undefined}
 			followOutput
 			jumpButton
 			className="min-h-0 flex-1"
-			labels={t.app.close === "关闭" ? SCROLLER_LABELS_ZH : undefined}
+			labels={isZh ? SCROLLER_LABELS_ZH : undefined}
 		>
 			<MessageList
 				messages={messages}
@@ -313,7 +420,7 @@ const ChatTranscriptPane = memo(function ChatTranscriptPane({
 				autoRetry={autoRetry}
 				t={t}
 				searchQuery={searchQuery}
-				searchActiveMessageId={jumpMessageId ?? searchActiveMessageId}
+				searchActiveMessageId={jumpMessageId ?? searchActiveMessageId ?? railJumpId}
 				turnStartTime={turnStartTime}
 				turnChanges={turnChanges}
 				onOpenDiff={onOpenDiff}
@@ -724,7 +831,8 @@ const ChatActiveView = memo(function ChatActiveView({
 	const [activeHit, setActiveHit] = useState(0);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
-	const searchStream = useChatStore((s) => (searchOpen ? s.stream : null));
+	const searchStreamRaw = useChatStore((s) => (searchOpen ? s.stream : null));
+	const searchStream = useDeferredValue(searchStreamRaw);
 	const searchMessagesList = useMemo(
 		() => (searchStream ? [...messages, searchStream] : messages),
 		[messages, searchStream],

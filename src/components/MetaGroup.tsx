@@ -197,10 +197,15 @@ export const MetaGroup = memo(
 		workspace?: string | null;
 		t: MessageCatalog;
 	}) {
-		const [userExpanded, setUserExpanded] = useState(false);
-		useEffect(() => {
-			if (live) setUserExpanded(false);
-		}, [live]);
+		const [userInteracted, setUserInteracted] = useState(false);
+
+		const handleGroupClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+			if (!live) return;
+			const target = e.target;
+			if (target instanceof Element && target.closest('button, [role="button"], summary')) {
+				setUserInteracted(true);
+			}
+		};
 
 		const summary = useMemo(() => summarizeCategories(entries), [entries]);
 		const errorCount = useMemo(
@@ -225,8 +230,7 @@ export const MetaGroup = memo(
 		);
 
 		const thinkingOnly = entries.length > 0 && entries.every((e) => e.kind === "thinking");
-		const isThinkingWait =
-			!activeEntry || activeEntry.kind === "thinking" || thinkingOnly;
+		const isThinkingWait = !activeEntry || activeEntry.kind === "thinking" || thinkingOnly;
 		const label = isThinkingWait && live ? t.chat.metaThinking : t.chat.metaWorking;
 
 		const mergedThinkingText = useMemo(
@@ -288,12 +292,7 @@ export const MetaGroup = memo(
 						id: node.id,
 						type: "text",
 						content: (
-							<ThinkingBlock
-								text={node.entry.text ?? ""}
-								summary={node.summary}
-								nested
-								t={t}
-							/>
+							<ThinkingBlock text={node.entry.text ?? ""} summary={node.summary} nested t={t} />
 						),
 					};
 				}
@@ -302,9 +301,7 @@ export const MetaGroup = memo(
 					return {
 						id: node.id,
 						type: "text",
-						content: (
-							<ReadBatchRow entries={node.entries} workspace={workspace} t={t} />
-						),
+						content: <ReadBatchRow entries={node.entries} workspace={workspace} t={t} />,
 					};
 				}
 
@@ -370,15 +367,19 @@ export const MetaGroup = memo(
 		);
 
 		return (
-			<div className={cn("meta-group", live && "live")}>
+			<div className={cn("meta-group", live && "live")} onClickCapture={handleGroupClickCapture}>
 				<AgentActivity
 					items={activityItems}
 					contentType={thinkingOnly ? "text" : "mixed"}
 					status={live ? "working" : "complete"}
-					collapseOnComplete
-					onOpenChange={setUserExpanded}
-					maxHeight={live || !userExpanded ? 220 : null}
-					contentClassName={thinkingOnly ? "border-l border-border/75 pl-3 py-1" : "space-y-0.5 py-1"}
+					collapseOnComplete={!userInteracted}
+					onOpenChange={(open) => {
+						if (!open) setUserInteracted(false);
+					}}
+					maxHeight={live && !userInteracted ? 220 : null}
+					contentClassName={
+						thinkingOnly ? "border-l border-border/75 pl-3 py-1" : "space-y-0.5 py-1"
+					}
 					renderWorkingStatus={() => (
 						<span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
 							<Loader
@@ -419,7 +420,11 @@ export const MetaGroup = memo(
 			if (a.running !== b.running) return false;
 			if (a.kind === "thinking" && a.text !== b.text) return false;
 			if (a.kind === "tool") {
-				if (a.block !== b.block || a.result !== b.result || a.resultStreaming !== b.resultStreaming) {
+				if (
+					a.block !== b.block ||
+					a.result !== b.result ||
+					a.resultStreaming !== b.resultStreaming
+				) {
 					return false;
 				}
 			}
@@ -504,12 +509,7 @@ export const TurnDiffRow = memo(function TurnDiffRow({
 	const contentId = `${baseId}-content`;
 	const enterCls = entering ? " turn-diff-enter" : "";
 	const timer = (
-		<TurnTimer
-			startedAt={startedAt}
-			endedAt={endedAt}
-			live={live}
-			liveStart={liveStart}
-		/>
+		<TurnTimer startedAt={startedAt} endedAt={endedAt} live={live} liveStart={liveStart} />
 	);
 	if (!changes) {
 		return <div className={`turn-diff-plain${live ? " live" : ""}${enterCls}`}>{timer}</div>;

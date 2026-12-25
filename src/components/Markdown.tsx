@@ -96,6 +96,8 @@ function onMarkdownClick(event: MouseEvent<HTMLDivElement>) {
 	}
 }
 
+const DEFER_SETTLED_MARKDOWN_CHARS = 4000;
+
 export const Markdown = memo(function Markdown({
 	text,
 	streaming,
@@ -106,6 +108,9 @@ export const Markdown = memo(function Markdown({
 	const isDark = useSyncExternalStore(subscribeTheme, getThemeSnapshot) === "dark";
 	const reducedMotion = useReducedMotion() ?? false;
 	const smoothableRef = useRef<boolean>(Boolean(streaming) && !reducedMotion);
+	// Latch at mount so a streaming message settling (true -> false) never
+	// toggles deferNodesUntilVisible or resets markstream's fade memory.
+	const settledAtMountRef = useRef<boolean>(!streaming);
 	if (text.length > MAX_MARKDOWN_CHARS) {
 		return (
 			<div className="markdown-host">
@@ -118,13 +123,15 @@ export const Markdown = memo(function Markdown({
 			<MarkdownRender
 				content={text}
 				final={!streaming}
-				fade={!reducedMotion}
+				fade={!reducedMotion && !settledAtMountRef.current}
 				smoothStreaming={smoothableRef.current}
 				smoothStreamingOptions={SMOOTH_OPTIONS}
 				isDark={isDark}
 				customId={CUSTOM_RENDERER_ID}
 				indexKey="tau-markdown"
-				deferNodesUntilVisible={false}
+				deferNodesUntilVisible={
+					settledAtMountRef.current && text.length > DEFER_SETTLED_MARKDOWN_CHARS
+				}
 			/>
 		</div>
 	);

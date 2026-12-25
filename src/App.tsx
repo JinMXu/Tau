@@ -201,6 +201,7 @@ export default function App() {
 		pendingDeltaRef,
 		discardPendingDelta,
 		clearPendingDeltas,
+		flushDeltasIntoStream,
 		scheduleDeltaFlush,
 		queueToolOutput,
 		clearToolOutput,
@@ -1389,6 +1390,7 @@ export default function App() {
 				if (!ame) return;
 				switch (ame.type) {
 					case "text_start":
+						flushDeltasIntoStream();
 						setTextStreaming(true);
 						patchStream((m) => ({
 							...m,
@@ -1410,26 +1412,33 @@ export default function App() {
 						// discarding unrelated thinking/tool deltas in the queue.
 						discardPendingDelta("text");
 						patchStream((m) => {
-							const blocks = [...m.blocks];
-							const last = blocks[blocks.length - 1];
-							if (last?.kind === "text" && ame.content !== undefined) {
-								// pi's authoritative snapshot can lag the text we have
-								// already rendered (coalescing / whitespace). Rewriting
-								// the block with a SHORTER text makes markstream treat
-								// the change as a non-prefix reset and re-render the
-								// whole message in one frame, so when our streamed text
-								// is a prefix-extension of it, keep what we rendered.
-								const keepStreamed =
-									last.text.length > ame.content.length && last.text.startsWith(ame.content);
-								blocks[blocks.length - 1] = {
-									kind: "text",
-									text: keepStreamed ? last.text : ame.content,
-								};
+							if (ame.content === undefined) return m;
+							let idx = -1;
+							for (let i = m.blocks.length - 1; i >= 0; i--) {
+								if (m.blocks[i].kind === "text") {
+									idx = i;
+									break;
+								}
 							}
+							if (idx < 0) return m;
+							const target = m.blocks[idx];
+							if (target.kind !== "text") return m;
+							// pi's authoritative snapshot can lag the text we have
+							// already rendered or trim leading/trailing whitespace.
+							// Rewriting with a non-prefix snapshot makes markstream
+							// hard-reset and re-render the entire message in one frame.
+							const keepStreamed =
+								target.text === ame.content ||
+								(target.text.length > ame.content.length && target.text.startsWith(ame.content)) ||
+								(target.text.length > 0 && target.text.trim() === ame.content.trim());
+							if (keepStreamed) return m;
+							const blocks = [...m.blocks];
+							blocks[idx] = { kind: "text", text: ame.content };
 							return { ...m, blocks };
 						});
 						break;
 					case "thinking_start":
+						flushDeltasIntoStream();
 						patchStream((m) => ({
 							...m,
 							blocks: [...m.blocks, { kind: "thinking", text: "" }],
@@ -1442,7 +1451,32 @@ export default function App() {
 						};
 						scheduleDeltaFlush();
 						break;
+					case "thinking_end":
+						discardPendingDelta("thinking");
+						patchStream((m) => {
+							if (ame.content === undefined) return m;
+							let idx = -1;
+							for (let i = m.blocks.length - 1; i >= 0; i--) {
+								if (m.blocks[i].kind === "thinking") {
+									idx = i;
+									break;
+								}
+							}
+							if (idx < 0) return m;
+							const target = m.blocks[idx];
+							if (target.kind !== "thinking") return m;
+							const keepStreamed =
+								target.text === ame.content ||
+								(target.text.length > ame.content.length && target.text.startsWith(ame.content)) ||
+								(target.text.length > 0 && target.text.trim() === ame.content.trim());
+							if (keepStreamed) return m;
+							const blocks = [...m.blocks];
+							blocks[idx] = { kind: "thinking", text: ame.content };
+							return { ...m, blocks };
+						});
+						break;
 					case "toolcall_start":
+						flushDeltasIntoStream();
 						patchStream((m) => ({
 							...m,
 							blocks: [...m.blocks, { kind: "tool", name: "…", args: "" }],
@@ -1464,23 +1498,33 @@ export default function App() {
 							| { id?: string; name?: string; arguments?: unknown }
 							| undefined;
 						patchStream((m) => {
-							const blocks = [...m.blocks];
-							const last = blocks[blocks.length - 1];
-							if (last?.kind === "tool") {
-								blocks[blocks.length - 1] = {
-									kind: "tool",
-									...(typeof toolCall?.id === "string" && toolCall.id
-										? { id: toolCall.id }
-										: last.id
-											? { id: last.id }
-											: {}),
-									name: toolCall?.name ?? last.name,
-									args:
-										toolCall?.arguments !== undefined
-											? JSON.stringify(toolCall.arguments, null, 2)
-											: last.args,
-								};
+							let idx = -1;
+							for (let i = m.blocks.length - 1; i >= 0; i--) {
+								const b = m.blocks[i];
+								if (b.kind !== "tool" || b.result) continue;
+								if (toolCall?.id && b.id === toolCall.id) {
+									idx = i;
+									break;
+								}
+								if (idx < 0) idx = i;
 							}
+							if (idx < 0) return m;
+							const target = m.blocks[idx];
+							if (target.kind !== "tool") return m;
+							const blocks = [...m.blocks];
+							blocks[idx] = {
+								kind: "tool",
+								...(typeof toolCall?.id === "string" && toolCall.id
+									? { id: toolCall.id }
+									: target.id
+										? { id: target.id }
+										: {}),
+								name: toolCall?.name ?? target.name,
+								args:
+									toolCall?.arguments !== undefined
+										? JSON.stringify(toolCall.arguments, null, 2)
+										: target.args,
+							};
 							return { ...m, blocks };
 						});
 						break;
@@ -1703,6 +1747,7 @@ export default function App() {
 		clearPendingDeltas,
 		discardPendingDelta,
 		flushBashDelta,
+		flushDeltasIntoStream,
 		scheduleDeltaFlush,
 		queueToolOutput,
 		clearToolOutput,

@@ -52,4 +52,20 @@ describe("keepStreamedText", () => {
 		const authoritative = [text("abc")];
 		expect(keepStreamedText(streamed, authoritative)).toBe(authoritative);
 	});
+
+	it("preserves streamed text when only leading or trailing whitespace differs", () => {
+		const streamed = [text("\n\n## Title\nBody\n")];
+		const authoritative = [text("## Title\nBody")];
+		const out = keepStreamedText(streamed, authoritative);
+		expect(out[0]).toBe(streamed[0]);
+	});
+
+	it("preserves streamed text when an extra leading thinking block is dropped at settle", () => {
+		const thinking: Block = { kind: "thinking", text: "" };
+		const streamed = [thinking, text("\n\nAnswer")];
+		const authoritative = [text("Answer")];
+		const out = keepStreamedText(streamed, authoritative);
+		expect(out).toHaveLength(1);
+		expect(out[0]).toBe(streamed[1]);
+	});
 });

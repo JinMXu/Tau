@@ -1,11 +1,64 @@
 import { startTransition, useCallback, useEffect, useRef } from "react";
-import type { ChatMessage } from "../chat-types";
+import type { Block, ChatMessage } from "../chat-types";
 import { chatStore } from "../stores/chat-store";
 
 export interface PendingDelta {
 	text?: string;
 	thinking?: string;
 	tool?: string;
+}
+
+function findLastBlockIndex(blocks: Block[], pred: (b: Block) => boolean): number {
+	for (let i = blocks.length - 1; i >= 0; i--) {
+		if (pred(blocks[i])) return i;
+	}
+	return -1;
+}
+
+/**
+ * Pure reducer that merges buffered deltas into the last matching block of each
+ * kind instead of blindly inspecting `blocks[blocks.length - 1]`. Prevents
+ * cross-boundary `thinking_delta` + `text_start` + `text_delta` batches (e.g.
+ * OpenAI-compatible reasoning streams) from pushing phantom thinking/text blocks
+ * that force React to unmount/remount the entire `<Markdown>` row at `message_end`.
+ */
+export function applyPendingDeltaToBlocks(blocks: Block[], d: PendingDelta): Block[] {
+	if (!d.thinking && !d.text && !d.tool) return blocks;
+	const next = [...blocks];
+	if (d.thinking) {
+		const idx = findLastBlockIndex(next, (b) => b.kind === "thinking");
+		if (idx >= 0) {
+			const prev = next[idx];
+			if (prev.kind === "thinking") {
+				next[idx] = { kind: "thinking", text: prev.text + d.thinking };
+			}
+		} else {
+			next.push({ kind: "thinking", text: d.thinking });
+		}
+	}
+	if (d.text) {
+		const idx = findLastBlockIndex(next, (b) => b.kind === "text");
+		if (idx >= 0) {
+			const prev = next[idx];
+			if (prev.kind === "text") {
+				next[idx] = { kind: "text", text: prev.text + d.text };
+			}
+		} else {
+			next.push({ kind: "text", text: d.text });
+		}
+	}
+	if (d.tool) {
+		const idx = findLastBlockIndex(next, (b) => b.kind === "tool" && !b.result);
+		if (idx >= 0) {
+			const prev = next[idx];
+			if (prev.kind === "tool") {
+				next[idx] = { ...prev, args: prev.args + d.tool };
+			}
+		} else {
+			next.push({ kind: "tool", name: "…", args: d.tool });
+		}
+	}
+	return next;
 }
 
 export const LIVE_TOOL_MAX_LINES = 200;
@@ -154,38 +207,11 @@ export function useStreamTranscript() {
 					const applyThinking = d.thinking && gens.thinking === fieldGenRef.current.thinking;
 					const applyTool = d.tool && gens.tool === fieldGenRef.current.tool;
 					if (applyText || applyThinking || applyTool) {
-						const blocks = [...cur.blocks];
-						if (applyText) {
-							const last = blocks[blocks.length - 1];
-							if (last?.kind === "text") {
-								blocks[blocks.length - 1] = { kind: "text", text: last.text + d.text };
-							} else {
-								blocks.push({ kind: "text", text: d.text! });
-							}
-						}
-						if (applyThinking) {
-							const last = blocks[blocks.length - 1];
-							if (last?.kind === "thinking") {
-								blocks[blocks.length - 1] = {
-									kind: "thinking",
-									text: last.text + d.thinking,
-								};
-							} else {
-								blocks.push({ kind: "thinking", text: d.thinking! });
-							}
-						}
-						if (applyTool) {
-							const last = blocks[blocks.length - 1];
-							if (last?.kind === "tool") {
-								blocks[blocks.length - 1] = {
-									kind: "tool",
-									name: last.name,
-									args: last.args + d.tool,
-								};
-							} else {
-								blocks.push({ kind: "tool", name: "…", args: d.tool! });
-							}
-						}
+						const blocks = applyPendingDeltaToBlocks(cur.blocks, {
+							thinking: applyThinking ? d.thinking : undefined,
+							text: applyText ? d.text : undefined,
+							tool: applyTool ? d.tool : undefined,
+						});
 						nextStream = { ...cur, blocks };
 						streamRef.current = nextStream;
 					}
@@ -219,6 +245,27 @@ export function useStreamTranscript() {
 				chatStore.setState({ liveToolOutputs: nextToolOutputs });
 			}
 		});
+	}, []);
+
+	/**
+	 * Synchronously drains buffered deltas into `streamRef.current` before a
+	 * block-boundary update (`text_start` / `thinking_start` / `toolcall_start`),
+	 * advancing generation counters so an in-flight transition batch cannot
+	 * double-apply them. Leaves `deltaFlushRef` alive if tool outputs are pending.
+	 */
+	const flushDeltasIntoStream = useCallback(() => {
+		const d = pendingDeltaRef.current;
+		if (!d) return;
+		pendingDeltaRef.current = null;
+		fieldGenRef.current.text += 1;
+		fieldGenRef.current.thinking += 1;
+		fieldGenRef.current.tool += 1;
+		const cur = streamRef.current;
+		if (!cur) return;
+		const nextBlocks = applyPendingDeltaToBlocks(cur.blocks, d);
+		if (nextBlocks !== cur.blocks) {
+			streamRef.current = { ...cur, blocks: nextBlocks };
+		}
 	}, []);
 
 	/** rAF is the fast path; a timer fallback guarantees flushes still commit
@@ -329,6 +376,7 @@ export function useStreamTranscript() {
 		discardPendingDelta,
 		clearPendingDeltas,
 		flushDeltas,
+		flushDeltasIntoStream,
 		scheduleDeltaFlush,
 		queueToolOutput,
 		clearToolOutput,

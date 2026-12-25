@@ -3,7 +3,6 @@ import {
 	memo,
 	useCallback,
 	useEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -42,10 +41,13 @@ import { ToolCard, ThinkingBlock } from "./ToolCard";
 import { MetaGroup, TurnDiffRow } from "./MetaGroup";
 import {
 	attachWithPending,
-	buildChatRows,
+	buildCommittedRowPrefix,
 	deriveTurnChanges,
 	deriveTurnTimings,
 	extendAttachPass,
+	extendChatRows,
+	extendSearchBypassIds,
+	extendTurnTimings,
 	searchBypassIds,
 	type ChatRow,
 	type MessageItem,
@@ -382,10 +384,12 @@ const MessageRow = memo(function MessageRow({
 		onCopy?.(plainText);
 	}, [plainText, onCopy]);
 
+	let textOrdinal = 0;
 	const blocks = m.blocks.map((b: Block, i: number) => {
 		if (item.consumed.has(i) || skip.has(i)) return null;
 		if (b.kind === "text") {
 			if (textAllow && !textAllow.has(i)) return null;
+			const textKey = `text-${textOrdinal++}`;
 			if (m.role === "tool") {
 				// Tool result text streaming in. Nobody reads
 				// this mid-stream — the assistant's running
@@ -397,7 +401,7 @@ const MessageRow = memo(function MessageRow({
 				// content the user is actively looking for.
 				if (isSearchTarget && searchQuery) {
 					return (
-						<div className="text-block highlighted-text" key={i}>
+						<div className="text-block highlighted-text" key={textKey}>
 							{highlight(b.text)}
 						</div>
 					);
@@ -408,13 +412,13 @@ const MessageRow = memo(function MessageRow({
 				// Plain-text rendering with highlighted matches for
 				// the focused message (markdown stays on elsewhere).
 				return (
-					<div className="text-block highlighted-text" key={i}>
+					<div className="text-block highlighted-text" key={textKey}>
 						{highlight(b.text)}
 					</div>
 				);
 			}
 			return (
-				<div className="text-block" key={i}>
+				<div className="text-block" key={textKey}>
 					{/* Percho UserMessage: user input is always plain text
 						    (whitespace-pre-wrap) - no markdown pass. */}
 					{m.role === "user" ? (
@@ -900,18 +904,36 @@ export const MessageList = memo(function MessageList({
 
 	// ---- row derivation ----
 	// The committed transcript is identity-stable for the whole run (App keeps
-	// the in-flight message in `stream`), so the prefix pass is memoized on it
-	// and reused on every streamed frame; only the tail message is re-folded.
-	// A fresh attachToolResults(all) allocated new MessageItems for the whole
-	// transcript per delta, which gave every row new prop identities and made
-	// MessageRow's memo useless.
+	// the in-flight message in `stream`), so the attach pass, turn timings,
+	// search bypass ids, and all rows strictly before the final user message
+	// are frozen across streaming deltas. Only the active trailing turn is
+	// re-folded per frame — turning per-delta work from O(transcript) into O(turn).
 	const committedPass = useMemo(() => attachWithPending(messages), [messages]);
 	const items = useMemo(
 		() => (stream ? extendAttachPass(committedPass, stream).items : committedPass.items),
 		[committedPass, stream],
 	);
-	const changes = useMemo(() => turnChanges ?? deriveTurnChanges(all), [turnChanges, all]);
-	const timings = useMemo(() => deriveTurnTimings(all), [all]);
+	const committedChanges = useMemo(
+		() => turnChanges ?? deriveTurnChanges(messages),
+		[turnChanges, messages],
+	);
+	const changes = useMemo(
+		() => turnChanges ?? (stream ? deriveTurnChanges(all) : committedChanges),
+		[turnChanges, stream, all, committedChanges],
+	);
+	const committedTimings = useMemo(() => deriveTurnTimings(messages), [messages]);
+	const timings = useMemo(
+		() => extendTurnTimings(committedTimings, stream),
+		[committedTimings, stream],
+	);
+	const committedBypassIds = useMemo(
+		() => searchBypassIds(messages, searchQuery),
+		[messages, searchQuery],
+	);
+	const bypassIds = useMemo(
+		() => extendSearchBypassIds(committedBypassIds, stream, searchQuery),
+		[committedBypassIds, stream, searchQuery],
+	);
 	// Percho's turn-entrance baseline: only a turn that newly appeared while
 	// this session was on screen plays the footer pop. The baseline is aligned
 	// on session switch and never on a plain re-render — otherwise the extra
@@ -938,18 +960,38 @@ export const MessageList = memo(function MessageList({
 		turnBaselineRef.current = { key: sessionKey, count: timings.length };
 	}
 	const enteringTurn = timings.length > turnBaselineRef.current.count ? timings.length - 1 : null;
+	const rowPrefix = useMemo(
+		() =>
+			buildCommittedRowPrefix(committedPass.items, committedPass.pending, {
+				bypassIds: committedBypassIds,
+				turnChanges: committedChanges,
+				turnTimings: committedTimings,
+				enteringTurn,
+			}),
+		[committedPass, committedBypassIds, committedChanges, committedTimings, enteringTurn],
+	);
 	const rows = useMemo(
 		() =>
-			buildChatRows(items, {
+			extendChatRows(rowPrefix, items, {
 				working,
 				streaming,
-				bypassIds: searchBypassIds(all, searchQuery),
+				bypassIds,
 				turnChanges: changes,
 				turnTimings: timings,
 				enteringTurn,
 				liveToolOutputs,
 			}),
-		[items, working, streaming, all, searchQuery, changes, timings, enteringTurn, liveToolOutputs],
+		[
+			rowPrefix,
+			items,
+			working,
+			streaming,
+			bypassIds,
+			changes,
+			timings,
+			enteringTurn,
+			liveToolOutputs,
+		],
 	);
 
 	// ---- which rows are on screen ----
@@ -1061,14 +1103,70 @@ export const MessageList = memo(function MessageList({
 			searchActiveMessageId ?? null,
 		);
 	}, [windowing, rowWindow, rows, offsetsFor, withActive, searchActiveMessageId]);
-	// Measure the rows that are actually mounted, keep the viewport anchored
-	// while the estimates converge, and re-window if the totals moved.
-	useLayoutEffect(() => {
+	// Measure mounted rows asynchronously via a single shared ResizeObserver
+	// instead of synchronously reading offsetHeight in useLayoutEffect on every
+	// streaming frame (avoids forced synchronous layout thrash).
+	const rowResizeObserverRef = useRef<ResizeObserver | null>(null);
+	const observedElKeyRef = useRef(new Map<Element, string>());
+	const measureRafRef = useRef(0);
+	const rowsRef = useRef(rows);
+	const winRef = useRef(win);
+	const updateWindowRef = useRef(updateWindow);
+	rowsRef.current = rows;
+	winRef.current = win;
+	updateWindowRef.current = updateWindow;
+
+	useEffect(() => {
+		if (!windowing || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver((entries) => {
+			let changed = false;
+			for (const entry of entries) {
+				const key = observedElKeyRef.current.get(entry.target);
+				if (!key) continue;
+				const raw = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+				const h = Math.round(raw);
+				if (h > 0 && heightsRef.current.get(key) !== h) {
+					heightsRef.current.set(key, h);
+					changed = true;
+				}
+			}
+			if (!changed || measureRafRef.current) return;
+			measureRafRef.current = requestAnimationFrame(() => {
+				measureRafRef.current = 0;
+				const curWin = winRef.current;
+				const scroller = getScroller();
+				if (!curWin || !scroller) return;
+				const offs = offsetsFor(rowsRef.current);
+				const nextTop = offs[curWin.start];
+				const delta = prevTopRef.current === null ? 0 : nextTop - prevTopRef.current;
+				prevTopRef.current = nextTop;
+				// Correcting heights ABOVE the window would slide the content the user is
+				// looking at; compensate. While following, scroll-follow re-pins instead.
+				if (delta !== 0 && !stickRef.current) scroller.scrollTop += delta;
+				updateWindowRef.current();
+			});
+		});
+		rowResizeObserverRef.current = observer;
+		const observed = observedElKeyRef.current;
+		return () => {
+			if (measureRafRef.current) {
+				cancelAnimationFrame(measureRafRef.current);
+				measureRafRef.current = 0;
+			}
+			observer.disconnect();
+			rowResizeObserverRef.current = null;
+			observed.clear();
+		};
+	}, [windowing, getScroller, offsetsFor, sessionKey]);
+
+	useEffect(() => {
 		if (!windowing || !win) return;
+		const observer = rowResizeObserverRef.current;
 		const container = scrollRef.current;
-		const scroller = getScroller();
-		if (!container || !scroller) return;
-		let changed = false;
+		if (!observer || !container) return;
+
+		const observed = observedElKeyRef.current;
+		const activeEls = new Set<Element>();
 		let idx = win.start;
 		for (const child of Array.from(container.children)) {
 			const el = child as HTMLElement;
@@ -1076,23 +1174,22 @@ export const MessageList = memo(function MessageList({
 			if (el.dataset.spacer !== undefined || el.dataset.gapChip !== undefined) continue;
 			const row = rows[idx];
 			if (!row) break;
-			const h = el.offsetHeight;
-			if (h > 0 && heightsRef.current.get(row.key) !== h) {
-				heightsRef.current.set(row.key, h);
-				changed = true;
+			activeEls.add(el);
+			const prevKey = observed.get(el);
+			if (prevKey !== row.key) {
+				if (prevKey !== undefined) observer.unobserve(el);
+				observed.set(el, row.key);
+				observer.observe(el);
 			}
 			idx++;
 		}
-		if (!changed) return;
-		const offs = offsetsFor(rows);
-		const nextTop = offs[win.start];
-		const delta = prevTopRef.current === null ? 0 : nextTop - prevTopRef.current;
-		prevTopRef.current = nextTop;
-		// Correcting heights ABOVE the window would slide the content the user is
-		// looking at; compensate. While following, follow() re-pins instead.
-		if (delta !== 0 && !stickRef.current) scroller.scrollTop += delta;
-		updateWindow();
-	}, [getScroller, windowing, win, rows, offsetsFor, updateWindow]);
+		for (const el of Array.from(observed.keys())) {
+			if (!activeEls.has(el)) {
+				observer.unobserve(el);
+				observed.delete(el);
+			}
+		}
+	}, [windowing, win, rows]);
 
 	// Leaving the windowed regime (a short session) or switching to a different
 	// session drops the measurements and re-arms bottom-sticking — row heights

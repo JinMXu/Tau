@@ -5,6 +5,9 @@ import {
 	attachWithPending,
 	extendAttachPass,
 	buildChatRows,
+	buildCommittedRowPrefix,
+	extendChatRows,
+	extendTurnTimings,
 	type MessageItem,
 	deriveTurnChanges,
 	deriveTurnTimings,
@@ -635,5 +638,101 @@ describe("buildChatRows layout stability", () => {
 		expect(settledGroup.entries[0].result?.args).toBe("done-a");
 		expect(settledGroup.entries[0].resultStreaming).toBe(false);
 		expect(settledGroup.entries[1].result?.args).toBe("done-b");
+	});
+});
+
+describe("prefix-frozen incremental row builder", () => {
+	it("matches buildChatRows identically and preserves historical row references across deltas", () => {
+		const t0 = "2026-12-25T10:00:00.000Z";
+		const t1 = "2026-12-25T10:00:05.000Z";
+		const t2 = "2026-12-25T10:01:00.000Z";
+		const t3 = "2026-12-25T10:01:02.000Z";
+		const t4 = "2026-12-25T10:01:04.000Z";
+
+		const committed: ChatMessage[] = [
+			msg("user", [{ kind: "text", text: "first task" }], { timestamp: t0 }),
+			msg(
+				"assistant",
+				[
+					{ kind: "thinking", text: "planning" },
+					{ kind: "tool", id: "c1", name: "read", args: '{"path":"a.ts"}' },
+					{ kind: "text", text: "done first" },
+				],
+				{ timestamp: t1 },
+			),
+			msg("tool", [{ kind: "tool", name: "read", args: "body", result: true }], { timestamp: t1 }),
+			msg("user", [{ kind: "text", text: "second task" }], { timestamp: t2 }),
+		];
+
+		const committedPass = attachWithPending(committed);
+		const committedTimings = deriveTurnTimings(committed);
+		const committedChanges = deriveTurnChanges(committed);
+		const prefix = buildCommittedRowPrefix(committedPass.items, committedPass.pending, {
+			bypassIds: searchBypassIds(committed, undefined),
+			turnChanges: committedChanges,
+			turnTimings: committedTimings,
+			enteringTurn: null,
+		});
+
+		const stream1: ChatMessage = msg("assistant", [{ kind: "text", text: "partial" }], {
+			streaming: true,
+			timestamp: t3,
+		});
+		const stream2: ChatMessage = {
+			...stream1,
+			blocks: [{ kind: "text", text: "partial more text" }],
+			timestamp: t4,
+		};
+
+		const full1 = buildChatRows(extendAttachPass(committedPass, stream1).items, {
+			working: true,
+			streaming: true,
+			turnChanges: committedChanges,
+			turnTimings: extendTurnTimings(committedTimings, stream1),
+			enteringTurn: null,
+		});
+		const inc1 = extendChatRows(prefix, extendAttachPass(committedPass, stream1).items, {
+			working: true,
+			streaming: true,
+			turnChanges: committedChanges,
+			turnTimings: extendTurnTimings(committedTimings, stream1),
+			enteringTurn: null,
+		});
+		expect(inc1).toEqual(full1);
+
+		const inc2 = extendChatRows(prefix, extendAttachPass(committedPass, stream2).items, {
+			working: true,
+			streaming: true,
+			turnChanges: committedChanges,
+			turnTimings: extendTurnTimings(committedTimings, stream2),
+			enteringTurn: null,
+		});
+		expect(prefix.rows.length).toBeGreaterThan(0);
+		for (let i = 0; i < prefix.rows.length; i++) {
+			expect(inc1[i]).toBe(prefix.rows[i]);
+			expect(inc2[i]).toBe(prefix.rows[i]);
+		}
+	});
+
+	it("extendTurnTimings preserves reference when stream has no newer timestamp", () => {
+		const committed = [
+			msg("user", [{ kind: "text", text: "hi" }], { timestamp: "2026-12-25T10:00:00.000Z" }),
+			msg("assistant", [{ kind: "text", text: "yo" }], { timestamp: "2026-12-25T10:00:05.000Z" }),
+		];
+		const baseTimings = deriveTurnTimings(committed);
+		const olderStream = msg("assistant", [{ kind: "text", text: "x" }], {
+			streaming: true,
+			timestamp: "2026-12-25T10:00:03.000Z",
+		});
+		expect(extendTurnTimings(baseTimings, null)).toBe(baseTimings);
+		expect(extendTurnTimings(baseTimings, olderStream)).toBe(baseTimings);
+
+		const newerStream = msg("assistant", [{ kind: "text", text: "x" }], {
+			streaming: true,
+			timestamp: "2026-12-25T10:00:10.000Z",
+		});
+		const extended = extendTurnTimings(baseTimings, newerStream);
+		expect(extended).not.toBe(baseTimings);
+		expect(extended[0].endedAt).toBe(new Date("2026-12-25T10:00:10.000Z").getTime());
 	});
 });

@@ -132,6 +132,13 @@ export interface MessageScrollerProps extends ComponentPropsWithRef<"div"> {
 	resetKey?: string | number | null;
 	/** Adds a compact rail for navigating between rendered Message rows. */
 	navigation?: "rail";
+	/** Data-driven rail items (used when the transcript is virtualized so PreviewRail
+	 *  never scans DOM or drops offscreen items). Bypasses DOM observation when set. */
+	externalRailItems?: PreviewRailItem[];
+	/** Active item id for data-driven rail mode. */
+	externalActiveRailId?: string;
+	/** Selection handler for data-driven rail mode. */
+	onExternalRailSelect?: (item: PreviewRailItem) => void;
 	/** Shows a button back to the latest message once the reader scrolls up. Default true. */
 	jumpButton?: boolean;
 	/** Accessible label for the optional message navigation rail. */
@@ -161,6 +168,9 @@ export function MessageScroller({
 	busy,
 	resetKey,
 	navigation,
+	externalRailItems,
+	externalActiveRailId,
+	onExternalRailSelect,
 	jumpButton = true,
 	navigationLabel,
 	viewportClassName,
@@ -242,8 +252,9 @@ export function MessageScroller({
 		[onFollowChange],
 	);
 
+	const hasExternalRail = externalRailItems !== undefined;
 	const updateActiveRailItem = useCallback(() => {
-		if (navigation !== "rail") return;
+		if (navigation !== "rail" || hasExternalRail) return;
 		const viewport = viewportRef.current;
 		const targets = [...railTargetsRef.current.entries()];
 		if (!viewport || targets.length === 0) return;
@@ -277,10 +288,10 @@ export function MessageScroller({
 		}
 
 		setActiveRailId((current) => (current === nearestId ? current : nearestId));
-	}, [followThreshold, navigation]);
+	}, [followThreshold, hasExternalRail, navigation]);
 
 	const syncRailItems = useCallback(() => {
-		if (navigation !== "rail") return;
+		if (navigation !== "rail" || hasExternalRail) return;
 		const content = contentRef.current;
 		const viewport = viewportRef.current;
 		if (!content || !viewport) return;
@@ -346,16 +357,16 @@ export function MessageScroller({
 		);
 		setRailItemSize((current) => (current === computedSize ? current : computedSize));
 		setRailOverflowing(viewport.scrollHeight > viewport.clientHeight + 1 && railSources.length > 1);
-	}, [navigation]);
+	}, [hasExternalRail, navigation]);
 
 	const scheduleRailSync = useCallback(() => {
-		if (navigation !== "rail") return;
+		if (navigation !== "rail" || hasExternalRail) return;
 		if (railFrameRef.current) cancelAnimationFrame(railFrameRef.current);
 		railFrameRef.current = requestAnimationFrame(() => {
 			syncRailItems();
 			updateActiveRailItem();
 		});
-	}, [navigation, syncRailItems, updateActiveRailItem]);
+	}, [hasExternalRail, navigation, syncRailItems, updateActiveRailItem]);
 
 	useLayoutEffect(() => {
 		tRef.current = t;
@@ -489,10 +500,12 @@ export function MessageScroller({
 	]);
 
 	useEffect(() => {
-		if (navigation !== "rail") {
-			railTargetsRef.current.clear();
-			setRailItems([]);
-			setRailOverflowing(false);
+		if (navigation !== "rail" || hasExternalRail) {
+			if (navigation !== "rail") {
+				railTargetsRef.current.clear();
+				setRailItems([]);
+				setRailOverflowing(false);
+			}
 			return;
 		}
 
@@ -519,7 +532,7 @@ export function MessageScroller({
 			mutationObserver?.disconnect();
 			resizeObserver?.disconnect();
 		};
-	}, [busy, navigation, resetKey, scheduleRailSync]);
+	}, [busy, hasExternalRail, navigation, resetKey, scheduleRailSync]);
 
 	useEffect(
 		() => () => {
@@ -560,6 +573,24 @@ export function MessageScroller({
 		},
 		[railItems, reduce, releaseAfterScroll, scrollToEnd, setFollowing, smooth],
 	);
+
+	const effectiveRailItems = hasExternalRail ? externalRailItems : railItems;
+	const effectiveRailOverflowing = hasExternalRail ? externalRailItems.length > 1 : railOverflowing;
+	const effectiveActiveRailId = hasExternalRail
+		? (externalActiveRailId ?? externalRailItems.at(-1)?.id ?? "")
+		: activeRailId;
+	const effectiveRailItemSize = hasExternalRail
+		? Math.max(
+				8,
+				Math.min(
+					16,
+					Math.floor(
+						Math.max(120, (viewportRef.current?.clientHeight ?? 600) - 48) /
+							Math.max(1, externalRailItems.length),
+					),
+				),
+			)
+		: railItemSize;
 
 	const viewport = (
 		<section
@@ -626,7 +657,7 @@ export function MessageScroller({
 			}}
 			className={cn(
 				"chat-scroll h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-				navigation === "rail" && railOverflowing
+				navigation === "rail" && effectiveRailOverflowing
 					? "[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pr-10"
 					: "[scrollbar-gutter:stable]",
 				viewportClassName,
@@ -654,19 +685,21 @@ export function MessageScroller({
 		>
 			{navigation === "rail" ? (
 				<PreviewRail
-					items={railOverflowing ? railItems : []}
+					items={effectiveRailOverflowing ? effectiveRailItems : []}
 					label={navigationLabel ?? t("navigationLabel")}
-					activeId={activeRailId}
-					onItemSelect={scrollToRailItem}
+					activeId={effectiveActiveRailId}
+					onItemSelect={onExternalRailSelect ?? scrollToRailItem}
 					previewSide="before"
 					highlightActive
-					itemSize={railItemSize}
+					itemSize={effectiveRailItemSize}
 					className="h-full min-h-0 overflow-hidden"
 					previewContainerClassName="right-11 left-3"
 					previewClassName="mr-1 w-68 max-w-full [&_[data-slot=preview-rail-card]]:max-h-24 [&_[data-slot=preview-rail-card]]:overflow-hidden [&_[data-slot=preview-rail-card]]:rounded-xl [&_[data-slot=preview-rail-card]]:border-border/90 [&_[data-slot=preview-rail-card]]:bg-popover/95 [&_[data-slot=preview-rail-card]]:p-3 [&_[data-slot=preview-rail-card]]:shadow-lg [&_[data-slot=preview-rail-card]]:backdrop-blur-md [&_[data-slot=preview-rail-title]]:line-clamp-1 [&_[data-slot=preview-rail-title]]:text-xs [&_[data-slot=preview-rail-title]]:font-medium [&_[data-slot=preview-rail-title]]:leading-4 [&_[data-slot=preview-rail-description]]:line-clamp-2 [&_[data-slot=preview-rail-description]]:text-[11.5px] [&_[data-slot=preview-rail-description]]:leading-4"
 					railClassName={cn(
 						"absolute inset-y-4 right-2 w-8 content-center py-1 transition-opacity duration-200 [&_[data-slot=preview-rail-item]]:w-8 [&_[data-slot=preview-rail-item]]:justify-end [&_[data-slot=preview-rail-item]]:pr-0.5 [&_[data-slot=preview-rail-tick]]:h-[2px] [&_[data-slot=preview-rail-tick]]:w-5 [&_[data-slot=preview-rail-tick]]:origin-right [&_[data-slot=preview-rail-tick]]:rounded-full [&_[data-slot=preview-rail-item][aria-current=location]_[data-slot=preview-rail-tick]]:text-primary",
-						railOverflowing ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
+						effectiveRailOverflowing
+							? "pointer-events-auto opacity-100"
+							: "pointer-events-none opacity-0",
 						railClassName,
 					)}
 				>

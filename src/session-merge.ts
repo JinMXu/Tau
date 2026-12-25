@@ -16,15 +16,20 @@ import type { Block } from "./chat-types";
  * with tests instead.
  */
 export function keepStreamedText(streamed: Block[], authoritative: Block[]): Block[] {
-	if (streamed.length !== authoritative.length) return authoritative;
+	const streamedTexts = streamed.filter(
+		(b): b is Extract<Block, { kind: "text" }> => b.kind === "text",
+	);
+	if (streamedTexts.length === 0) return authoritative;
 	let kept = false;
-	const merged = authoritative.map((block, index) => {
-		const previous = streamed[index];
+	let textIdx = 0;
+	const merged = authoritative.map((block) => {
+		if (block.kind !== "text") return block;
+		const previous = streamedTexts[textIdx++];
 		if (
-			block.kind === "text" &&
-			previous?.kind === "text" &&
-			previous.text.length > block.text.length &&
-			previous.text.startsWith(block.text)
+			previous &&
+			previous.text !== block.text &&
+			((previous.text.length > block.text.length && previous.text.startsWith(block.text)) ||
+				(previous.text.length > 0 && previous.text.trim() === block.text.trim()))
 		) {
 			kept = true;
 			return previous;
