@@ -1,5 +1,25 @@
 # 更新日志
 
+## v0.1.12
+
+### 品牌与视觉焕新
+- **全新极简黑白灰 Logo**：以「圆环 × τ 一笔融合」纯矢量几何重构应用图标，与 beUI 零色相黑白灰界面统一；同步更新 Windows / macOS 全套桌面图标、`public/logo.png` 与应用内欢迎页徽章。
+
+### 性能优化
+- **会话流式输出管线全面提速**：
+  - 下沉 `stream` 订阅至独立的 `<ChatTranscriptPane />` 与 `<ChatTodoHost />`，通过原始值签名选择器隔离编辑工具与待办派生，流式吐字期间顶栏、菜单、`DiffSidebar` 与输入区外壳不再连带重绘。
+  - 将 `tool_execution_update` 实时日志剥离出 `messages` 主数组，改为旁路 `liveToolOutputs` + rAF 合并更新，并对运行态超长输出做 200 行 / 16 KB 尾部窗口截断。
+  - 冻结历史轮次的 `buildChatRows`、`deriveTurnTimings` 与搜索绕过前缀，将每帧行构建复杂度从全量历史降至当前活跃轮次；会话内搜索（`Ctrl+F`）对流式尾消息接入 `useDeferredValue`。
+  - 为 `CodeBlock` / `AgentCode` 拆分行级 `memo` 组件，并为已落定的超长历史 Markdown（>4,000 字）启用离屏节点延迟渲染。
+  - 虚拟列表改用单一共享 `ResizeObserver` 异步测量行高，消除 `useLayoutEffect` 每帧同步 `offsetHeight` 强制回流。
+
+### 体验提升
+- **更稳健的流式滚动与导航**：流式输出期间框选文本自动冻结滚底防止选区跑偏；补齐触屏下拉回看解绑逻辑；脱离底部时胶囊动态提示「正在输出… 回到底部」；150+ 行超长会话改为纯数据驱动右侧 `PreviewRail` 目录导航，不再隐藏导航条。
+- **保留运行态手动展开意图**：在 Agent 运行期间手动点开 `MetaGroup` 内的工具卡片查看详情时，解除 220px 限高且轮次结束不再强行折叠；流式代码块同样支持向上滚动暂停自动置底。
+
+### 问题修复
+- **修复推理模型流式输出结束后正文二次重绘/重淡入**：修复 `thinking_delta` 跨 `text_start` 边界串块产生幽灵块并触发 `message_end` 整行卸载重挂载的问题；补齐 `thinking_end` 处理与首尾空白容错，改用稳定文本序号作为行与块 key，确保流式落定过程零闪烁。
+
 ## v0.1.11
 
 ### 问题修复
