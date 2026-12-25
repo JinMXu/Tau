@@ -70,6 +70,7 @@ const opt = (name) => {
 };
 const PI_VERSION = opt("pi") ?? PI_VERSION_DEFAULT;
 const NODE_VERSION = (opt("node") ?? NODE_VERSION_DEFAULT).replace(/^v?/i, "v");
+const TARGET_ARCH = opt("arch") || process.env.TAU_TARGET_ARCH || process.arch;
 
 const log = (...m) => console.log("[vendor-pi]", ...m);
 const die = (m) => {
@@ -83,6 +84,10 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(PI_VERSION)) {
 if (!/^v\d+\.\d+\.\d+$/.test(NODE_VERSION)) {
 	die(`invalid --node version '${NODE_VERSION}' (expected vMAJOR.MINOR.PATCH e.g. v22.23.2)`);
 }
+if (!["x64", "arm64"].includes(TARGET_ARCH)) {
+	die(`invalid --arch / TAU_TARGET_ARCH '${TARGET_ARCH}' (expected x64 or arm64)`);
+}
+const isCrossArch = TARGET_ARCH !== process.arch;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dest = resolve(root, "src-tauri", "resources", "pi-runtime");
@@ -137,7 +142,7 @@ function manifestMatches() {
 			m.pi === PI_VERSION &&
 			m.node === NODE_VERSION &&
 			m.platform === process.platform &&
-			m.arch === process.arch &&
+			m.arch === TARGET_ARCH &&
 			existsSync(nodeExe) &&
 			// Runtimes vendored before npm shipped have no package manager.
 			existsSync(npmCli) &&
@@ -197,7 +202,7 @@ async function downloadNode() {
 	// scratch dir inside `dest` (same volume, so the moves below are renames);
 	// only those two are kept.
 	const win32 = process.platform === "win32";
-	const distName = `node-${NODE_VERSION}-${win32 ? "win-x64" : `${process.platform}-${process.arch}`}`;
+	const distName = `node-${NODE_VERSION}-${win32 ? "win-x64" : `${process.platform}-${TARGET_ARCH}`}`;
 	const artifact = win32 ? `${distName}.zip` : `${distName}.tar.gz`;
 	const url = `https://nodejs.org/dist/${NODE_VERSION}/${artifact}`;
 	log(`downloading ${url}`);
@@ -282,7 +287,31 @@ function writeNpmLauncher() {
 /// PATH the way the SDK runs it — through cmd.exe on Windows, directly
 /// elsewhere — and on a PATH without any other npm, so a Node.js on the build
 /// machine cannot hide a broken one.
+function assertCrossArchNode() {
+	if (!isCrossArch || process.platform !== "darwin") return;
+	const expected = TARGET_ARCH === "x64" ? "x86_64" : "arm64";
+	const probe = spawnSync("lipo", ["-info", nodeExe], { encoding: "utf8" });
+	const out = `${probe.stdout ?? ""} ${probe.stderr ?? ""}`.trim();
+	if (probe.error || probe.status !== 0 || !out.includes(expected)) {
+		die(`cross-arch node binary check failed (expected ${expected}): ${out || probe.error?.message}`);
+	}
+	log(`mach-o arch verified: ${expected}`);
+}
+
 function assertBundledNpm() {
+	if (isCrossArch) {
+		if (!existsSync(npmLauncher) || !existsSync(npmCli)) {
+			die(`vendored npm files missing (${npmLauncher} / ${npmCli})`);
+		}
+		const probe = spawnSync(process.execPath, [npmCli, "--version"], { encoding: "utf8" });
+		const version = (probe.stdout ?? "").trim();
+		if (probe.error || probe.status !== 0 || !/^\d+\.\d+\.\d+$/.test(version)) {
+			const reason = probe.error?.message ?? (probe.stderr ?? "").trim().slice(0, 400);
+			die(`vendored npm failed under host node (exit ${probe.status}): ${reason}`);
+		}
+		log(`npm ${version} verified (cross-arch, host node)`);
+		return version;
+	}
 	const win32 = process.platform === "win32";
 	const env = { ...process.env };
 	const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
@@ -311,6 +340,18 @@ function assertBundledNpm() {
 /// `Content-Encoding: zstd`, and on Node < v22.15.0 that throws an unhandled
 /// `'error'` event that kills the process — crash-looping the app on startup.
 function assertNodeHasZstd() {
+	if (isCrossArch) {
+		const m = /^v(\d+)\.(\d+)\./.exec(NODE_VERSION);
+		const major = Number(m?.[1] ?? 0);
+		const minor = Number(m?.[2] ?? 0);
+		if (!(major > 22 || (major === 22 && minor >= 15))) {
+			die(
+				`${NODE_VERSION} has no zlib zstd support (needs >= v22.15.0) — pi would crash on zstd responses`,
+			);
+		}
+		log(`node ${NODE_VERSION} (${TARGET_ARCH}) meets >= v22.15.0 zstd floor (cross-arch)`);
+		return;
+	}
 	const probe = spawnSync(
 		nodeExe,
 		["-e", "process.stdout.write(typeof require('node:zlib').createZstdDecompress)"],
@@ -400,6 +441,7 @@ if (force) {
 
 await downloadNode();
 writeNpmLauncher();
+assertCrossArchNode();
 assertNodeHasZstd();
 const npmVersion = assertBundledNpm();
 installPi();
@@ -414,7 +456,7 @@ writeFileSync(
 			node: NODE_VERSION,
 			npm: npmVersion,
 			platform: process.platform,
-			arch: process.arch,
+			arch: TARGET_ARCH,
 			vendoredAt: new Date().toISOString(),
 		},
 		null,
@@ -427,17 +469,20 @@ writeFileSync(
 // node_modules (e.g. an older @earendil-works/pi-ai) left in target/ shadow the
 // newly hoisted packages and crash ESM resolution at runtime. Purge those copies
 // so the next build re-copies a clean tree.
-for (const profile of ["debug", "release"]) {
-	for (const stale of [
-		resolve(root, "src-tauri", "target", profile, "pi-runtime"),
-		resolve(root, "src-tauri", "target", profile, "resources", "pi-runtime"),
-	]) {
-		if (existsSync(stale)) {
-			try {
-				rmSync(stale, { recursive: true, force: true });
-				log(`cleared stale build copy ${stale}`);
-			} catch {
-				// Best-effort: target/ may be locked if a dev instance is running.
+for (const triple of ["", "x86_64-apple-darwin", "aarch64-apple-darwin"]) {
+	const base = triple ? resolve(root, "src-tauri", "target", triple) : resolve(root, "src-tauri", "target");
+	for (const profile of ["debug", "release"]) {
+		for (const stale of [
+			resolve(base, profile, "pi-runtime"),
+			resolve(base, profile, "resources", "pi-runtime"),
+		]) {
+			if (existsSync(stale)) {
+				try {
+					rmSync(stale, { recursive: true, force: true });
+					log(`cleared stale build copy ${stale}`);
+				} catch {
+					// Best-effort: target/ may be locked if a dev instance is running.
+				}
 			}
 		}
 	}

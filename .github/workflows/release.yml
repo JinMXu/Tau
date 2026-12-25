@@ -8,9 +8,10 @@
 #   baked-in version); forgetting the bump fails the build fast instead of
 #   shipping an installer that forever reports "update available".
 #
-# Native per-runner builds (no cross-compilation): each runner's arch matches
-# the vendored Node runtime downloaded by `npm run vendor:pi`, so the bundled
-# pi runtime always matches the installer's architecture.
+# macOS x64 cross-compiles on macos-latest (Apple Silicon) via
+# `--target x86_64-apple-darwin` + `TAU_TARGET_ARCH=x64`: macos-15-intel
+# reliably hangs in bundle_dmg.sh / diskimages-helper when bundling the
+# vendored pi-runtime + npm tree.
 #
 # macOS artifacts are unsigned (no Apple Developer ID configured): users need
 # to right-click → Open on first launch, or clear the Gatekeeper quarantine.
@@ -40,10 +41,13 @@ jobs:
           - label: macOS arm64
             platform: macos-latest
           - label: macOS x64
-            # macos-13 was retired on 2025-12-04: the job sat queued forever
-            # (never assigned a runner), so no Intel dmg was ever published.
-            # macos-15-intel is the GA Intel image.
-            platform: macos-15-intel
+            # Cross-compile x86_64-apple-darwin on macos-latest (Apple Silicon):
+            # macos-15-intel reliably hangs in bundle_dmg.sh / diskimages-helper
+            # when bundling the vendored pi-runtime + npm tree.
+            platform: macos-latest
+            rust_target: x86_64-apple-darwin
+            node_arch: x64
+            args: --target x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
@@ -70,10 +74,15 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Add Rust cross-compile target
+        if: matrix.rust_target != ''
+        run: rustup target add ${{ matrix.rust_target }}
+
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.label }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -87,12 +96,14 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAU_TARGET_ARCH: ${{ matrix.node_arch }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Tau ${{ github.ref_name }}"
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
+          args: ${{ matrix.args }}
 
   publish:
     name: Publish release & SHA256SUMS
