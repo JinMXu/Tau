@@ -8,6 +8,55 @@ export interface PendingDelta {
 	tool?: string;
 }
 
+export const LIVE_TOOL_MAX_LINES = 200;
+export const LIVE_TOOL_MAX_CHARS = 16_384;
+
+/**
+ * Keeps streaming `tool_execution_update` payloads bounded while a command is
+ * actively running, preventing tens of thousands of log lines from thrashing
+ * the main thread. The authoritative full `toolResult` replaces this on settle.
+ */
+export function capLiveToolOutput(
+	raw: string,
+	maxLines = LIVE_TOOL_MAX_LINES,
+	maxChars = LIVE_TOOL_MAX_CHARS,
+): string {
+	if (!raw) return raw;
+	let lineBreaks = 0;
+	for (let i = 0; i < raw.length; i++) {
+		if (raw.charCodeAt(i) === 10) lineBreaks++;
+	}
+	if (raw.length <= maxChars && lineBreaks < maxLines) return raw;
+
+	// Slice to the trailing `maxChars` window first so we never allocate giant
+	// arrays when a single build step emits megabytes of output.
+	let tail = raw.length > maxChars ? raw.slice(raw.length - maxChars) : raw;
+	let omittedLines = 0;
+	if (raw.length > maxChars) {
+		const prefixEnd = raw.length - maxChars;
+		for (let i = 0; i < prefixEnd; i++) {
+			if (raw.charCodeAt(i) === 10) omittedLines++;
+		}
+		const firstNl = tail.indexOf("\n");
+		if (firstNl >= 0 && firstNl < tail.length - 1) {
+			omittedLines += 1;
+			tail = tail.slice(firstNl + 1);
+		}
+	}
+
+	const lines = tail.split("\n");
+	if (lines.length > maxLines) {
+		omittedLines += lines.length - maxLines;
+		tail = lines.slice(lines.length - maxLines).join("\n");
+	}
+
+	const header =
+		omittedLines > 0
+			? `… [${omittedLines} earlier lines omitted while streaming]\n`
+			: "… [earlier output truncated while streaming]\n";
+	return header + tail;
+}
+
 /**
  * Manages the committed transcript (`messages`) and the isolated in-flight
  * message (`stream`) together with animation-frame delta coalescing.
@@ -18,8 +67,10 @@ export interface PendingDelta {
 export function useStreamTranscript() {
 	const messagesRef = useRef<ChatMessage[]>(chatStore.getState().messages);
 	const streamRef = useRef<ChatMessage | null>(chatStore.getState().stream);
+	const liveToolOutputsRef = useRef<Record<string, string>>(chatStore.getState().liveToolOutputs);
 
 	const pendingDeltaRef = useRef<PendingDelta | null>(null);
+	const pendingToolOutputsRef = useRef<Map<string, string>>(new Map());
 	const deltaFlushRef = useRef<{ raf: number | null; timer: number | null } | null>(null);
 	// Per-field generation counters prevent a low-priority startTransition delta
 	// batch for one block kind from overwriting a terminal update (text_end /
@@ -48,7 +99,7 @@ export function useStreamTranscript() {
 
 	const clearPendingDeltas = useCallback(() => {
 		const pending = deltaFlushRef.current;
-		if (pending) {
+		if (pending && pendingToolOutputsRef.current.size === 0) {
 			if (pending.raf !== null) cancelAnimationFrame(pending.raf);
 			if (pending.timer !== null) window.clearTimeout(pending.timer);
 			deltaFlushRef.current = null;
@@ -71,7 +122,13 @@ export function useStreamTranscript() {
 		fieldGenRef.current[field] += 1;
 	}, []);
 
-	useEffect(() => clearPendingDeltas, [clearPendingDeltas]);
+	useEffect(
+		() => () => {
+			pendingToolOutputsRef.current.clear();
+			clearPendingDeltas();
+		},
+		[clearPendingDeltas],
+	);
 
 	const flushDeltas = useCallback(() => {
 		const pending = deltaFlushRef.current;
@@ -82,49 +139,85 @@ export function useStreamTranscript() {
 		const gens = { ...fieldGenRef.current };
 		const d = pendingDeltaRef.current;
 		pendingDeltaRef.current = null;
-		if (!d) return;
+		const queuedTools =
+			pendingToolOutputsRef.current.size > 0
+				? Array.from(pendingToolOutputsRef.current.entries())
+				: null;
+		pendingToolOutputsRef.current.clear();
+		if (!d && !queuedTools) return;
 		startTransition(() => {
-			const cur = streamRef.current;
-			if (!cur) return;
-			const applyText = d.text && gens.text === fieldGenRef.current.text;
-			const applyThinking = d.thinking && gens.thinking === fieldGenRef.current.thinking;
-			const applyTool = d.tool && gens.tool === fieldGenRef.current.tool;
-			if (!applyText && !applyThinking && !applyTool) return;
-			const blocks = [...cur.blocks];
-			if (applyText) {
-				const last = blocks[blocks.length - 1];
-				if (last?.kind === "text") {
-					blocks[blocks.length - 1] = { kind: "text", text: last.text + d.text };
-				} else {
-					blocks.push({ kind: "text", text: d.text! });
+			let nextStream: ChatMessage | undefined;
+			if (d) {
+				const cur = streamRef.current;
+				if (cur) {
+					const applyText = d.text && gens.text === fieldGenRef.current.text;
+					const applyThinking = d.thinking && gens.thinking === fieldGenRef.current.thinking;
+					const applyTool = d.tool && gens.tool === fieldGenRef.current.tool;
+					if (applyText || applyThinking || applyTool) {
+						const blocks = [...cur.blocks];
+						if (applyText) {
+							const last = blocks[blocks.length - 1];
+							if (last?.kind === "text") {
+								blocks[blocks.length - 1] = { kind: "text", text: last.text + d.text };
+							} else {
+								blocks.push({ kind: "text", text: d.text! });
+							}
+						}
+						if (applyThinking) {
+							const last = blocks[blocks.length - 1];
+							if (last?.kind === "thinking") {
+								blocks[blocks.length - 1] = {
+									kind: "thinking",
+									text: last.text + d.thinking,
+								};
+							} else {
+								blocks.push({ kind: "thinking", text: d.thinking! });
+							}
+						}
+						if (applyTool) {
+							const last = blocks[blocks.length - 1];
+							if (last?.kind === "tool") {
+								blocks[blocks.length - 1] = {
+									kind: "tool",
+									name: last.name,
+									args: last.args + d.tool,
+								};
+							} else {
+								blocks.push({ kind: "tool", name: "…", args: d.tool! });
+							}
+						}
+						nextStream = { ...cur, blocks };
+						streamRef.current = nextStream;
+					}
 				}
 			}
-			if (applyThinking) {
-				const last = blocks[blocks.length - 1];
-				if (last?.kind === "thinking") {
-					blocks[blocks.length - 1] = {
-						kind: "thinking",
-						text: last.text + d.thinking,
-					};
-				} else {
-					blocks.push({ kind: "thinking", text: d.thinking! });
+
+			let nextToolOutputs: Record<string, string> | undefined;
+			if (queuedTools) {
+				const curOutputs = liveToolOutputsRef.current;
+				let changed = false;
+				for (const [k, v] of queuedTools) {
+					if (curOutputs[k] !== v) {
+						changed = true;
+						break;
+					}
+				}
+				if (changed) {
+					nextToolOutputs = { ...curOutputs };
+					for (const [k, v] of queuedTools) {
+						nextToolOutputs[k] = v;
+					}
+					liveToolOutputsRef.current = nextToolOutputs;
 				}
 			}
-			if (applyTool) {
-				const last = blocks[blocks.length - 1];
-				if (last?.kind === "tool") {
-					blocks[blocks.length - 1] = {
-						kind: "tool",
-						name: last.name,
-						args: last.args + d.tool,
-					};
-				} else {
-					blocks.push({ kind: "tool", name: "…", args: d.tool! });
-				}
+
+			if (nextStream && nextToolOutputs) {
+				chatStore.setState({ stream: nextStream, liveToolOutputs: nextToolOutputs });
+			} else if (nextStream) {
+				chatStore.setState({ stream: nextStream });
+			} else if (nextToolOutputs) {
+				chatStore.setState({ liveToolOutputs: nextToolOutputs });
 			}
-			const next = { ...cur, blocks };
-			streamRef.current = next;
-			chatStore.setState({ stream: next });
 		});
 	}, []);
 
@@ -137,6 +230,39 @@ export function useStreamTranscript() {
 			timer: window.setTimeout(flushDeltas, 80),
 		};
 	}, [flushDeltas]);
+
+	const queueToolOutput = useCallback(
+		(key: string, rawText: string) => {
+			if (!key || !rawText) return;
+			const capped = capLiveToolOutput(rawText);
+			if (
+				pendingToolOutputsRef.current.get(key) === capped ||
+				(!pendingToolOutputsRef.current.has(key) && liveToolOutputsRef.current[key] === capped)
+			) {
+				return;
+			}
+			pendingToolOutputsRef.current.set(key, capped);
+			scheduleDeltaFlush();
+		},
+		[scheduleDeltaFlush],
+	);
+
+	const clearToolOutput = useCallback((key: string) => {
+		if (!key) return;
+		pendingToolOutputsRef.current.delete(key);
+		if (!(key in liveToolOutputsRef.current)) return;
+		const next = { ...liveToolOutputsRef.current };
+		delete next[key];
+		liveToolOutputsRef.current = next;
+		chatStore.setState({ liveToolOutputs: next });
+	}, []);
+
+	const clearAllToolOutputs = useCallback(() => {
+		pendingToolOutputsRef.current.clear();
+		if (Object.keys(liveToolOutputsRef.current).length === 0) return;
+		liveToolOutputsRef.current = {};
+		chatStore.setState({ liveToolOutputs: {} });
+	}, []);
 
 	const patchStream = useCallback((fn: (m: ChatMessage) => ChatMessage) => {
 		const cur = streamRef.current;
@@ -189,7 +315,9 @@ export function useStreamTranscript() {
 	const clearTranscript = useCallback(() => {
 		streamRef.current = null;
 		messagesRef.current = [];
-		chatStore.setState({ messages: [], stream: null });
+		pendingToolOutputsRef.current.clear();
+		liveToolOutputsRef.current = {};
+		chatStore.setState({ messages: [], stream: null, liveToolOutputs: {} });
 	}, []);
 
 	return {
@@ -202,6 +330,9 @@ export function useStreamTranscript() {
 		clearPendingDeltas,
 		flushDeltas,
 		scheduleDeltaFlush,
+		queueToolOutput,
+		clearToolOutput,
+		clearAllToolOutputs,
 		patchStream,
 		startStream,
 		commitStream,

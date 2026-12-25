@@ -202,6 +202,9 @@ export default function App() {
 		discardPendingDelta,
 		clearPendingDeltas,
 		scheduleDeltaFlush,
+		queueToolOutput,
+		clearToolOutput,
+		clearAllToolOutputs,
 		patchStream,
 		startStream,
 		commitStream,
@@ -1511,6 +1514,7 @@ export default function App() {
 				if (isCurrent) {
 					setTextStreaming(false);
 					clearPendingDeltas();
+					clearAllToolOutputs();
 					commitStream((m) => ({ ...m, streaming: false }));
 					// Defensive sweep: a run that died without its message_end
 					// must not leave a committed assistant message flagged as
@@ -1608,27 +1612,7 @@ export default function App() {
 									.join("")
 							: "";
 				if (!partialText) return;
-				setMessages((prev) => {
-					for (let i = prev.length - 1; i >= 0; i--) {
-						const m = prev[i];
-						if (m.role !== "assistant") continue;
-						const bIdx = m.blocks.findIndex(
-							(b) =>
-								b.kind === "tool" &&
-								!b.result &&
-								(toolCallId ? b.id === toolCallId : b.name === toolName),
-						);
-						if (bIdx < 0) continue;
-						const curBlock = m.blocks[bIdx];
-						if (curBlock.kind !== "tool" || curBlock.partialResult === partialText) return prev;
-						const nextBlocks = [...m.blocks];
-						nextBlocks[bIdx] = { ...curBlock, partialResult: partialText };
-						const next = [...prev];
-						next[i] = { ...m, blocks: nextBlocks };
-						return next;
-					}
-					return prev;
-				});
+				queueToolOutput(toolCallId || toolName, partialText);
 				return;
 			}
 			if (event.type === "entry_appended") {
@@ -1654,6 +1638,11 @@ export default function App() {
 				return;
 			}
 			if (event.type === "tool_execution_end") {
+				if (isCurrent) {
+					const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+					const toolName = typeof event.toolName === "string" ? event.toolName : "";
+					clearToolOutput(toolCallId || toolName);
+				}
 				// Steering messages are delivered between tool calls: if the head
 				// of this channel's queue is a steer message, deliver it now (pi
 				// waits until the current tool call finishes). Follow-ups wait
@@ -1715,6 +1704,9 @@ export default function App() {
 		discardPendingDelta,
 		flushBashDelta,
 		scheduleDeltaFlush,
+		queueToolOutput,
+		clearToolOutput,
+		clearAllToolOutputs,
 		pendingDeltaRef,
 		setMessages,
 		setChanWorking,
@@ -1992,6 +1984,7 @@ useEffect(() => {
 					});
 				}
 				clearStream();
+				clearAllToolOutputs();
 				setMessages(reuseRenderedMessages(items));
 			} catch {
 				if (seq !== loadHistorySeqRef.current) return;
@@ -2001,7 +1994,14 @@ useEffect(() => {
 				setError(t.chat.sessionLoadFailed);
 			}
 		},
-		[reuseRenderedMessages, clearStream, clearTranscript, setMessages, t.chat.sessionLoadFailed],
+		[
+			reuseRenderedMessages,
+			clearStream,
+			clearAllToolOutputs,
+			clearTranscript,
+			setMessages,
+			t.chat.sessionLoadFailed,
+		],
 	);
 
 	// Attach the UI to an already-running background channel: rebuild the

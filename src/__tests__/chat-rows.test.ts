@@ -584,4 +584,56 @@ describe("buildChatRows layout stability", () => {
 		expect(settledGroup.entries[0].result?.args).toBe("final-output");
 		expect(settledGroup.entries[0].resultStreaming).toBe(false);
 	});
+
+	it("attaches side-channel liveToolOutputs by toolCallId without cross-matching or mutating messages", () => {
+		const toolCallA: Extract<Block, { kind: "tool" }> = {
+			kind: "tool",
+			id: "call_a",
+			name: "bash",
+			args: '{"cmd":"npm test"}',
+		};
+		const toolCallB: Extract<Block, { kind: "tool" }> = {
+			kind: "tool",
+			id: "call_b",
+			name: "bash",
+			args: '{"cmd":"echo hi"}',
+		};
+		const liveMessages = [
+			msg("user", [{ kind: "text", text: "run commands" }]),
+			msg("assistant", [toolCallA, toolCallB]),
+		];
+		const liveToolOutputs = { call_a: "line 1\nline 2" };
+		const liveRows = buildChatRows(attachToolResults(liveMessages), {
+			working: true,
+			streaming: false,
+			liveToolOutputs,
+		});
+		const liveGroup = liveRows.find((r) => r.kind === "group");
+		expect(liveGroup?.kind === "group").toBe(true);
+		if (!liveGroup || liveGroup.kind !== "group") return;
+		expect(liveGroup.entries[0].result?.args).toBe("line 1\nline 2");
+		expect(liveGroup.entries[0].resultStreaming).toBe(true);
+		expect(liveGroup.entries[0].running).toBe(true);
+		// Second bash call has its own id so it must NOT inherit call_a's output.
+		expect(liveGroup.entries[1].result).toBeNull();
+		expect(liveGroup.entries[1].resultStreaming).toBe(false);
+		// Original block stays completely unmutated.
+		expect(toolCallA.partialResult).toBeUndefined();
+
+		const settledMessages = [
+			...liveMessages,
+			msg("tool", [{ kind: "tool", name: "bash", args: "done-a", result: true }]),
+			msg("tool", [{ kind: "tool", name: "bash", args: "done-b", result: true }]),
+		];
+		const settledRows = buildChatRows(attachToolResults(settledMessages), {
+			working: false,
+			streaming: false,
+			liveToolOutputs,
+		});
+		const settledGroup = settledRows.find((r) => r.kind === "group");
+		if (!settledGroup || settledGroup.kind !== "group") return;
+		expect(settledGroup.entries[0].result?.args).toBe("done-a");
+		expect(settledGroup.entries[0].resultStreaming).toBe(false);
+		expect(settledGroup.entries[1].result?.args).toBe("done-b");
+	});
 });

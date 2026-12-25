@@ -20,6 +20,9 @@ export interface ChatWorkspaceState {
 	session: PiSessionInfo | null;
 	messages: ChatMessage[];
 	stream: ChatMessage | null;
+	/** Live `tool_execution_update` outputs keyed by toolCallId (or toolName fallback),
+	 *  updated via rAF batching without mutating `messages`. */
+	liveToolOutputs: Record<string, string>;
 	streaming: boolean;
 	textStreaming: boolean;
 	working: boolean;
@@ -60,6 +63,7 @@ export const chatStore = createStore<ChatWorkspaceState>({
 	session: null,
 	messages: [],
 	stream: null,
+	liveToolOutputs: {},
 	streaming: false,
 	textStreaming: false,
 	working: false,

@@ -14,7 +14,11 @@ import type { AutoRetryState, Block, ChatMessage } from "../chat-types";
 import type { SubagentRun } from "../pi";
 import type { MessageCatalog } from "../i18n";
 import { BranchIcon } from "../icons";
-import { AgentActivity, type AgentActivityItem, type AgentStepStatus } from "./agents/agent-activity";
+import {
+	AgentActivity,
+	type AgentActivityItem,
+	type AgentStepStatus,
+} from "./agents/agent-activity";
 import { IconSwap } from "./agents/icon-swap";
 import { AgentProgress } from "./agents/loading-states/agent-progress";
 import { ReasoningText } from "./agents/loading-states/reasoning-text";
@@ -124,18 +128,15 @@ export function SubagentLivePanel({ runs, t }: { runs: SubagentRun[]; t: Message
 	return (
 		<div className="subagent-live space-y-2" role="status" aria-live="polite">
 			{runs.map((run) => {
-				const initialSeconds = run.startedAt
-					? Math.max(0, (Date.now() - run.startedAt) / 1000)
-					: 0;
+				const initialSeconds = run.startedAt ? Math.max(0, (Date.now() - run.startedAt) / 1000) : 0;
 				const headerLabel = run.mode ? `${t.chat.subagents} · ${run.mode}` : t.chat.subagents;
 				const items: AgentActivityItem[] = run.steps.map((s, i) => {
 					const title = s.label || s.agent;
-					const agentSuffix =
-						s.agent && s.label && s.agent !== s.label ? ` (${s.agent})` : "";
+					const agentSuffix = s.agent && s.label && s.agent !== s.label ? ` (${s.agent})` : "";
 					const counts =
 						s.turnCount > 0 || s.toolCount > 0
 							? `${s.turnCount} ${t.chat.subagentTurns} · ${s.toolCount} ${t.chat.subagentTools}`
-							: statusLabels[s.status] ?? s.status;
+							: (statusLabels[s.status] ?? s.status);
 					return {
 						id: `${run.runId}-${s.label}-${i}`,
 						type: "step",
@@ -163,10 +164,7 @@ export function SubagentLivePanel({ runs, t }: { runs: SubagentRun[]; t: Message
 					};
 				});
 				return (
-					<div
-						className="rounded-xl border border-border/75 bg-card/60 px-3 py-2"
-						key={run.runId}
-					>
+					<div className="rounded-xl border border-border/75 bg-card/60 px-3 py-2" key={run.runId}>
 						<AgentActivity
 							items={items}
 							contentType="step"
@@ -593,12 +591,7 @@ const GapLiveChip = memo(function GapLiveChip({
 				variant="swap"
 				interval={2400}
 				indicator={
-					<Loader
-						variant="spinner"
-						size={12}
-						speed={1.1}
-						className="text-muted-foreground/80"
-					/>
+					<Loader variant="spinner" size={12} speed={1.1} className="text-muted-foreground/80" />
 				}
 				className="h-7 text-[13px]"
 			/>
@@ -613,12 +606,11 @@ const AutoRetryChip = memo(function AutoRetryChip({
 	state: AutoRetryState;
 	t: MessageCatalog;
 }) {
-	const [remainingMs, setRemainingMs] = useState(
-		() => Math.max(0, state.delayMs - (Date.now() - state.startedAt)),
+	const [remainingMs, setRemainingMs] = useState(() =>
+		Math.max(0, state.delayMs - (Date.now() - state.startedAt)),
 	);
 	useEffect(() => {
-		const tick = () =>
-			setRemainingMs(Math.max(0, state.delayMs - (Date.now() - state.startedAt)));
+		const tick = () => setRemainingMs(Math.max(0, state.delayMs - (Date.now() - state.startedAt)));
 		tick();
 		const id = window.setInterval(tick, 500);
 		return () => window.clearInterval(id);
@@ -656,6 +648,7 @@ const AutoRetryChip = memo(function AutoRetryChip({
 export const MessageList = memo(function MessageList({
 	messages,
 	stream,
+	liveToolOutputs,
 	streaming,
 	working,
 	autoRetry,
@@ -681,6 +674,8 @@ export const MessageList = memo(function MessageList({
 	messages: ChatMessage[];
 	/** The in-flight pi message (kept out of `messages`; see App.tsx). */
 	stream: ChatMessage | null;
+	/** Side-channel live `tool_execution_update` outputs keyed by toolCallId. */
+	liveToolOutputs?: Record<string, string>;
 	streaming: boolean;
 	/** Whether the agent is mid-run (drives live group / live turn flags). */
 	working: boolean;
@@ -931,11 +926,7 @@ export const MessageList = memo(function MessageList({
 			baselineMsgIdRef.current.key === null && all.length === 1 && all[0].role === "user";
 		baselineMsgIdRef.current = {
 			key: sessionKey,
-			maxId: isFirstPromptInEmptyChat
-				? 0
-				: all.length > 0
-					? Math.max(...all.map((m) => m.id))
-					: 0,
+			maxId: isFirstPromptInEmptyChat ? 0 : all.length > 0 ? Math.max(...all.map((m) => m.id)) : 0,
 		};
 	}
 	const baselineMaxId = baselineMsgIdRef.current.maxId;
@@ -956,8 +947,9 @@ export const MessageList = memo(function MessageList({
 				turnChanges: changes,
 				turnTimings: timings,
 				enteringTurn,
+				liveToolOutputs,
 			}),
-		[items, working, streaming, all, searchQuery, changes, timings, enteringTurn],
+		[items, working, streaming, all, searchQuery, changes, timings, enteringTurn, liveToolOutputs],
 	);
 
 	// ---- which rows are on screen ----
@@ -967,17 +959,14 @@ export const MessageList = memo(function MessageList({
 	}, [windowing, onWindowingChange]);
 
 	/** Prefix sums of measured/estimated heights; offs[i] = top of row i. */
-	const offsetsFor = useCallback(
-		(list: ChatRow[]): number[] => {
-			const offs = new Array<number>(list.length + 1);
-			offs[0] = 0;
-			for (let i = 0; i < list.length; i++) {
-				offs[i + 1] = offs[i] + (heightsRef.current.get(list[i].key) ?? ROW_ESTIMATE_PX);
-			}
-			return offs;
-		},
-		[],
-	);
+	const offsetsFor = useCallback((list: ChatRow[]): number[] => {
+		const offs = new Array<number>(list.length + 1);
+		offs[0] = 0;
+		for (let i = 0; i < list.length; i++) {
+			offs[i + 1] = offs[i] + (heightsRef.current.get(list[i].key) ?? ROW_ESTIMATE_PX);
+		}
+		return offs;
+	}, []);
 
 	/** Widen a window so the active in-session search hit is mounted — the
 	 *  scroll-into-view effect looks its element up in msgElsRef, and the user
@@ -996,12 +985,7 @@ export const MessageList = memo(function MessageList({
 	);
 
 	const computeWindow = useCallback(
-		(
-			list: ChatRow[],
-			scrollTop: number,
-			viewport: number,
-			activeId: number | null,
-		): RowWindow => {
+		(list: ChatRow[], scrollTop: number, viewport: number, activeId: number | null): RowWindow => {
 			const offs = offsetsFor(list);
 			// First row whose bottom edge sits at/below the viewport top.
 			let lo = 0;
@@ -1015,7 +999,11 @@ export const MessageList = memo(function MessageList({
 			let end = lo;
 			while (end < list.length && offs[end] < scrollTop + viewport) end++;
 			end = Math.min(list.length, end + OVERSCAN);
-			return withActive({ start, end, topPad: offs[start], bottomPad: offs[list.length] - offs[end] }, list, activeId);
+			return withActive(
+				{ start, end, topPad: offs[start], bottomPad: offs[list.length] - offs[end] },
+				list,
+				activeId,
+			);
 		},
 		[offsetsFor, withActive],
 	);
@@ -1232,10 +1220,7 @@ export const MessageList = memo(function MessageList({
 						<MetaGroup
 							key={row.key}
 							entries={row.entries}
-							live={
-								i === liveGroupRowIndex ||
-								(shownWorking && row.entries.some((e) => e.running))
-							}
+							live={i === liveGroupRowIndex || (shownWorking && row.entries.some((e) => e.running))}
 							workspace={workspace}
 							t={t}
 						/>

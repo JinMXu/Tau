@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+	type RefObject,
+} from "react";
 import { ArrowUpRight, Bug, FolderTree, Layers, ScanSearch } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { MessageCatalog } from "../i18n";
@@ -47,7 +56,13 @@ import { WindowControls, windowDragProps } from "./TitleBar";
 import { cn } from "@/lib/utils";
 import { isNoProjectPath } from "../lib/no-project";
 import { useProjectLabeler } from "../stores/project-store";
-import { useChatActions, useChatStore } from "../stores/chat-store";
+import type { ChatMessage } from "../chat-types";
+import {
+	chatStore,
+	useChatActions,
+	useChatStore,
+	type ChatWorkspaceState,
+} from "../stores/chat-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -156,15 +171,167 @@ function ConnectionPill({ connected, label }: { connected: boolean; label: strin
 	);
 }
 
+import type { TurnChanges } from "./chat-rows";
+
 const SCROLLER_LABELS_ZH = {
 	label: "对话记录",
 	jumpToLatest: "回到底部",
+	jumpToLatestLive: "正在输出… 回到底部",
 	navigationLabel: "对话导航",
 	preview: "消息",
 	goToUser: "跳转到第 {index}/{total} 条用户消息",
 	goToAssistant: "跳转到第 {index}/{total} 条助手消息",
 	goToMessage: "跳转到第 {index}/{total} 条消息",
 } as const;
+
+/**
+ * Primitive selector that changes only when a todo tool call is added or its
+ * arguments grow inside `stream`, so `text_delta` / `thinking_delta` frames
+ * never trigger todo extraction or re-render `TodoPanel`.
+ */
+export function selectStreamTodoSignature(s: ChatWorkspaceState): string {
+	const cur = s.stream;
+	if (!cur) return "";
+	let sig = "";
+	for (let i = 0; i < cur.blocks.length; i++) {
+		const b = cur.blocks[i];
+		if (b.kind !== "tool" || b.result) continue;
+		const key = b.name.toLowerCase();
+		if (key !== "todo" && key !== "todowrite" && key !== "todo_write") continue;
+		sig += `${sig ? ";" : ""}${cur.id}|${i}:${b.name}:${b.args.length}`;
+	}
+	return sig;
+}
+
+/**
+ * Primitive selector that changes only when an edit/write/patch tool call is
+ * added or its arguments grow inside `stream`, so `text_delta` / `thinking_delta`
+ * frames after an edit never recompute `deriveTurnChanges` or re-render `ChatActiveView`.
+ */
+export function selectStreamEditSignature(s: ChatWorkspaceState): string {
+	const cur = s.stream;
+	if (!cur) return "";
+	let sig = "";
+	for (let i = 0; i < cur.blocks.length; i++) {
+		const b = cur.blocks[i];
+		if (b.kind !== "tool" || b.result || !/edit|write|apply|patch/i.test(b.name)) continue;
+		sig += `${sig ? ";" : ""}${cur.id}|${i}:${b.id ?? ""}:${b.name}:${b.args.length}`;
+	}
+	return sig;
+}
+
+const ChatTodoHost = memo(function ChatTodoHost({ t }: { t: MessageCatalog }) {
+	const messages = useChatStore((s) => s.messages);
+	const working = useChatStore((s) => s.working);
+	const streamTodoSig = useChatStore(selectStreamTodoSignature);
+
+	const committedTodos = useMemo(() => extractTodos(messages), [messages]);
+	const rawTodos = useMemo(() => {
+		if (!streamTodoSig) return committedTodos;
+		const cur = chatStore.getState().stream;
+		return cur ? extractTodos([...messages, cur]) : committedTodos;
+	}, [streamTodoSig, messages, committedTodos]);
+
+	const todosRef = useRef<TodoItem[]>(rawTodos);
+	if (!sameTodos(todosRef.current, rawTodos)) {
+		todosRef.current = rawTodos;
+	}
+	return <TodoPanel todos={todosRef.current} agentActive={working} t={t} />;
+});
+
+const ChatTranscriptPane = memo(function ChatTranscriptPane({
+	t,
+	sessionPath,
+	searchQuery,
+	searchActiveMessageId,
+	turnChanges,
+	onOpenDiff,
+	onCopyMessage,
+	onRecallMessage,
+	onForkMessage,
+	onRetryMessage,
+	onCompact,
+	onOpenSettings,
+	workspace,
+	scrollerRef,
+}: {
+	t: MessageCatalog;
+	sessionPath?: string | null;
+	searchQuery?: string;
+	searchActiveMessageId: number | null;
+	turnChanges: TurnChanges[];
+	onOpenDiff: () => void;
+	onCopyMessage: (text: string) => void;
+	onRecallMessage: (msg: ChatMessage) => void;
+	onForkMessage: (msg: ChatMessage) => void;
+	onRetryMessage: (msg: ChatMessage) => void;
+	onCompact: () => void;
+	onOpenSettings: () => void;
+	workspace: string | null;
+	scrollerRef: RefObject<HTMLElement | null>;
+}) {
+	const messages = useChatStore((s) => s.messages);
+	const stream = useChatStore((s) => s.stream);
+	const liveToolOutputs = useChatStore((s) => s.liveToolOutputs);
+	const streaming = useChatStore((s) => s.streaming);
+	const textStreaming = useChatStore((s) => s.textStreaming);
+	const working = useChatStore((s) => s.working);
+	const autoRetry = useChatStore((s) => s.autoRetry);
+	const subagentRuns = useChatStore((s) => s.subagentRuns);
+	const showTurnWait = useChatStore((s) => s.showTurnWait);
+	const jumpMessageId = useChatStore((s) => s.jumpMessageId);
+
+	const [listWindowing, setListWindowing] = useState(false);
+	const turnActive = showTurnWait || streaming;
+	const [turnStartTime, setTurnStartTime] = useState<number | null>(null);
+	useEffect(() => {
+		if (turnActive) {
+			setTurnStartTime((cur) => cur ?? Date.now());
+		} else {
+			setTurnStartTime(null);
+		}
+	}, [turnActive]);
+
+	return (
+		<MessageScroller
+			viewportRef={scrollerRef}
+			resetKey={sessionPath ?? messages[0]?.id ?? "empty"}
+			busy={working || streaming}
+			navigation={listWindowing ? undefined : "rail"}
+			followOutput
+			jumpButton
+			className="min-h-0 flex-1"
+			labels={t.app.close === "关闭" ? SCROLLER_LABELS_ZH : undefined}
+		>
+			<MessageList
+				messages={messages}
+				stream={stream}
+				liveToolOutputs={liveToolOutputs}
+				streaming={streaming}
+				textStreaming={textStreaming}
+				working={working}
+				autoRetry={autoRetry}
+				t={t}
+				searchQuery={searchQuery}
+				searchActiveMessageId={jumpMessageId ?? searchActiveMessageId}
+				turnStartTime={turnStartTime}
+				turnChanges={turnChanges}
+				onOpenDiff={onOpenDiff}
+				onCopyMessage={onCopyMessage}
+				onRecallMessage={onRecallMessage}
+				onForkMessage={onForkMessage}
+				onRetryMessage={onRetryMessage}
+				onCompact={onCompact}
+				onOpenSettings={onOpenSettings}
+				workspace={workspace}
+				scrollerRef={scrollerRef}
+				externalScrollControl
+				onWindowingChange={setListWindowing}
+			/>
+			{subagentRuns.length > 0 && <SubagentLivePanel runs={subagentRuns} t={t} />}
+		</MessageScroller>
+	);
+});
 
 const ChatErrorBanner = memo(function ChatErrorBanner() {
 	const error = useChatStore((s) => s.error);
@@ -515,15 +682,9 @@ const ChatActiveView = memo(function ChatActiveView({
 }) {
 	const session = useChatStore((s) => s.session);
 	const messages = useChatStore((s) => s.messages);
-	const stream = useChatStore((s) => s.stream);
 	const streaming = useChatStore((s) => s.streaming);
-	const textStreaming = useChatStore((s) => s.textStreaming);
-	const working = useChatStore((s) => s.working);
-	const autoRetry = useChatStore((s) => s.autoRetry);
-	const subagentRuns = useChatStore((s) => s.subagentRuns);
 	const connected = useChatStore((s) => s.connected);
 	const busy = useChatStore((s) => s.busy);
-	const showTurnWait = useChatStore((s) => s.showTurnWait);
 	const gitState = useChatStore((s) => s.gitState);
 	const workspace = useChatStore((s) => s.workspace);
 	const sidebarCollapsed = useChatStore((s) => s.sidebarCollapsed);
@@ -563,19 +724,20 @@ const ChatActiveView = memo(function ChatActiveView({
 	const [activeHit, setActiveHit] = useState(0);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
-	const liveMessages = useMemo(
-		() => (stream ? [...messages, stream] : messages),
-		[messages, stream],
+	const searchStream = useChatStore((s) => (searchOpen ? s.stream : null));
+	const searchMessagesList = useMemo(
+		() => (searchStream ? [...messages, searchStream] : messages),
+		[messages, searchStream],
 	);
 	const hits = useMemo(
-		() => (searchOpen ? searchMessages(liveMessages, searchQuery) : []),
-		[searchOpen, liveMessages, searchQuery],
+		() => (searchOpen ? searchMessages(searchMessagesList, searchQuery) : []),
+		[searchOpen, searchMessagesList, searchQuery],
 	);
 	const activeMessageId = useMemo(() => {
 		if (!searchOpen || hits.length === 0) return null;
 		const hit = hits[Math.min(activeHit, hits.length - 1)];
-		return liveMessages[hit.messageIndex]?.id ?? null;
-	}, [searchOpen, hits, activeHit, liveMessages]);
+		return searchMessagesList[hit.messageIndex]?.id ?? null;
+	}, [searchOpen, hits, activeHit, searchMessagesList]);
 
 	const stepHit = (delta: number) => {
 		if (hits.length === 0) return;
@@ -588,38 +750,13 @@ const ChatActiveView = memo(function ChatActiveView({
 		setActiveHit(0);
 	};
 
-	const turnActive = showTurnWait || streaming;
-	const [turnStartTime, setTurnStartTime] = useState<number | null>(null);
-	useEffect(() => {
-		if (turnActive) {
-			setTurnStartTime((cur) => cur ?? Date.now());
-		} else {
-			setTurnStartTime(null);
-		}
-	}, [turnActive]);
-
-	const committedTodos = useMemo(() => extractTodos(messages), [messages]);
-	const streamHasTool = Boolean(stream?.blocks.some((b) => b.kind === "tool" && !b.result));
-	const rawTodos = useMemo(
-		() => (streamHasTool ? extractTodos(liveMessages) : committedTodos),
-		[streamHasTool, liveMessages, committedTodos],
-	);
-	const todosRef = useRef<TodoItem[]>(rawTodos);
-	if (!sameTodos(todosRef.current, rawTodos)) {
-		todosRef.current = rawTodos;
-	}
-	const todos = todosRef.current;
-
+	const streamEditSig = useChatStore(selectStreamEditSignature);
 	const committedTurnChanges = useMemo(() => deriveTurnChanges(messages), [messages]);
-	const streamHasEditTool = Boolean(
-		stream?.blocks.some(
-			(b) => b.kind === "tool" && !b.result && /edit|write|apply|patch/i.test(b.name),
-		),
-	);
-	const turnChanges = useMemo(
-		() => (streamHasEditTool ? deriveTurnChanges(liveMessages) : committedTurnChanges),
-		[streamHasEditTool, liveMessages, committedTurnChanges],
-	);
+	const turnChanges = useMemo(() => {
+		if (!streamEditSig) return committedTurnChanges;
+		const cur = chatStore.getState().stream;
+		return cur ? deriveTurnChanges([...messages, cur]) : committedTurnChanges;
+	}, [streamEditSig, messages, committedTurnChanges]);
 	const diffTotals = useMemo(() => {
 		const files = new Set(turnChanges.flatMap((c) => c.files.map((f) => f.path))).size;
 		const added = turnChanges.reduce((n, c) => n + c.totalAdded, 0);
@@ -630,7 +767,6 @@ const ChatActiveView = memo(function ChatActiveView({
 	const [rightTab, setRightTab] = useState<RightPanelTab>("diff");
 	const [previewFilePath, setPreviewFilePath] = useState<string | null>(null);
 	const [diffScope, setDiffScope] = useState<DiffScope>("all");
-	const jumpMessageId = useChatStore((s) => s.jumpMessageId);
 	const effectiveWorkspace = session?.project ?? workspace;
 	useEffect(() => {
 		setPreviewFilePath(null);
@@ -649,7 +785,6 @@ const ChatActiveView = memo(function ChatActiveView({
 		[diffOpen, rightTab],
 	);
 	const scrollerRef = useRef<HTMLElement>(null);
-	const [listWindowing, setListWindowing] = useState(false);
 	const openDiffPanel = useCallback(() => {
 		setRightTab("diff");
 		setDiffOpen(true);
@@ -905,43 +1040,23 @@ const ChatActiveView = memo(function ChatActiveView({
 
 				<div className="chat-main-row">
 					<div className="chat-col">
-						<MessageScroller
-							viewportRef={scrollerRef}
-							resetKey={session?.path ?? messages[0]?.id ?? "empty"}
-							busy={working || streaming}
-							navigation={listWindowing ? undefined : "rail"}
-							followOutput
-							jumpButton
-							className="min-h-0 flex-1"
-							labels={t.app.close === "关闭" ? SCROLLER_LABELS_ZH : undefined}
-						>
-							<MessageList
-								messages={messages}
-								stream={stream}
-								streaming={streaming}
-								textStreaming={textStreaming}
-								working={working}
-								autoRetry={autoRetry}
-								t={t}
-								searchQuery={searchOpen ? searchQuery : undefined}
-								searchActiveMessageId={jumpMessageId ?? activeMessageId}
-								turnStartTime={turnStartTime}
-								turnChanges={turnChanges}
-								onOpenDiff={openDiffPanel}
-								onCopyMessage={onCopyMessage}
-								onRecallMessage={onRecallMessage}
-								onForkMessage={onForkMessage}
-								onRetryMessage={onRetryMessage}
-								onCompact={onCompactSession}
-								onOpenSettings={openSettings}
-								workspace={effectiveWorkspace}
-								scrollerRef={scrollerRef}
-								externalScrollControl
-								onWindowingChange={setListWindowing}
-							/>
-							{subagentRuns.length > 0 && <SubagentLivePanel runs={subagentRuns} t={t} />}
-						</MessageScroller>
-						<TodoPanel todos={todos} agentActive={working} t={t} />
+						<ChatTranscriptPane
+							t={t}
+							sessionPath={session?.path}
+							searchQuery={searchOpen ? searchQuery : undefined}
+							searchActiveMessageId={activeMessageId}
+							turnChanges={turnChanges}
+							onOpenDiff={openDiffPanel}
+							onCopyMessage={onCopyMessage}
+							onRecallMessage={onRecallMessage}
+							onForkMessage={onForkMessage}
+							onRetryMessage={onRetryMessage}
+							onCompact={onCompactSession}
+							onOpenSettings={openSettings}
+							workspace={effectiveWorkspace}
+							scrollerRef={scrollerRef}
+						/>
+						<ChatTodoHost t={t} />
 						<ChatWidgetsBar placement="aboveEditor" />
 						<ChatComposerRegion t={t} />
 						<ChatWidgetsBar placement="belowEditor" />

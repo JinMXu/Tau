@@ -600,7 +600,12 @@ function layoutFor(msg: ChatMessage, bypassed: boolean): MessageLayout {
 
 /** Build one meta-group entry (rebuilt per pass: it carries the tool result,
  *  which comes from the following message and so cannot be cached on the call). */
-function groupEntryFor(msg: ChatMessage, i: number, item: MessageItem): GroupEntry {
+function groupEntryFor(
+	msg: ChatMessage,
+	i: number,
+	item: MessageItem,
+	liveToolOutputs?: Record<string, string>,
+): GroupEntry {
 	const b = msg.blocks[i];
 	if (b.kind === "thinking") {
 		return {
@@ -627,13 +632,15 @@ function groupEntryFor(msg: ChatMessage, i: number, item: MessageItem): GroupEnt
 		};
 	}
 	const attached = item.attached.get(i) ?? null;
-	const hasLivePartial = !b.result && !attached && Boolean(b.partialResult);
+	const livePartial =
+		!b.result && !attached
+			? ((b.id ? liveToolOutputs?.[b.id] : liveToolOutputs?.[b.name]) ?? b.partialResult)
+			: undefined;
+	const hasLivePartial = Boolean(livePartial);
 	const result: ToolBlockT | null = b.result
 		? b
 		: (attached ??
-			(hasLivePartial
-				? { kind: "tool", name: b.name, args: b.partialResult!, result: true }
-				: null));
+			(hasLivePartial ? { kind: "tool", name: b.name, args: livePartial!, result: true } : null));
 	const resultStreaming = (item.attachedStreaming.get(i) ?? false) || hasLivePartial;
 	return {
 		kind: "tool",
@@ -668,6 +675,8 @@ export function buildChatRows(
 		/** The turn whose footer chip should play the entrance pop (percho's
 		 *  enteringTurn); null when nothing new appeared while viewing. */
 		enteringTurn?: number | null;
+		/** Side-channel live `tool_execution_update` outputs keyed by toolCallId (or name fallback). */
+		liveToolOutputs?: Record<string, string>;
 	},
 ): ChatRow[] {
 	const bypass = opts.bypassIds ?? new Set<number>();
@@ -743,7 +752,7 @@ export function buildChatRows(
 		const layout = layoutFor(msg, bypass.has(msg.id));
 		const skip = layout.skip;
 		const segments = layout.segments.map((seg) => ({
-			entries: seg.meta.map((i) => groupEntryFor(msg, i, item)),
+			entries: seg.meta.map((i) => groupEntryFor(msg, i, item, opts.liveToolOutputs)),
 			textIdx: seg.textIdx,
 		}));
 		const lastTextSeg = layout.lastTextSeg;
