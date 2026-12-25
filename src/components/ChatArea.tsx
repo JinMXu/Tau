@@ -204,7 +204,10 @@ const ChatWidgetsBar = memo(function ChatWidgetsBar({
 	return (
 		<>
 			{widgets.map((w, i) => (
-				<div className={placement === "belowEditor" ? "ext-widget below" : "ext-widget"} key={`${placement}-${i}`}>
+				<div
+					className={placement === "belowEditor" ? "ext-widget below" : "ext-widget"}
+					key={`${placement}-${i}`}
+				>
 					{w.lines.map((line, j) => (
 						<div className="ext-widget-line" key={j}>
 							{line}
@@ -350,10 +353,7 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 	const clearStarter = useCallback(() => setStarterDraft(null), []);
 	const labelForProject = useProjectLabeler(t);
 	const dir = session?.project ?? workspace;
-	const projectLabel = useMemo(
-		() => (dir ? labelForProject(dir) : null),
-		[dir, labelForProject],
-	);
+	const projectLabel = useMemo(() => (dir ? labelForProject(dir) : null), [dir, labelForProject]);
 	const projectPathTitle = dir && !isNoProjectPath(dir) ? dir : undefined;
 
 	const starters = [
@@ -376,10 +376,7 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 	const mod = `${MOD_KEY}${MOD_KEY_SEP}`;
 	return (
 		<main className="chat">
-			<header
-				className={cn("welcome-topbar", isWin && "has-win-controls")}
-				{...windowDragProps}
-			>
+			<header className={cn("welcome-topbar", isWin && "has-win-controls")} {...windowDragProps}>
 				<div className="welcome-topbar-left">
 					{sidebarCollapsed && (
 						<CollapsedActions
@@ -396,9 +393,7 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 					{projectLabel && (
 						<div className="welcome-workspace-crumb" title={projectPathTitle}>
 							<FolderIcon size={14} className="shrink-0 text-muted-foreground" />
-							<span className="shrink-0 font-medium text-foreground/85">
-								{projectLabel}
-							</span>
+							<span className="shrink-0 font-medium text-foreground/85">{projectLabel}</span>
 							{gitState?.isRepository && gitState.currentBranch ? (
 								<>
 									<span className="text-muted-foreground/45" aria-hidden="true">
@@ -419,94 +414,93 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 				</div>
 			</header>
 			<div className="chat-surface">
-			{updateBanner}
-			<ChatErrorBanner />
-			<div className="chat-scroll welcome">
-				<motion.div
-					className="empty-chat"
-					initial={reduce ? false : { opacity: 0, y: 8 }}
-					animate={{ opacity: 1, y: 0 }}
-					transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
-				>
-					<div className="welcome-hero">
-						<div className="welcome-emblem" aria-hidden="true">
-							<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-								<circle
-									cx="16"
-									cy="16"
-									r="12"
-									stroke="rgba(255,255,255,0.28)"
-									strokeWidth="1.2"
-								/>
-								<path
-									d="M16 4 A12 12 0 0 1 26.8 11"
-									stroke="#FFFFFF"
-									strokeWidth="1.8"
-									strokeLinecap="round"
-								/>
-								<path
-									d="M9.5 11.5 H22.5 M15.5 11.5 V20.5 C15.5 23.2 17.5 24.5 20.5 24.5 C23.2 24.5 25.4 22.6 26.2 18"
-									stroke="#FFFFFF"
-									strokeWidth="2.5"
-									strokeLinecap="round"
-									strokeLinejoin="round"
-								/>
-								<circle cx="26.2" cy="13.5" r="2.4" fill="#FFFFFF" />
-							</svg>
+				{updateBanner}
+				<ChatErrorBanner />
+				<div className="chat-scroll welcome">
+					<motion.div
+						className="empty-chat"
+						initial={reduce ? false : { opacity: 0, y: 8 }}
+						animate={{ opacity: 1, y: 0 }}
+						transition={reduce ? { duration: 0 } : { duration: 0.24, ease: EASE_OUT }}
+					>
+						<div className="welcome-hero">
+							<div className="welcome-emblem" aria-hidden="true">
+								<svg width="28" height="28" viewBox="64 64 384 384" fill="none">
+									<path
+										d="M 108.5,219.2 A 152,152 0 1,0 168.82,131.49 C 114.75,169.35 128,218 202,218 L 322,218"
+										stroke="#F8F8FA"
+										strokeWidth="34"
+										strokeLinecap="butt"
+										strokeLinejoin="round"
+									/>
+									<path
+										d="M 202,218 L 322,218"
+										stroke="#F8F8FA"
+										strokeWidth="34"
+										strokeLinecap="round"
+									/>
+									<path
+										d="M 258,218 L 258,302 C 258,327 272,339 293,339 C 300,339 305,337.5 309,335.5"
+										stroke="#F8F8FA"
+										strokeWidth="34"
+										strokeLinecap="round"
+										strokeLinejoin="round"
+									/>
+								</svg>
+							</div>
+							<h1 className="empty-chat-greeting">{greeting(t)}</h1>
+							<p className="welcome-tagline">{t.chat.welcomeTagline}</p>
 						</div>
-						<h1 className="empty-chat-greeting">{greeting(t)}</h1>
-						<p className="welcome-tagline">{t.chat.welcomeTagline}</p>
-					</div>
 
-					<ChatComposerRegion
-						t={t}
-						starterDraft={starterDraft}
-						onStarterConsumed={clearStarter}
-					/>
+						<ChatComposerRegion
+							t={t}
+							starterDraft={starterDraft}
+							onStarterConsumed={clearStarter}
+						/>
 
-					<div className="welcome-starter-grid">
-						{starters.map((s) => {
-							const Icon = s.icon;
-							return (
-								<button
-									key={s.label}
-									type="button"
-									className="group/starter welcome-starter-card"
-									disabled={!connected && !workspace}
-									onClick={() => setStarterDraft(s.prompt)}
-								>
-									<div className="flex items-center justify-between gap-2">
-										<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary group-hover/starter:text-primary-foreground">
-											<Icon className="size-3.5" />
+						<div className="welcome-starter-grid">
+							{starters.map((s) => {
+								const Icon = s.icon;
+								return (
+									<button
+										key={s.label}
+										type="button"
+										className="group/starter welcome-starter-card"
+										disabled={!connected && !workspace}
+										onClick={() => setStarterDraft(s.prompt)}
+									>
+										<div className="flex items-center justify-between gap-2">
+											<span className="inline-flex size-7 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/starter:bg-primary group-hover/starter:text-primary-foreground">
+												<Icon className="size-3.5" />
+											</span>
+											<ArrowUpRight className="size-3.5 text-muted-foreground/40 transition-all group-hover/starter:translate-x-0.5 group-hover/starter:-translate-y-0.5 group-hover/starter:text-foreground/70" />
+										</div>
+										<span className="mt-2.5 block text-[13px] font-medium text-foreground">
+											{s.label}
 										</span>
-										<ArrowUpRight className="size-3.5 text-muted-foreground/40 transition-all group-hover/starter:translate-x-0.5 group-hover/starter:-translate-y-0.5 group-hover/starter:text-foreground/70" />
-									</div>
-									<span className="mt-2.5 block text-[13px] font-medium text-foreground">
-										{s.label}
-									</span>
-									<span className="mt-1 line-clamp-2 block text-[11.5px] leading-relaxed text-muted-foreground">
-										{s.prompt}
-									</span>
-								</button>
-							);
-						})}
-					</div>
+										<span className="mt-1 line-clamp-2 block text-[11.5px] leading-relaxed text-muted-foreground">
+											{s.prompt}
+										</span>
+									</button>
+								);
+							})}
+						</div>
 
-					<div className="welcome-hotkeys" aria-hidden="true">
-						<span>
-							<kbd>{mod}K</kbd> {t.app.search}
-						</span>
-						<span className="welcome-hotkeys-dot">·</span>
-						<span>
-							<kbd>{mod}N</kbd> {t.sidebar.newTask}
-						</span>
-						<span className="welcome-hotkeys-dot">·</span>
-						<span>
-							<kbd>{mod}B</kbd> {t.sidebar.collapse}
-						</span>
-					</div>
-				</motion.div>
-			</div>
+						<div className="welcome-hotkeys" aria-hidden="true">
+							<span>
+								<kbd>{mod}K</kbd> {t.app.search}
+							</span>
+							<span className="welcome-hotkeys-dot">·</span>
+							<span>
+								<kbd>{mod}N</kbd> {t.sidebar.newTask}
+							</span>
+							<span className="welcome-hotkeys-dot">·</span>
+							<span>
+								<kbd>{mod}B</kbd> {t.sidebar.collapse}
+							</span>
+						</div>
+					</motion.div>
+				</div>
 			</div>
 		</main>
 	);
@@ -702,10 +696,7 @@ const ChatActiveView = memo(function ChatActiveView({
 
 	return (
 		<main className="chat">
-			<header
-				className={cn("chat-header", isWin && "has-win-controls")}
-				{...windowDragProps}
-			>
+			<header className={cn("chat-header", isWin && "has-win-controls")} {...windowDragProps}>
 				<div className="chat-header-left">
 					{sidebarCollapsed && (
 						<CollapsedActions
@@ -853,123 +844,123 @@ const ChatActiveView = memo(function ChatActiveView({
 			</header>
 
 			<div className="chat-surface">
-			{updateBanner}
+				{updateBanner}
 
-			<ChatErrorBanner />
+				<ChatErrorBanner />
 
-			{searchOpen && (
-				<div className="session-search-bar">
-					<SearchIcon size={14} />
-					<input
-						ref={searchInputRef}
-						value={searchQuery}
-						placeholder={t.chat.searchInSession}
-						onChange={(e) => {
-							setSearchQuery(e.target.value);
-							setActiveHit(0);
-						}}
-						onKeyDown={(e) => {
-							if (e.key === "Escape") {
-								e.stopPropagation();
-								closeSearch();
-							} else if (e.key === "Enter") {
-								e.preventDefault();
-								stepHit(e.shiftKey ? -1 : 1);
-							}
-						}}
-					/>
-					<span className="session-search-count">
-						{searchQuery
-							? hits.length
-								? `${Math.min(activeHit + 1, hits.length)}/${hits.length}`
-								: t.chat.noMatches
-							: ""}
-					</span>
-					<button
-						className="icon-btn"
-						title={t.chat.searchPrev}
-						disabled={hits.length === 0}
-						onClick={() => stepHit(-1)}
-					>
-						<ChevronUpIcon size={14} />
-					</button>
-					<button
-						className="icon-btn"
-						title={t.chat.searchNext}
-						disabled={hits.length === 0}
-						onClick={() => stepHit(1)}
-					>
-						<ChevronDownIcon size={14} />
-					</button>
-					<button
-						className="icon-btn"
-						title={t.app.close}
-						aria-label={t.app.close}
-						onClick={closeSearch}
-					>
-						<XIcon size={14} />
-					</button>
-				</div>
-			)}
-
-			<div className="chat-main-row">
-				<div className="chat-col">
-					<MessageScroller
-						viewportRef={scrollerRef}
-						resetKey={session?.path ?? messages[0]?.id ?? "empty"}
-						busy={working || streaming}
-						navigation={listWindowing ? undefined : "rail"}
-						followOutput
-						jumpButton
-						className="min-h-0 flex-1"
-						labels={t.app.close === "关闭" ? SCROLLER_LABELS_ZH : undefined}
-					>
-						<MessageList
-							messages={messages}
-							stream={stream}
-							streaming={streaming}
-							textStreaming={textStreaming}
-							working={working}
-							autoRetry={autoRetry}
-							t={t}
-							searchQuery={searchOpen ? searchQuery : undefined}
-							searchActiveMessageId={jumpMessageId ?? activeMessageId}
-							turnStartTime={turnStartTime}
-							turnChanges={turnChanges}
-							onOpenDiff={openDiffPanel}
-							onCopyMessage={onCopyMessage}
-							onRecallMessage={onRecallMessage}
-							onForkMessage={onForkMessage}
-							onRetryMessage={onRetryMessage}
-							onCompact={onCompactSession}
-							onOpenSettings={openSettings}
-							workspace={effectiveWorkspace}
-							scrollerRef={scrollerRef}
-							externalScrollControl
-							onWindowingChange={setListWindowing}
+				{searchOpen && (
+					<div className="session-search-bar">
+						<SearchIcon size={14} />
+						<input
+							ref={searchInputRef}
+							value={searchQuery}
+							placeholder={t.chat.searchInSession}
+							onChange={(e) => {
+								setSearchQuery(e.target.value);
+								setActiveHit(0);
+							}}
+							onKeyDown={(e) => {
+								if (e.key === "Escape") {
+									e.stopPropagation();
+									closeSearch();
+								} else if (e.key === "Enter") {
+									e.preventDefault();
+									stepHit(e.shiftKey ? -1 : 1);
+								}
+							}}
 						/>
-						{subagentRuns.length > 0 && <SubagentLivePanel runs={subagentRuns} t={t} />}
-					</MessageScroller>
-					<TodoPanel todos={todos} agentActive={working} t={t} />
-					<ChatWidgetsBar placement="aboveEditor" />
-					<ChatComposerRegion t={t} />
-					<ChatWidgetsBar placement="belowEditor" />
+						<span className="session-search-count">
+							{searchQuery
+								? hits.length
+									? `${Math.min(activeHit + 1, hits.length)}/${hits.length}`
+									: t.chat.noMatches
+								: ""}
+						</span>
+						<button
+							className="icon-btn"
+							title={t.chat.searchPrev}
+							disabled={hits.length === 0}
+							onClick={() => stepHit(-1)}
+						>
+							<ChevronUpIcon size={14} />
+						</button>
+						<button
+							className="icon-btn"
+							title={t.chat.searchNext}
+							disabled={hits.length === 0}
+							onClick={() => stepHit(1)}
+						>
+							<ChevronDownIcon size={14} />
+						</button>
+						<button
+							className="icon-btn"
+							title={t.app.close}
+							aria-label={t.app.close}
+							onClick={closeSearch}
+						>
+							<XIcon size={14} />
+						</button>
+					</div>
+				)}
+
+				<div className="chat-main-row">
+					<div className="chat-col">
+						<MessageScroller
+							viewportRef={scrollerRef}
+							resetKey={session?.path ?? messages[0]?.id ?? "empty"}
+							busy={working || streaming}
+							navigation={listWindowing ? undefined : "rail"}
+							followOutput
+							jumpButton
+							className="min-h-0 flex-1"
+							labels={t.app.close === "关闭" ? SCROLLER_LABELS_ZH : undefined}
+						>
+							<MessageList
+								messages={messages}
+								stream={stream}
+								streaming={streaming}
+								textStreaming={textStreaming}
+								working={working}
+								autoRetry={autoRetry}
+								t={t}
+								searchQuery={searchOpen ? searchQuery : undefined}
+								searchActiveMessageId={jumpMessageId ?? activeMessageId}
+								turnStartTime={turnStartTime}
+								turnChanges={turnChanges}
+								onOpenDiff={openDiffPanel}
+								onCopyMessage={onCopyMessage}
+								onRecallMessage={onRecallMessage}
+								onForkMessage={onForkMessage}
+								onRetryMessage={onRetryMessage}
+								onCompact={onCompactSession}
+								onOpenSettings={openSettings}
+								workspace={effectiveWorkspace}
+								scrollerRef={scrollerRef}
+								externalScrollControl
+								onWindowingChange={setListWindowing}
+							/>
+							{subagentRuns.length > 0 && <SubagentLivePanel runs={subagentRuns} t={t} />}
+						</MessageScroller>
+						<TodoPanel todos={todos} agentActive={working} t={t} />
+						<ChatWidgetsBar placement="aboveEditor" />
+						<ChatComposerRegion t={t} />
+						<ChatWidgetsBar placement="belowEditor" />
+					</div>
+					<DiffSidebar
+						open={diffOpen}
+						tab={rightTab}
+						onTabChange={setRightTab}
+						workspace={effectiveWorkspace}
+						selectedFile={previewFilePath}
+						onSelectFile={setPreviewFilePath}
+						turns={turnChanges}
+						scope={diffScope}
+						onScopeChange={setDiffScope}
+						onClose={closeDiffPanel}
+						branch={gitState?.isRepository ? (gitState.currentBranch ?? null) : null}
+						t={t}
+					/>
 				</div>
-				<DiffSidebar
-					open={diffOpen}
-					tab={rightTab}
-					onTabChange={setRightTab}
-					workspace={effectiveWorkspace}
-					selectedFile={previewFilePath}
-					onSelectFile={setPreviewFilePath}
-					turns={turnChanges}
-					scope={diffScope}
-					onScopeChange={setDiffScope}
-					onClose={closeDiffPanel}
-					branch={gitState?.isRepository ? (gitState.currentBranch ?? null) : null}
-					t={t}
-				/>
-			</div>
 			</div>
 		</main>
 	);
