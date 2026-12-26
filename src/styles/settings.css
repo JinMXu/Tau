@@ -1,79 +1,150 @@
-/* ============================ Settings ============================ */
-.settings-panel {
-	flex: 1;
-	min-width: 0;
+/* ============================ Settings Modal ============================ */
+.settings-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 80;
+	background: rgb(0 0 0 / 0.4);
+	backdrop-filter: blur(5px);
 	display: flex;
-	flex-direction: row;
-	background: var(--sidebar-bg);
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	animation: settingsBackdropIn 140ms var(--ease);
 }
 
+@keyframes settingsBackdropIn {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+.settings-modal {
+	width: min(1040px, calc(100vw - 36px));
+	height: min(760px, calc(100vh - 44px));
+	min-height: 420px;
+	display: flex;
+	flex-direction: row;
+	overflow: hidden;
+	background: var(--panel-bg);
+	border: 1px solid var(--border-2);
+	border-radius: 18px;
+	box-shadow: var(--shadow-2);
+	animation: settingsModalIn 160ms var(--ease);
+}
+
+@keyframes settingsModalIn {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.settings-modal-backdrop,
+	.settings-modal {
+		animation: none;
+	}
+}
+
+/* ---- Left navigation sidebar ---- */
 .settings-nav {
-	width: 210px;
+	width: 224px;
 	flex-shrink: 0;
 	display: flex;
 	flex-direction: column;
 	background: var(--sidebar-bg);
 	color: var(--sidebar-fg);
+	border-right: 1px solid var(--sidebar-border);
 }
 
-.settings-nav-top {
-	height: var(--titlebar-h);
+.settings-nav-header {
+	height: 52px;
 	flex-shrink: 0;
 	display: flex;
 	align-items: center;
-	padding: 0 var(--sp-3);
+	padding: 0 12px;
+	border-bottom: 1px solid var(--sidebar-border);
 }
 
-.settings-back {
+.settings-search-box {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-2);
-	padding: var(--sp-2) var(--sp-2);
-	border-radius: var(--r-md);
-	font-size: var(--fs-sm);
+	gap: 7px;
+	width: 100%;
+	padding: 0 9px;
+	height: 32px;
+	border-radius: 9px;
+	background: var(--input-bg);
+	border: 1px solid var(--border-2);
+	transition: border-color var(--dur) var(--ease);
+}
+
+.settings-search-box:focus-within {
+	border-color: var(--text-3);
+}
+
+.settings-search-icon {
+	flex-shrink: 0;
 	color: var(--sidebar-muted);
-	transition:
-		background var(--dur) var(--ease),
-		color var(--dur) var(--ease);
 }
 
-.settings-back:hover {
-	background: var(--sidebar-hover);
-	color: var(--sidebar-fg);
+.settings-search-box input {
+	flex: 1;
+	min-width: 0;
+	border: none;
+	outline: none;
+	background: transparent;
+	font-size: 12.5px;
+	color: var(--app-fg);
 }
 
-/* macOS: the native traffic lights float over the settings nav's top-left
-   corner; keep the back button clear of them by placing it BELOW the lights
-   (they span y≈16–30). In fullscreen the lights are hidden, so the button
-   returns to its normal top position. */
-html[data-platform="macos"] .settings-nav-top {
-	height: auto;
+.settings-search-box input::placeholder {
+	color: var(--sidebar-muted);
 }
-html[data-platform="macos"] .settings-back {
-	margin-top: 36px;
-	margin-bottom: var(--sp-1);
+
+.settings-search-clear {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 999px;
+	color: var(--sidebar-muted);
+	flex-shrink: 0;
 }
-html[data-platform="macos"] .app.fullscreen .settings-back {
-	margin-top: var(--sp-2);
+
+.settings-search-clear:hover {
+	background: var(--hover);
+	color: var(--app-fg);
 }
 
 .settings-nav-scroll {
 	flex: 1;
 	overflow-y: auto;
-	padding: var(--sp-2) var(--sp-3) var(--sp-3);
+	padding: 10px 12px 14px;
 	min-height: 0;
 }
 
 .settings-nav-group {
-	margin-bottom: var(--sp-3);
+	margin-bottom: 14px;
+}
+
+.settings-nav-group:last-child {
+	margin-bottom: 0;
 }
 
 .settings-nav-group-label {
-	padding: var(--sp-2) var(--sp-2) var(--sp-1);
+	padding: 6px 8px 4px;
 	font-size: var(--fs-xs);
-	font-weight: 650;
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
+	font-weight: 600;
+	letter-spacing: 0.02em;
 	color: var(--sidebar-muted);
 }
 
@@ -97,77 +168,258 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 }
 
 .settings-nav-item.active {
-	background: var(--active);
-	border-color: transparent;
-	box-shadow: none;
+	background: var(--sidebar-active);
+	box-shadow: var(--sidebar-active-shadow);
 	color: var(--sidebar-fg);
 	font-weight: 500;
 }
 
+.settings-nav-item-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.settings-nav-badge {
+	font-size: 10.5px;
+	line-height: 1;
+	padding: 2px 6px;
+	border-radius: 999px;
+	background: var(--hover);
+	color: var(--sidebar-muted);
+	flex-shrink: 0;
+}
+
+.settings-nav-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--status-ok);
+	flex-shrink: 0;
+}
+
+/* ---- Right content column ---- */
 .settings-content {
+	position: relative;
 	flex: 1;
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
+	background: var(--panel-bg);
 }
 
 .settings-topbar {
-	height: var(--titlebar-h);
+	height: 52px;
 	flex-shrink: 0;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 10px;
-	padding: 0 20px;
-	background: var(--sidebar-bg);
+	gap: 12px;
+	padding: 0 24px;
+	border-bottom: 1px solid var(--border-1);
 	user-select: none;
-}
-
-.settings-topbar.has-win-controls {
-	padding-right: 0;
 }
 
 .settings-topbar h2 {
 	margin: 0;
-	font-size: var(--fs-md);
+	font-size: 15px;
 	font-weight: 600;
-	letter-spacing: -0.01em;
+	letter-spacing: -0.015em;
 	color: var(--text-1);
 }
 
-.settings-canvas {
-	flex: 1;
-	min-height: 0;
-	min-width: 0;
+.settings-topbar-right {
 	display: flex;
-	flex-direction: column;
-	overflow: hidden;
-	background: var(--panel-bg);
-	border-radius: 12px;
-	margin: 0 8px 8px 0;
-	box-shadow: inset 0 0 0 1px var(--canvas-edge);
+	align-items: center;
+	gap: 8px;
+}
+
+.settings-esc-kbd {
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	line-height: 1;
+	padding: 3px 6px;
+	border-radius: 5px;
+	border: 1px solid var(--border-2);
+	background: var(--hover);
+	color: var(--text-3);
 }
 
 .settings-body {
 	flex: 1;
 	overflow-y: auto;
-	padding: 20px 28px 40px;
-	max-width: 960px;
+	padding: 20px 26px 40px;
 	width: 100%;
-	margin: 0 auto;
+}
+
+/* Viewport-fixed toast inside the modal content pane so feedback is never
+   scrolled out of sight. */
+.settings-toast {
+	position: absolute;
+	right: 22px;
+	bottom: 18px;
+	z-index: 30;
+	max-width: min(420px, calc(100% - 44px));
+	padding: 8px 14px;
+	border-radius: 10px;
+	font-size: 12.5px;
+	font-weight: 500;
+	background: var(--accent);
+	color: var(--accent-fg);
+	box-shadow: var(--shadow-2);
+	animation: settingsModalIn 140ms var(--ease);
+}
+
+.settings-toast.error {
+	background: var(--err);
+	color: #ffffff;
+}
+
+/* ---- Quick Search results list ---- */
+.settings-search-empty {
+	padding: 36px 12px;
+	text-align: center;
+	font-size: var(--fs-sm);
+	color: var(--app-muted);
+}
+
+.settings-search-results {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.settings-search-hit {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 11px 14px;
+	border-radius: 12px;
+	border: 1px solid var(--border-1);
+	background: var(--card-bg);
+	text-align: left;
+	transition:
+		background var(--dur) var(--ease),
+		border-color var(--dur) var(--ease);
+}
+
+.settings-search-hit:hover,
+.settings-search-hit.selected {
+	background: var(--hover);
+	border-color: var(--border-2);
+}
+
+.settings-search-hit-main {
+	min-width: 0;
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.settings-search-hit-breadcrumb {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	color: var(--text-3);
+}
+
+.settings-search-hit-title {
+	font-size: 13px;
+	font-weight: 550;
+	color: var(--text-1);
+}
+
+.settings-search-hit-desc {
+	font-size: 12px;
+	color: var(--app-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.settings-search-hit-arrow {
+	flex-shrink: 0;
+	color: var(--text-3);
+}
+
+/* ---- Grouped Sections & Surface Rows ---- */
+.settings-page-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 22px;
+}
+
+.settings-group {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	border-radius: 12px;
+}
+
+.settings-group:focus-within {
+	position: relative;
+	z-index: 25;
+}
+
+.settings-group-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 0 2px;
+}
+
+.settings-group-heading {
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.settings-group-title {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	color: var(--text-1);
+}
+
+.settings-group-desc {
+	margin: 0;
+	font-size: var(--fs-xs);
+	line-height: 1.5;
+	color: var(--app-muted);
+}
+
+.settings-group-action {
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+}
+
+/* Keep overflow visible so inline beUI Select popovers never clip. */
+.settings-group-surface {
+	border: 1px solid var(--border-2);
+	border-radius: 12px;
+	background: var(--card-bg);
+	padding: 0 16px;
 }
 
 .settings-section {
-	margin-bottom: var(--sp-5);
+	margin-bottom: var(--sp-4);
 }
 
-.settings-section h3 {
-	margin: 0 0 var(--sp-3);
-	font-size: var(--fs-xs);
-	font-weight: 650;
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	color: var(--app-muted);
+.settings-section > h3 {
+	display: none;
 }
 
 .settings-section-title-row {
@@ -180,11 +432,14 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 .settings-section-actions {
 	display: flex;
 	align-items: center;
-	gap: var(--sp-3);
+	gap: var(--sp-2);
 }
 
 .settings-section-title-row h3 {
 	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-1);
 }
 
 .settings-row {
@@ -196,28 +451,53 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	border-bottom: 1px solid var(--border-1);
 }
 
-/* Rows whose control column holds multiple/wide widgets (excluded tools,
-   llama config, trust): align to top and let the control wrap + shrink so
-   the label column never gets crushed and content never overflows. */
+.settings-row:focus-within {
+	position: relative;
+	z-index: 20;
+}
+
+.settings-group-surface > .settings-row:last-child {
+	border-bottom: none;
+}
+
+/* Highlight pulse when jumping to a setting from Quick Search. */
+.settings-target-highlight {
+	animation: settingsTargetPulse 1.5s var(--ease);
+}
+
+@keyframes settingsTargetPulse {
+	0%,
+	20% {
+		background: var(--active);
+		box-shadow: 0 0 0 4px var(--active);
+		border-radius: 8px;
+	}
+	100% {
+		background: transparent;
+		box-shadow: 0 0 0 0 transparent;
+	}
+}
+
 .settings-row.wrap {
 	align-items: flex-start;
 }
 
 .settings-row.wrap .settings-label {
-	flex: 0 1 230px;
+	flex: 0 1 240px;
 	padding-top: 3px;
 }
 
 .settings-row.wrap .settings-control {
 	flex: 1 1 auto;
 	min-width: 0;
-	max-width: calc(100% - 250px);
+	max-width: calc(100% - 256px);
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	row-gap: 6px;
 }
 
 .settings-label {
+	flex: 1 1 180px;
 	font-size: 13px;
 	font-weight: 500;
 	color: var(--app-fg);
@@ -227,20 +507,23 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	min-width: 0;
 }
 
-/* Description text inside a settings row (below the label, left column). */
 .settings-label .settings-hint {
 	margin: 0;
 	font-size: var(--fs-xs);
 	line-height: 1.5;
 	color: var(--app-muted);
-	max-width: 360px;
+	max-width: 420px;
+	overflow-wrap: anywhere;
 }
 
 .settings-control {
 	display: flex;
 	align-items: center;
+	justify-content: flex-end;
 	gap: var(--sp-2);
-	flex-shrink: 0;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 64%;
 }
 
 .settings-control select {
@@ -258,7 +541,309 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	font-family: var(--font-mono);
 }
 
-/* Settings 鈫?About 鈫?software update status. */
+/* ---- Appearance: Live preview & Font-size stepper ---- */
+.appearance-live-preview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--chat-spacing, 1.1rem);
+	padding: 14px 16px;
+	border-radius: 12px;
+	border: 1px solid var(--border-2);
+	background: var(--card-bg);
+	font-family: var(--chat-font, var(--font-sans));
+	font-size: calc(var(--ousia-chat-font-size, 14px) * 1.02);
+	line-height: var(--ousia-chat-line-height, 1.65);
+}
+
+.appearance-preview-user {
+	align-self: flex-end;
+	max-width: 82%;
+	padding: 7px 13px;
+	border-radius: 14px;
+	background: var(--user-bubble);
+	color: var(--text-1);
+	font-size: 0.96em;
+}
+
+.appearance-preview-assistant {
+	color: var(--dsh-fg-prose, var(--text-1));
+}
+
+.appearance-preview-assistant code {
+	font-family: var(--dsh-font-code);
+	font-size: 0.865em;
+	padding: 0.13em 0.4em;
+	border-radius: 5px;
+	background: var(--dsh-inline-code);
+	border: 1px solid var(--dsh-inline-code-border);
+	color: var(--dsh-fg-code, var(--text-1));
+}
+
+.font-size-stepper {
+	display: inline-flex;
+	align-items: center;
+	height: 32px;
+	border: 1px solid var(--border-2);
+	border-radius: 9px;
+	background: var(--input-bg);
+	overflow: hidden;
+}
+
+.font-size-step-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 100%;
+	color: var(--text-2);
+	transition:
+		background var(--dur) var(--ease),
+		color var(--dur) var(--ease);
+}
+
+.font-size-step-btn:hover:not(:disabled) {
+	background: var(--hover);
+	color: var(--text-1);
+}
+
+.font-size-readout {
+	min-width: 52px;
+	height: 100%;
+	padding: 0 8px;
+	font-size: 12.5px;
+	text-align: center;
+	border-left: 1px solid var(--border-1);
+	border-right: 1px solid var(--border-1);
+	color: var(--text-1);
+	font-variant-numeric: tabular-nums;
+}
+
+.font-size-readout:hover {
+	background: var(--hover);
+}
+
+/* ---- Agent tab: Prompt disclosure & Positive Built-in Tool pills ---- */
+.settings-prompt-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.agent-disclosure {
+	border-top: 1px solid var(--border-1);
+	padding-top: 8px;
+}
+
+.agent-disclosure-trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 2px;
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--text-2);
+	transition: color var(--dur) var(--ease);
+}
+
+.agent-disclosure-trigger:hover {
+	color: var(--text-1);
+}
+
+.agent-disclosure-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--text-1);
+}
+
+.agent-disclosure-body {
+	margin-top: 8px;
+}
+
+.agent-warn-note {
+	margin: 0 0 8px;
+	padding: 8px 11px;
+	border-radius: 8px;
+	border: 1px solid var(--border-2);
+	background: var(--hover);
+	font-size: var(--fs-xs);
+	line-height: 1.5;
+	color: var(--text-2);
+}
+
+.settings-inline-disclosure {
+	padding: 8px 0 10px;
+}
+
+.settings-inline-disclosure-rows {
+	margin-top: 4px;
+	border-top: 1px solid var(--border-1);
+}
+
+.settings-inline-disclosure-rows > .settings-row:last-child {
+	border-bottom: none;
+	padding-bottom: 2px;
+}
+
+.agent-tool-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+	gap: 8px;
+}
+
+.agent-tool-pill {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 36px;
+	padding: 0 11px;
+	border-radius: 10px;
+	border: 1px solid var(--border-2);
+	background: var(--card-bg);
+	text-align: left;
+	transition:
+		border-color var(--dur) var(--ease),
+		background var(--dur) var(--ease),
+		opacity var(--dur) var(--ease);
+}
+
+.agent-tool-pill:hover {
+	border-color: var(--text-3);
+}
+
+.agent-tool-pill.enabled {
+	border-color: color-mix(in srgb, var(--app-fg) 26%, var(--border-2));
+	background: var(--card-bg);
+}
+
+.agent-tool-pill.disabled {
+	background: transparent;
+	border-style: dashed;
+	opacity: 0.58;
+}
+
+.agent-tool-check {
+	width: 16px;
+	height: 16px;
+	border-radius: 5px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	border: 1px solid var(--border-2);
+	background: transparent;
+	color: var(--accent-fg);
+}
+
+.agent-tool-pill.enabled .agent-tool-check {
+	background: var(--accent);
+	border-color: var(--accent);
+}
+
+.agent-tool-label {
+	flex: 1;
+	min-width: 0;
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--text-1);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.agent-tool-id {
+	font-size: 11px;
+	color: var(--text-3);
+	flex-shrink: 0;
+}
+
+/* ---- Providers toolbar, sub-blocks & reload banner ---- */
+.providers-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.providers-sub-block {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.providers-sub-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 2px 0;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-2);
+}
+
+.providers-sub-count {
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--text-3);
+}
+
+.provider-edit-bar {
+	flex-basis: 100%;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 6px;
+	padding-top: 8px;
+	border-top: 1px solid var(--border-1);
+}
+
+.scoped-models-count {
+	max-width: 240px;
+}
+
+.llama-settings-stack {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 8px;
+	width: 100%;
+	max-width: 380px;
+}
+
+.llama-settings-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+}
+
+.llama-settings-stack .llama-key-wrap {
+	width: 100%;
+	justify-content: flex-end;
+}
+
+.llama-settings-stack .llama-key-wrap > div {
+	flex: 1;
+	width: auto;
+}
+
+.settings-reload-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0 0 12px;
+	padding: 9px 12px;
+	border-radius: 10px;
+	border: 1px solid var(--border-2);
+	background: var(--hover);
+	font-size: 12.5px;
+	color: var(--text-1);
+}
+
+/* ---- About: Software update status ---- */
 .update-control {
 	display: flex;
 	align-items: center;
@@ -280,29 +865,49 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	font-weight: 500;
 }
 
-/* Collapsible release notes shown when an update is available. */
 .update-notes {
 	font-size: var(--fs-sm);
 	color: var(--app-muted);
 }
 
-.update-notes summary {
-	cursor: pointer;
-	color: var(--link);
-	user-select: none;
+/* Compact Markdown typography scale inside software-update release notes cards
+   (AboutTab & top UpdateBanner). */
+.release-notes-markdown .markdown-body {
+	font-size: 12.5px;
+	line-height: 1.62;
+	color: var(--dsh-fg-prose, var(--text-1));
 }
 
-.update-notes pre {
-	margin: var(--sp-2) 0 0;
-	padding: var(--sp-2) var(--sp-3);
-	background: var(--code-bg);
-	border: 1px solid var(--card-border);
-	border-radius: var(--r-md);
-	white-space: pre-wrap;
-	word-break: break-word;
-	font-family: inherit;
-	max-height: 220px;
-	overflow: auto;
+.release-notes-markdown .markdown-body .heading-1,
+.release-notes-markdown .markdown-body .heading-2 {
+	font-size: 1.08em;
+	margin: 0.9em 0 0.3em;
+}
+
+.release-notes-markdown .markdown-body .heading-3,
+.release-notes-markdown .markdown-body .heading-4 {
+	font-size: 1.02em;
+	margin: 0.8em 0 0.25em;
+}
+
+.release-notes-markdown .markdown-body > :first-child,
+.release-notes-markdown .markdown-body .markstream-react > :first-child,
+.release-notes-markdown .markdown-body .heading-node:first-child {
+	margin-top: 0;
+}
+
+.release-notes-markdown .markdown-body ul,
+.release-notes-markdown .markdown-body ol {
+	margin: 0.4em 0;
+	padding-left: 1.35em;
+}
+
+.release-notes-markdown .markdown-body li {
+	margin: 0.22em 0;
+}
+
+.release-notes-markdown .markdown-body .paragraph-node {
+	margin: 0.45em 0;
 }
 
 .link-btn {
@@ -324,11 +929,13 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	text-decoration-color: var(--app-fg);
 }
 
+/* ---- Theme preview cards ---- */
 .theme-preview-grid {
 	display: grid;
 	grid-template-columns: repeat(3, 1fr);
 	gap: var(--sp-2);
-	width: 320px;
+	width: 300px;
+	max-width: 100%;
 }
 
 .theme-preview-card {
@@ -337,7 +944,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	gap: 6px;
 	padding: 6px;
 	border: 1px solid var(--border-1);
-	border-radius: 12px;
+	border-radius: 11px;
 	background: var(--card-bg);
 	text-align: left;
 	transition:
@@ -358,7 +965,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 
 .theme-thumb {
 	display: flex;
-	height: 38px;
+	height: 36px;
 	border-radius: 7px;
 	overflow: hidden;
 	border: 1px solid var(--border-1);
@@ -458,6 +1065,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	gap: var(--sp-2);
 }
 
+/* ---- Archived tab ---- */
 .archived-list {
 	list-style: none;
 	margin: 0;
@@ -485,10 +1093,20 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 }
 
 .archived-title {
+	display: block;
+	max-width: 100%;
 	font-size: var(--fs-sm);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	background: none;
+	padding: 0;
+	text-align: left;
+	cursor: pointer;
+}
+
+.archived-title:hover {
+	text-decoration: underline;
 }
 
 .archived-path {
@@ -509,6 +1127,7 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 .archived-toolbar {
 	display: flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: var(--sp-2);
 	margin-bottom: var(--sp-4);
 }
@@ -559,14 +1178,29 @@ html[data-platform="macos"] .app.fullscreen .settings-back {
 	flex-shrink: 0;
 }
 
-.archived-title {
-	background: none;
-	padding: 0;
-	text-align: left;
-	cursor: pointer;
+@media (max-width: 720px) {
+	.settings-modal-backdrop {
+		padding: 10px;
+	}
+	.settings-modal {
+		width: calc(100vw - 20px);
+		height: calc(100vh - 20px);
+	}
+	.settings-nav {
+		width: 176px;
+	}
+	.settings-body {
+		padding: 16px 16px 32px;
+	}
+	.settings-row.wrap {
+		flex-direction: column;
+		gap: 8px;
+	}
+	.settings-row.wrap .settings-label {
+		flex: none;
+	}
+	.settings-row.wrap .settings-control {
+		max-width: 100%;
+		justify-content: flex-start;
+	}
 }
-
-.archived-title:hover {
-	text-decoration: underline;
-}
-

@@ -1,34 +1,70 @@
 import type React from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "../motion/button";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "../motion/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../motion/select";
 
 export function Row({
 	label,
 	hint,
 	children,
 	wrap,
+	settingId,
+	highlighted,
 }: {
 	label: string;
 	hint?: string;
 	children: React.ReactNode;
 	/** Allow the control column to wrap onto multiple lines and shrink. */
 	wrap?: boolean;
+	/** Anchor id for global settings quick-search jump & highlight. */
+	settingId?: string;
+	highlighted?: boolean;
 }) {
 	return (
-		<div className={`settings-row${wrap ? " wrap" : ""}`}>
+		<div
+			data-setting-id={settingId}
+			className={cn("settings-row", wrap && "wrap", highlighted && "settings-target-highlight")}
+		>
 			<div className="settings-label">
 				{label}
 				{hint && <p className="settings-hint">{hint}</p>}
 			</div>
 			<div className="settings-control">{children}</div>
 		</div>
+	);
+}
+
+/**
+ * Grouped settings section with a clean title bar and a single bordered surface
+ * wrapping its rows (never nest cards inside this surface).
+ */
+export function SettingsGroup({
+	title,
+	description,
+	action,
+	settingId,
+	children,
+	bare,
+}: {
+	title: string;
+	description?: string;
+	action?: React.ReactNode;
+	settingId?: string;
+	children: React.ReactNode;
+	/** When true, omits the row-list card surface so custom content renders directly. */
+	bare?: boolean;
+}) {
+	return (
+		<section className="settings-group" data-setting-id={settingId}>
+			<div className="settings-group-header">
+				<div className="settings-group-heading">
+					<h4 className="settings-group-title">{title}</h4>
+					{description && <p className="settings-group-desc">{description}</p>}
+				</div>
+				{action && <div className="settings-group-action">{action}</div>}
+			</div>
+			{bare ? children : <div className="settings-group-surface">{children}</div>}
+		</section>
 	);
 }
 

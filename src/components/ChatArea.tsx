@@ -163,11 +163,11 @@ function CollapsedActions({
 	);
 }
 
-function ConnectionPill({ connected, label }: { connected: boolean; label: string }) {
-	if (!connected) return null;
+function DisconnectedPill({ show, label }: { show: boolean; label: string }) {
+	if (!show) return null;
 	return (
-		<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-1 text-[11px] font-medium text-success">
-			<span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+		<span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-foreground/[0.06] px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+			<span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground/70" />
 			<span>{label}</span>
 		</span>
 	);
@@ -450,20 +450,6 @@ const ChatErrorBanner = memo(function ChatErrorBanner() {
 	);
 });
 
-const ChatHeaderStatusChips = memo(function ChatHeaderStatusChips() {
-	const extensionStatus = useChatStore((s) => s.extensionStatus);
-	if (extensionStatus.length === 0) return null;
-	return (
-		<div className="chat-header-status">
-			{extensionStatus.map((s, i) => (
-				<span key={i} title={s}>
-					{s}
-				</span>
-			))}
-		</div>
-	);
-});
-
 const ChatWidgetsBar = memo(function ChatWidgetsBar({
 	placement,
 }: {
@@ -547,7 +533,9 @@ const ChatComposerRegion = memo(function ChatComposerRegion({
 		onQueueCancelEdit,
 		onExternalDraftConsumed,
 		onCycleThinking,
+		openSettings,
 	} = useChatActions();
+	const handleOpenProviders = useCallback(() => openSettings("providers"), [openSettings]);
 
 	const effectiveExternalDraft = externalDraft ?? starterDraft ?? null;
 	const handleExternalDraftConsumed = useCallback(() => {
@@ -601,6 +589,7 @@ const ChatComposerRegion = memo(function ChatComposerRegion({
 			externalDraft={effectiveExternalDraft}
 			onExternalDraftConsumed={handleExternalDraftConsumed}
 			onCycleThinking={onCycleThinking}
+			onOpenProviders={handleOpenProviders}
 			t={t}
 		/>
 	);
@@ -682,8 +671,6 @@ const ChatWelcomeView = memo(function ChatWelcomeView({
 					)}
 				</div>
 				<div className="welcome-topbar-right">
-					<ChatHeaderStatusChips />
-					<ConnectionPill connected={connected} label={t.app.connected} />
 					<WindowControls t={t} />
 				</div>
 			</header>
@@ -966,13 +953,8 @@ const ChatActiveView = memo(function ChatActiveView({
 					<h1 className="chat-title" title={session?.path}>
 						{session?.title ?? t.app.newSession}
 					</h1>
-					{session?.model && <span className="session-model-badge">{session.model}</span>}
-					{messages.length === 0 && !session && (
-						<span className="session-model-badge neutral">{t.app.newSession}</span>
-					)}
 				</div>
 				<div className="chat-header-right">
-					<ChatHeaderStatusChips />
 					{diffTotals.files > 0 && (
 						<Tooltip content={t.diff.title} side="bottom">
 							<button
@@ -1004,7 +986,7 @@ const ChatActiveView = memo(function ChatActiveView({
 							</button>
 						</Tooltip>
 					)}
-					<ConnectionPill connected={connected} label={t.app.connected} />
+					<DisconnectedPill show={Boolean(session) && !connected} label={t.llama.disconnected} />
 					<DropdownMenu>
 						<DropdownMenuTrigger disabled={!session}>
 							<Button
@@ -1160,7 +1142,7 @@ const ChatActiveView = memo(function ChatActiveView({
 							onForkMessage={onForkMessage}
 							onRetryMessage={onRetryMessage}
 							onCompact={onCompactSession}
-							onOpenSettings={openSettings}
+							onOpenSettings={() => openSettings("providers")}
 							workspace={effectiveWorkspace}
 							scrollerRef={scrollerRef}
 						/>

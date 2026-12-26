@@ -1,4 +1,10 @@
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import {
+	useEffect,
+	useRef,
+	type Dispatch,
+	type MutableRefObject,
+	type SetStateAction,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { llamaSetKey, send } from "../pi";
 import { isMac } from "../platform";
@@ -6,18 +12,35 @@ import { resolveTheme, saveSettings, type AppSettings } from "../settings";
 
 const WIDTH_MAP: Record<string, string> = {
 	standard: "760px",
-	wide: "920px",
-	extraWide: "1080px",
+	wide: "940px",
+	extraWide: "1120px",
 };
 
-const LINE_MAP: Record<string, string> = {
-	compact: "1.45",
-	standard: "1.65",
-	relaxed: "1.9",
+/** Keep prose columns to a comfortable reading measure even when code blocks
+ *  and tables expand onto a wide or extra-wide canvas. */
+const PROSE_MEASURE_MAP: Record<string, string> = {
+	standard: "100%",
+	wide: "52em",
+	extraWide: "56em",
+};
+
+const LINE_BASE_MAP: Record<string, number> = {
+	compact: 1.48,
+	standard: 1.68,
+	relaxed: 1.88,
+};
+
+/** Subtle leading compensation for wider measures so the eye tracks back to
+ *  the left margin without losing its line. */
+const WIDTH_LEADING_BUMP: Record<string, number> = {
+	standard: 0,
+	wide: 0.04,
+	extraWide: 0.07,
 };
 
 const FONT_MAP: Record<string, string> = {
 	system: "var(--font-sans)",
+	openMono: "var(--font-mono)",
 	lxgwWenkai: '"LXGW WenKai", "霞鹜文楷", var(--font-sans)',
 	zhuqueFangsong: '"Zhuque Fangsong", "朱雀仿宋", var(--font-sans)',
 };
@@ -60,8 +83,14 @@ export function useSettingsEffects({
 				WIDTH_MAP[settings.chatContentWidth] ?? "760px",
 			);
 			document.documentElement.style.setProperty(
+				"--chat-prose-max-width",
+				PROSE_MEASURE_MAP[settings.chatContentWidth] ?? "100%",
+			);
+			const baseLeading = LINE_BASE_MAP[settings.chatLineSpacing] ?? 1.68;
+			const leadingBump = WIDTH_LEADING_BUMP[settings.chatContentWidth] ?? 0;
+			document.documentElement.style.setProperty(
 				"--ousia-chat-line-height",
-				LINE_MAP[settings.chatLineSpacing] ?? "1.65",
+				(baseLeading + leadingBump).toFixed(2),
 			);
 			document.documentElement.style.setProperty(
 				"--chat-font",

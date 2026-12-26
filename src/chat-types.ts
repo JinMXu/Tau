@@ -67,6 +67,10 @@ export interface QueuedChatMessage {
 }
 
 export interface SessionStats {
+	userMessages?: number;
+	assistantMessages?: number;
+	toolCalls?: number;
+	totalMessages?: number;
 	tokens?: {
 		input: number;
 		output: number;
@@ -82,6 +86,7 @@ export interface SessionStats {
 	};
 	perf?: {
 		cacheHitRate?: number;
+		lastTTFT?: number;
 		avgTTFT?: number;
 		tokensPerSec?: number;
 	};

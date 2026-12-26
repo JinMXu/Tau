@@ -4,7 +4,7 @@ import type { MessageCatalog } from "../i18n";
 import { ContextMeter, type ContextSegment } from "./agents/context-meter";
 
 /** Format token counts while normalizing binary power-of-two window sizes (1048576 → 1M, 262144 → 256K). */
-function formatContextTokens(n: number): string {
+export function formatContextTokens(n: number): string {
 	if (!Number.isFinite(n) || n <= 0) return "0";
 	if (n % 1024 === 0 && n >= 32 * 1024) {
 		const kib = n / 1024;
@@ -24,6 +24,24 @@ function formatContextTokens(n: number): string {
 		return `${k >= 100 || Number.isInteger(k) ? Math.round(k) : k.toFixed(1)}K`;
 	}
 	return String(Math.round(n));
+}
+
+function formatLatencyMs(ms: number | undefined): string {
+	if (ms == null || !Number.isFinite(ms) || ms <= 0) return "—";
+	if (ms < 1000) return `${Math.round(ms)} ms`;
+	return `${(ms / 1000).toFixed(ms >= 10_000 ? 1 : 2)} s`;
+}
+
+function formatRate(tps: number | undefined): string {
+	if (tps == null || !Number.isFinite(tps) || tps <= 0) return "—";
+	return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`;
+}
+
+function formatPercent(pct: number | undefined): string {
+	if (pct == null || !Number.isFinite(pct) || pct < 0) return "—";
+	if (pct === 0) return "0%";
+	if (pct >= 99.95) return "100%";
+	return `${pct >= 10 ? pct.toFixed(1).replace(/\.0$/, "") : pct.toFixed(1)}%`;
 }
 
 const CONTEXT_METER_LABELS_ZH = {
@@ -63,7 +81,19 @@ export const ContextUsagePopover = memo(function ContextUsagePopover({
 }) {
 	const usage = stats.contextUsage;
 	const isZh = t.app.close === "关闭";
-	const cacheHitRate = stats.perf?.cacheHitRate;
+	const perf = stats.perf;
+	const tokens = stats.tokens;
+
+	// Compute cache hit rate directly from cumulative prompt tokens if perf.cacheHitRate
+	// was not pre-populated yet.
+	const cacheHitRate = useMemo(() => {
+		if (perf?.cacheHitRate != null && Number.isFinite(perf.cacheHitRate)) {
+			return perf.cacheHitRate;
+		}
+		if (!tokens) return undefined;
+		const totalPrompt = tokens.input + tokens.cacheRead + (tokens.cacheWrite ?? 0);
+		return totalPrompt > 0 ? (tokens.cacheRead / totalPrompt) * 100 : undefined;
+	}, [perf?.cacheHitRate, tokens]);
 
 	const segments = useMemo<ContextSegment[]>(() => {
 		if (!usage) return [];
@@ -99,6 +129,109 @@ export const ContextUsagePopover = memo(function ContextUsagePopover({
 
 	if (!usage) return null;
 
+	const displayTTFT = perf?.lastTTFT ?? perf?.avgTTFT;
+	const ttftTooltip =
+		perf?.lastTTFT != null && perf?.avgTTFT != null
+			? isZh
+				? `最近一轮：${formatLatencyMs(perf.lastTTFT)} · 会话均值：${formatLatencyMs(perf.avgTTFT)}`
+				: `Latest: ${formatLatencyMs(perf.lastTTFT)} · Session avg: ${formatLatencyMs(perf.avgTTFT)}`
+			: undefined;
+
+	const hasTokens =
+		tokens != null &&
+		(tokens.input > 0 ||
+			tokens.output > 0 ||
+			tokens.cacheRead > 0 ||
+			(tokens.cacheWrite ?? 0) > 0 ||
+			tokens.total > 0);
+	const turns = stats.userMessages ?? 0;
+	const tools = stats.toolCalls ?? 0;
+
+	const telemetryFooter = (
+		<div className="border-t border-border/75 bg-foreground/[0.02]">
+			{/* 3-column performance & cache telemetry strip */}
+			<div className="grid grid-cols-3 divide-x divide-border/70 px-1 py-2.5 text-center">
+				<div className="flex min-w-0 flex-col gap-0.5 px-1.5">
+					<span className="truncate text-[10.5px] text-muted-foreground">
+						{t.chat.cacheHitRate}
+					</span>
+					<span className="truncate font-mono text-xs font-semibold text-foreground tabular-nums">
+						{formatPercent(cacheHitRate)}
+					</span>
+				</div>
+				<div className="flex min-w-0 flex-col gap-0.5 px-1.5" title={ttftTooltip}>
+					<span className="truncate text-[10.5px] text-muted-foreground">TTFT</span>
+					<span className="truncate font-mono text-xs font-semibold text-foreground tabular-nums">
+						{formatLatencyMs(displayTTFT)}
+					</span>
+				</div>
+				<div className="flex min-w-0 flex-col gap-0.5 px-1.5">
+					<span className="truncate text-[10.5px] text-muted-foreground">
+						{t.chat.tokensPerSec}
+					</span>
+					<span className="truncate font-mono text-xs font-semibold text-foreground tabular-nums">
+						{formatRate(perf?.tokensPerSec)}
+					</span>
+				</div>
+			</div>
+
+			{/* Cumulative session token & activity breakdown */}
+			{(hasTokens || turns > 0 || tools > 0) && (
+				<div className="space-y-1 border-t border-border/70 px-3 py-2.5 text-[11.5px]">
+					<div className="mb-1 flex items-center justify-between text-[10.5px] font-medium text-muted-foreground">
+						<span>{isZh ? "会话累计消耗" : "Session cumulative"}</span>
+						{tokens && tokens.total > 0 ? (
+							<span className="font-mono tabular-nums">
+								{formatContextTokens(tokens.total)} tokens
+							</span>
+						) : null}
+					</div>
+					{tokens && (
+						<>
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-muted-foreground">
+									{isZh ? "未缓存输入" : "Uncached input"}
+								</span>
+								<span className="font-mono text-foreground tabular-nums">
+									{formatContextTokens(tokens.input)}
+									{(tokens.cacheWrite ?? 0) > 0
+										? isZh
+											? ` (+${formatContextTokens(tokens.cacheWrite)} 写入)`
+											: ` (+${formatContextTokens(tokens.cacheWrite)} write)`
+										: ""}
+								</span>
+							</div>
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-muted-foreground">{t.chat.tokensCache}</span>
+								<span className="font-mono text-foreground tabular-nums">
+									{formatContextTokens(tokens.cacheRead)}
+								</span>
+							</div>
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-muted-foreground">
+									{isZh ? "累计生成输出" : "Total output"}
+								</span>
+								<span className="font-mono text-foreground tabular-nums">
+									{formatContextTokens(tokens.output)}
+								</span>
+							</div>
+						</>
+					)}
+					{(turns > 0 || tools > 0) && (
+						<div className="flex items-center justify-between gap-2 pt-0.5">
+							<span className="text-muted-foreground">
+								{isZh ? "交互轮次 / 工具" : "Turns / Tool calls"}
+							</span>
+							<span className="font-mono text-foreground tabular-nums">
+								{isZh ? `${turns} 轮 · ${tools} 次` : `${turns} · ${tools}`}
+							</span>
+						</div>
+					)}
+				</div>
+			)}
+		</div>
+	);
+
 	return (
 		<ContextMeter
 			segments={segments}
@@ -111,6 +244,7 @@ export const ContextUsagePopover = memo(function ContextUsagePopover({
 			onCompact={onCompact && connected && usage.tokens > 0 ? onCompact : undefined}
 			compacting={streaming}
 			labels={isZh ? CONTEXT_METER_LABELS_ZH : CONTEXT_METER_LABELS_EN}
+			footer={telemetryFooter}
 		/>
 	);
 });

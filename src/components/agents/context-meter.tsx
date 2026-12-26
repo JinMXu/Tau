@@ -3,15 +3,23 @@
 
 import { LoaderCircle, Shrink, TriangleAlert } from "lucide-react";
 import {
-  animate,
-  motion,
-  type MotionValue,
-  useMotionValue,
-  useReducedMotion,
-  useTransform,
-  type Transition,
+	animate,
+	motion,
+	type MotionValue,
+	useMotionValue,
+	useReducedMotion,
+	useTransform,
+	type Transition,
 } from "motion/react";
-import { type ComponentProps, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+	type ComponentProps,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { AnimatedNumber } from "@/components/motion/animated-number";
 import { Tooltip } from "@/components/motion/tooltip";
 import { useDismiss, type DismissReason } from "@/lib/hooks/use-dismiss";
@@ -20,49 +28,50 @@ import { cn } from "@/lib/utils";
 
 /** English defaults. Override per instance with `labels`, or app-wide with `LocaleProvider`. */
 export const contextMeterMessages = {
-  trigger: "Context window: {percent}% used, {used} of {limit} tokens",
-  tokens: "/ {limit} tokens",
-  free: "Free",
-  warning: "Nearing the limit. Compact to free up space.",
-  danger: "Almost full. Older messages may be dropped.",
-  compact: "Compact",
-  compacting: "Compacting",
-  warningReached: "Context window {percent}% full",
+	trigger: "Context window: {percent}% used, {used} of {limit} tokens",
+	tokens: "/ {limit} tokens",
+	free: "Free",
+	warning: "Nearing the limit. Compact to free up space.",
+	danger: "Almost full. Older messages may be dropped.",
+	compact: "Compact",
+	compacting: "Compacting",
+	warningReached: "Context window {percent}% full",
 };
 
 export type ContextMeterMessages = typeof contextMeterMessages;
 
 export interface ContextSegment {
-  /** Stable id for the segment, used as its React key. */
-  key: string;
-  /** Name shown in the breakdown, e.g. "System prompt" or "Messages". */
-  label: string;
-  /** Tokens this segment takes up. */
-  tokens: number;
+	/** Stable id for the segment, used as its React key. */
+	key: string;
+	/** Name shown in the breakdown, e.g. "System prompt" or "Messages". */
+	label: string;
+	/** Tokens this segment takes up. */
+	tokens: number;
 }
 
-export interface ContextMeterProps
-  extends Omit<ComponentProps<"div">, "children" | "onChange"> {
-  /** What fills the context window, in display order. The meter shows their sum. */
-  segments: ContextSegment[];
-  /** Size of the context window in tokens. */
-  limit: number;
-  /** Share of the window (0 to 1) where the meter turns to the warning color. Default: 0.8 */
-  warnAt?: number;
-  /** Share of the window (0 to 1) where the meter turns to the danger color. Default: 0.95 */
-  dangerAt?: number;
-  /** Shows a Compact button in the panel and calls this when it is pressed. Shrink the segments yourself. */
-  onCompact?: () => void;
-  /** Shows the Compact button as busy and disables it while your compaction runs. Default: false */
-  compacting?: boolean;
-  /** Formats a token count for display. Default: compact notation, e.g. 42.1k */
-  formatTokens?: (tokens: number) => string;
-  /** Which way the pill grows into the panel. Default: "top" */
-  side?: "top" | "bottom";
-  /** The pill's edge the panel stays lined up with as it grows. Default: "start" */
-  align?: "start" | "end";
-  /** Override any built-in string, e.g. for translation. */
-  labels?: Partial<ContextMeterMessages>;
+export interface ContextMeterProps extends Omit<ComponentProps<"div">, "children" | "onChange"> {
+	/** What fills the context window, in display order. The meter shows their sum. */
+	segments: ContextSegment[];
+	/** Size of the context window in tokens. */
+	limit: number;
+	/** Share of the window (0 to 1) where the meter turns to the warning color. Default: 0.8 */
+	warnAt?: number;
+	/** Share of the window (0 to 1) where the meter turns to the danger color. Default: 0.95 */
+	dangerAt?: number;
+	/** Shows a Compact button in the panel and calls this when it is pressed. Shrink the segments yourself. */
+	onCompact?: () => void;
+	/** Shows the Compact button as busy and disables it while your compaction runs. Default: false */
+	compacting?: boolean;
+	/** Formats a token count for display. Default: compact notation, e.g. 42.1k */
+	formatTokens?: (tokens: number) => string;
+	/** Which way the pill grows into the panel. Default: "top" */
+	side?: "top" | "bottom";
+	/** The pill's edge the panel stays lined up with as it grows. Default: "start" */
+	align?: "start" | "end";
+	/** Override any built-in string, e.g. for translation. */
+	labels?: Partial<ContextMeterMessages>;
+	/** Optional extra telemetry block rendered at the bottom of the popover panel. */
+	footer?: ReactNode;
 }
 
 type Level = "normal" | "warning" | "danger";
@@ -90,96 +99,96 @@ const R = (RING - STROKE) / 2;
 const SHADES = ["bg-primary", "bg-primary/65", "bg-primary/40", "bg-primary/25"];
 
 const LEVEL_TEXT: Record<Level, string> = {
-  normal: "text-primary",
-  warning: "text-warning",
-  danger: "text-destructive",
+	normal: "text-primary",
+	warning: "text-warning",
+	danger: "text-destructive",
 };
 
 const compactFormat = new Intl.NumberFormat("en", {
-  notation: "compact",
-  maximumFractionDigits: 1,
+	notation: "compact",
+	maximumFractionDigits: 1,
 });
 
 function defaultFormat(tokens: number) {
-  return compactFormat.format(tokens).toLowerCase();
+	return compactFormat.format(tokens).toLowerCase();
 }
 
 function shade(index: number) {
-  return SHADES[Math.min(index, SHADES.length - 1)];
+	return SHADES[Math.min(index, SHADES.length - 1)];
 }
 
 function Ring({ progress, level }: { progress: MotionValue<number>; level: Level }) {
-  // A round cap draws a dot at 0, so the arc hides until there is something to show.
-  const arcOpacity = useTransform(progress, (value) => (value > 0.001 ? 1 : 0));
-  return (
-    <svg
-      width={RING}
-      height={RING}
-      viewBox={`0 0 ${RING} ${RING}`}
-      aria-hidden="true"
-      className={cn("shrink-0 -rotate-90 transition-colors duration-200", LEVEL_TEXT[level])}
-    >
-      <circle
-        cx={RING / 2}
-        cy={RING / 2}
-        r={R}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={STROKE}
-        className="opacity-20"
-      />
-      <motion.circle
-        cx={RING / 2}
-        cy={RING / 2}
-        r={R}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={STROKE}
-        strokeLinecap="round"
-        style={{ pathLength: progress, opacity: arcOpacity }}
-      />
-    </svg>
-  );
+	// A round cap draws a dot at 0, so the arc hides until there is something to show.
+	const arcOpacity = useTransform(progress, (value) => (value > 0.001 ? 1 : 0));
+	return (
+		<svg
+			width={RING}
+			height={RING}
+			viewBox={`0 0 ${RING} ${RING}`}
+			aria-hidden="true"
+			className={cn("shrink-0 -rotate-90 transition-colors duration-200", LEVEL_TEXT[level])}
+		>
+			<circle
+				cx={RING / 2}
+				cy={RING / 2}
+				r={R}
+				fill="none"
+				stroke="currentColor"
+				strokeWidth={STROKE}
+				className="opacity-20"
+			/>
+			<motion.circle
+				cx={RING / 2}
+				cy={RING / 2}
+				r={R}
+				fill="none"
+				stroke="currentColor"
+				strokeWidth={STROKE}
+				strokeLinecap="round"
+				style={{ pathLength: progress, opacity: arcOpacity }}
+			/>
+		</svg>
+	);
 }
 
 interface MeterBarProps {
-  segments: ContextSegment[];
-  /** Where each segment ends along the bar, 0 to 1. */
-  ends: number[];
-  fill: Transition;
+	segments: ContextSegment[];
+	/** Where each segment ends along the bar, 0 to 1. */
+	ends: number[];
+	fill: Transition;
 }
 
 /** Each segment is a full-width layer scaled to where it ends, earlier ones
  *  on top, and the gaps between them ride on translateX, so the bar animates
  *  on transform alone. */
 function MeterBar({ segments, ends, fill }: MeterBarProps) {
-  return (
-    <div aria-hidden="true" className="relative h-2 overflow-hidden rounded-full bg-muted">
-      {segments
-        .map((segment, index) => ({ segment, index }))
-        .reverse()
-        .map(({ segment, index }) => (
-          <motion.div
-            key={segment.key}
-            className={cn("absolute inset-0 origin-left", shade(index))}
-            initial={false}
-            animate={{ scaleX: ends[index] }}
-            transition={fill}
-          />
-        ))}
-      {segments.map((segment, index) => (
-        <motion.div
-          key={segment.key}
-          className="absolute inset-0"
-          initial={false}
-          animate={{ x: `${ends[index] * 100}%` }}
-          transition={fill}
-        >
-          <span className="absolute inset-y-0 -left-px w-0.5 bg-popover" />
-        </motion.div>
-      ))}
-    </div>
-  );
+	return (
+		<div aria-hidden="true" className="relative h-2 overflow-hidden rounded-full bg-muted">
+			{segments
+				.map((segment, index) => ({ segment, index }))
+				.reverse()
+				.map(({ segment, index }) => (
+					<motion.div
+						key={segment.key}
+						className={cn("absolute inset-0 origin-left", shade(index))}
+						initial={false}
+						animate={{ scaleX: ends[index] }}
+						transition={fill}
+					/>
+				))}
+			{segments.map((segment, index) => (
+				<motion.div
+					key={segment.key}
+					className="absolute inset-0"
+					initial={false}
+					animate={{ x: `${ends[index] * 100}%` }}
+					transition={fill}
+				>
+					<span className="absolute inset-y-0 -left-px w-0.5 bg-popover" />
+				</motion.div>
+			))}
+		</div>
+	);
 }
 
 /**
@@ -191,223 +200,242 @@ function MeterBar({ segments, ends, fill }: MeterBarProps) {
  * shrink them when it compacts.
  */
 export function ContextMeter({
-  segments,
-  limit,
-  warnAt = 0.8,
-  dangerAt = 0.95,
-  onCompact,
-  compacting = false,
-  formatTokens = defaultFormat,
-  side = "top",
-  align = "start",
-  labels,
-  className,
-  ...props
+	segments,
+	limit,
+	warnAt = 0.8,
+	dangerAt = 0.95,
+	onCompact,
+	compacting = false,
+	formatTokens = defaultFormat,
+	side = "top",
+	align = "start",
+	labels,
+	footer,
+	className,
+	...props
 }: ContextMeterProps) {
-  const t = useMessages("contextMeter", contextMeterMessages, labels);
-  const reduce = useReducedMotion() ?? false;
-  const baseId = useId();
-  const panelId = `${baseId}-panel`;
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [open, setOpenState] = useState(false);
-  // Opened or closed from the keyboard: skip the morph and move focus.
-  const [instant, setInstant] = useState(false);
-  // Set when the panel closes holding focus: the pill is unmounted while
-  // open, so focus can only go back once it has mounted again.
-  const restoreFocus = useRef(false);
+	const t = useMessages("contextMeter", contextMeterMessages, labels);
+	const reduce = useReducedMotion() ?? false;
+	const baseId = useId();
+	const panelId = `${baseId}-panel`;
+	const rootRef = useRef<HTMLDivElement>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
+	const [open, setOpenState] = useState(false);
+	// Opened or closed from the keyboard: skip the morph and move focus.
+	const [instant, setInstant] = useState(false);
+	// Set when the panel closes holding focus: the pill is unmounted while
+	// open, so focus can only go back once it has mounted again.
+	const restoreFocus = useRef(false);
 
-  const used = segments.reduce((sum, segment) => sum + Math.max(0, segment.tokens), 0);
-  const share = limit > 0 ? Math.min(1, used / limit) : 0;
-  const percent = Math.round(share * 100);
-  // From the rounded percent, so the color always agrees with the number shown.
-  const level: Level =
-    percent >= dangerAt * 100 ? "danger" : percent >= warnAt * 100 ? "warning" : "normal";
-  const usedText = formatTokens(used);
-  const limitText = formatTokens(limit);
+	const used = segments.reduce((sum, segment) => sum + Math.max(0, segment.tokens), 0);
+	const share = limit > 0 ? Math.min(1, used / limit) : 0;
+	const percent = Math.round(share * 100);
+	// From the rounded percent, so the color always agrees with the number shown.
+	const level: Level =
+		percent >= dangerAt * 100 ? "danger" : percent >= warnAt * 100 ? "warning" : "normal";
+	const usedText = formatTokens(used);
+	const limitText = formatTokens(limit);
 
-  const setOpen = useCallback((next: boolean, now: boolean) => {
-    if (!next && rootRef.current?.contains(document.activeElement)) restoreFocus.current = true;
-    setInstant(now);
-    setOpenState(next);
-  }, []);
+	const setOpen = useCallback((next: boolean, now: boolean) => {
+		if (!next && rootRef.current?.contains(document.activeElement)) restoreFocus.current = true;
+		setInstant(now);
+		setOpenState(next);
+	}, []);
 
-  const dismiss = useCallback(
-    (reason: DismissReason) => setOpen(false, reason === "escape"),
-    [setOpen],
-  );
-  useDismiss(open, dismiss, rootRef);
+	const dismiss = useCallback(
+		(reason: DismissReason) => setOpen(false, reason === "escape"),
+		[setOpen],
+	);
+	useDismiss(open, dismiss, rootRef);
 
-  useEffect(() => {
-    if (open) {
-      if (instant) panelRef.current?.focus();
-      return;
-    }
-    if (!restoreFocus.current) return;
-    restoreFocus.current = false;
-    triggerRef.current?.focus();
-  }, [open, instant]);
+	useEffect(() => {
+		if (open) {
+			if (instant) panelRef.current?.focus();
+			return;
+		}
+		if (!restoreFocus.current) return;
+		restoreFocus.current = false;
+		triggerRef.current?.focus();
+	}, [open, instant]);
 
-  // The ring's arc follows the share on one tween; reduced motion jumps.
-  const progress = useMotionValue(share);
-  useEffect(() => {
-    if (reduce) {
-      progress.set(share);
-      return;
-    }
-    const controls = animate(progress, share, FILL);
-    return () => controls.stop();
-  }, [share, reduce, progress]);
+	// The ring's arc follows the share on one tween; reduced motion jumps.
+	const progress = useMotionValue(share);
+	useEffect(() => {
+		if (reduce) {
+			progress.set(share);
+			return;
+		}
+		const controls = animate(progress, share, FILL);
+		return () => controls.stop();
+	}, [share, reduce, progress]);
 
-  // Announce crossing into warning or danger, not every change in between.
-  const [announcement, setAnnouncement] = useState("");
-  const lastLevel = useRef(level);
-  useEffect(() => {
-    if (level === lastLevel.current) return;
-    const rising = level !== "normal" && (lastLevel.current === "normal" || level === "danger");
-    lastLevel.current = level;
-    setAnnouncement(rising ? t("warningReached", { percent }) : "");
-  }, [level, percent, t]);
+	// Announce crossing into warning or danger, not every change in between.
+	const [announcement, setAnnouncement] = useState("");
+	const lastLevel = useRef(level);
+	useEffect(() => {
+		if (level === lastLevel.current) return;
+		const rising = level !== "normal" && (lastLevel.current === "normal" || level === "danger");
+		lastLevel.current = level;
+		setAnnouncement(rising ? t("warningReached", { percent }) : "");
+	}, [level, percent, t]);
 
-  // Where each segment ends along the bar, 0 to 1.
-  let running = 0;
-  const ends = segments.map((segment) => {
-    running += Math.max(0, segment.tokens);
-    return limit > 0 ? Math.min(1, running / limit) : 0;
-  });
+	// Where each segment ends along the bar, 0 to 1.
+	let running = 0;
+	const ends = segments.map((segment) => {
+		running += Math.max(0, segment.tokens);
+		return limit > 0 ? Math.min(1, running / limit) : 0;
+	});
 
-  const fill = reduce ? INSTANT : FILL;
-  // The pill stays pinned to its corner; the panel grows away from it,
-  // offset by the pill height (h-8) so the ring is never covered and stays
-  // clickable while the panel is open.
-  const pillAnchor = cn(
-    "absolute",
-    side === "top" ? "bottom-0" : "top-0",
-    align === "start" ? "left-0" : "right-0",
-  );
-  const panelAnchor = cn(
-    "absolute",
-    side === "top" ? "bottom-8" : "top-8",
-    align === "start" ? "left-0" : "right-0",
-  );
+	const fill = reduce ? INSTANT : FILL;
+	// The pill stays pinned to its corner; the panel grows away from it,
+	// offset by the pill height (h-8) so the ring is never covered and stays
+	// clickable while the panel is open.
+	const pillAnchor = cn(
+		"absolute",
+		side === "top" ? "bottom-0" : "top-0",
+		align === "start" ? "left-0" : "right-0",
+	);
+	const panelAnchor = cn(
+		"absolute",
+		side === "top" ? "bottom-8" : "top-8",
+		align === "start" ? "left-0" : "right-0",
+	);
 
-  // The pill is the ring alone; it stays mounted while the panel is open so
-  // clicking it toggles the panel closed.
-  const pillContent = <Ring progress={progress} level={level} />;
+	// The pill is the ring alone; it stays mounted while the panel is open so
+	// clicking it toggles the panel closed.
+	const pillContent = <Ring progress={progress} level={level} />;
 
-  return (
-    <div ref={rootRef} className={cn("relative inline-flex", className)} {...props}>
-      {/* Reserves the pill's room: both surfaces are absolute, so the page
+	return (
+		<div ref={rootRef} className={cn("relative inline-flex", className)} {...props}>
+			{/* Reserves the pill's room: both surfaces are absolute, so the page
           around the meter never moves while it opens. */}
-      <div aria-hidden inert className={cn(ROW, "invisible rounded-full border border-transparent")}>
-        {pillContent}
-      </div>
+			<div
+				aria-hidden
+				inert
+				className={cn(ROW, "invisible rounded-full border border-transparent")}
+			>
+				{pillContent}
+			</div>
 
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        aria-label={t("trigger", { percent, used: usedText, limit: limitText })}
-        onClick={(event) => setOpen(!open, event.detail === 0)}
-        style={{ borderRadius: PILL_RADIUS }}
-        className={cn(
-          ROW,
-          pillAnchor,
-          "z-10 bg-transparent text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-          open && "bg-foreground/[0.06] text-foreground",
-        )}
-      >
-        {pillContent}
-      </button>
+			<Tooltip
+				content={open ? null : t("trigger", { percent, used: usedText, limit: limitText })}
+				side="top"
+			>
+				<button
+					ref={triggerRef}
+					type="button"
+					aria-expanded={open}
+					aria-controls={panelId}
+					aria-label={t("trigger", { percent, used: usedText, limit: limitText })}
+					onClick={(event) => setOpen(!open, event.detail === 0)}
+					style={{ borderRadius: PILL_RADIUS }}
+					className={cn(
+						ROW,
+						pillAnchor,
+						"z-10 bg-transparent text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+						open && "bg-foreground/[0.06] text-foreground",
+					)}
+				>
+					{pillContent}
+				</button>
+			</Tooltip>
 
-      {open && (
-        <div
-          style={{ borderRadius: PANEL_RADIUS }}
-          className={cn(
-            panelAnchor,
-            "z-30 w-72 max-w-[calc(100vw-2rem)] overflow-hidden border border-border-strong/75 bg-popover text-popover-foreground shadow-xl",
-          )}
-        >
-          <div ref={panelRef} id={panelId} tabIndex={-1} className="flex flex-col outline-none">
-            <div className="px-3 pt-3 pb-3">
-              <div className="flex items-center gap-2">
-                <p className="flex min-w-0 flex-1 items-baseline gap-1.5 tabular-nums">
-                  <AnimatedNumber
-                    value={used}
-                    format={(tokens) => formatTokens(Math.round(tokens))}
-                    duration={reduce || instant ? 0 : 0.6}
-                    startOnView={false}
-                    className="text-xl font-semibold tracking-tight"
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    {t("tokens", { limit: limitText })}
-                  </span>
-                </p>
-                {onCompact && (
-                  <Tooltip content={compacting ? t("compacting") : t("compact")} side="top">
-                    <button
-                      type="button"
-                      disabled={compacting}
-                      aria-busy={compacting}
-                      aria-label={compacting ? t("compacting") : t("compact")}
-                      onClick={onCompact}
-                      className={cn(
-                        "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none",
-                        level !== "normal" && LEVEL_TEXT[level],
-                      )}
-                    >
-                      {compacting ? (
-                        <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-                      ) : (
-                        <Shrink aria-hidden="true" className="size-4" />
-                      )}
-                    </button>
-                  </Tooltip>
-                )}
-              </div>
+			{open && (
+				<div
+					style={{ borderRadius: PANEL_RADIUS }}
+					className={cn(
+						panelAnchor,
+						"z-50 w-80 max-w-[calc(100vw-2rem)] overflow-hidden border border-border-strong/75 bg-popover text-popover-foreground shadow-xl",
+					)}
+				>
+					<div ref={panelRef} id={panelId} tabIndex={-1} className="flex flex-col outline-none">
+						<div className="px-3 pt-3 pb-3">
+							<div className="flex items-center gap-2">
+								<p className="flex min-w-0 flex-1 items-baseline gap-1.5 tabular-nums">
+									<AnimatedNumber
+										value={used}
+										format={(tokens) => formatTokens(Math.round(tokens))}
+										duration={reduce || instant ? 0 : 0.6}
+										startOnView={false}
+										className="text-xl font-semibold tracking-tight"
+									/>
+									<span className="text-xs text-muted-foreground">
+										{t("tokens", { limit: limitText })}
+									</span>
+								</p>
+								{onCompact && (
+									<Tooltip content={compacting ? t("compacting") : t("compact")} side="top">
+										<button
+											type="button"
+											disabled={compacting}
+											aria-busy={compacting}
+											aria-label={compacting ? t("compacting") : t("compact")}
+											onClick={onCompact}
+											className={cn(
+												"inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none",
+												level !== "normal" && LEVEL_TEXT[level],
+											)}
+										>
+											{compacting ? (
+												<LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+											) : (
+												<Shrink aria-hidden="true" className="size-4" />
+											)}
+										</button>
+									</Tooltip>
+								)}
+							</div>
 
-              <div className="mt-2">
-                <MeterBar segments={segments} ends={ends} fill={fill} />
-              </div>
+							<div className="mt-2">
+								<MeterBar segments={segments} ends={ends} fill={fill} />
+							</div>
 
-              <ul className="mt-3 space-y-1.5 text-xs">
-                {segments.map((segment, index) => {
-                  const tokens = Math.max(0, segment.tokens);
-                  return (
-                    <li key={segment.key} className="flex items-center gap-2">
-                      <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", shade(index))} />
-                      <span className="min-w-0 flex-1 truncate">{segment.label}</span>
-                      <span className="text-muted-foreground tabular-nums">{formatTokens(tokens)}</span>
-                      <span className="w-[4ch] text-right text-muted-foreground tabular-nums">
-                        {limit > 0 ? Math.round((tokens / limit) * 100) : 0}%
-                      </span>
-                    </li>
-                  );
-                })}
-                <li className="flex items-center gap-2 text-muted-foreground">
-                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full border border-border" />
-                  <span className="min-w-0 flex-1 truncate">{t("free")}</span>
-                  <span className="tabular-nums">{formatTokens(Math.max(0, limit - used))}</span>
-                  <span className="w-[4ch] text-right tabular-nums">{100 - percent}%</span>
-                </li>
-              </ul>
+							<ul className="mt-3 space-y-1.5 text-xs">
+								{segments.map((segment, index) => {
+									const tokens = Math.max(0, segment.tokens);
+									return (
+										<li key={segment.key} className="flex items-center gap-2">
+											<span
+												aria-hidden="true"
+												className={cn("size-2 shrink-0 rounded-full", shade(index))}
+											/>
+											<span className="min-w-0 flex-1 truncate">{segment.label}</span>
+											<span className="text-muted-foreground tabular-nums">
+												{formatTokens(tokens)}
+											</span>
+											<span className="w-[4ch] text-right text-muted-foreground tabular-nums">
+												{limit > 0 ? Math.round((tokens / limit) * 100) : 0}%
+											</span>
+										</li>
+									);
+								})}
+								<li className="flex items-center gap-2 text-muted-foreground">
+									<span
+										aria-hidden="true"
+										className="size-2 shrink-0 rounded-full border border-border"
+									/>
+									<span className="min-w-0 flex-1 truncate">{t("free")}</span>
+									<span className="tabular-nums">{formatTokens(Math.max(0, limit - used))}</span>
+									<span className="w-[4ch] text-right tabular-nums">{100 - percent}%</span>
+								</li>
+							</ul>
 
-              {level !== "normal" && (
-                <p className={cn("mt-3 flex items-start gap-1.5 text-xs", LEVEL_TEXT[level])}>
-                  <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-                  {level === "danger" ? t("danger") : t("warning")}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+							{level !== "normal" && (
+								<p className={cn("mt-3 flex items-start gap-1.5 text-xs", LEVEL_TEXT[level])}>
+									<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+									{level === "danger" ? t("danger") : t("warning")}
+								</p>
+							)}
+						</div>
+						{footer}
+					</div>
+				</div>
+			)}
 
-      <span className="sr-only" aria-live="polite">
-        {announcement}
-      </span>
-    </div>
-  );
+			<span className="sr-only" aria-live="polite">
+				{announcement}
+			</span>
+		</div>
+	);
 }

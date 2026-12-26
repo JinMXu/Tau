@@ -7,8 +7,8 @@
 
 :root {
 	--font-sans:
-		"OpenMono", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC",
-		"Microsoft YaHei", sans-serif;
+		-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
+		"Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
 	--font-mono:
 		"OpenMono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Liberation Mono",
 		"PingFang SC", "Microsoft YaHei", monospace;
@@ -16,8 +16,9 @@
 	--radius: 14px;
 	--titlebar-h: 46px;
 	--chat-max-width: 760px;
+	--chat-prose-max-width: 100%;
 	--ousia-chat-font-size: 14px;
-	--ousia-chat-line-height: 1.65;
+	--ousia-chat-line-height: 1.68;
 
 	/* message spacing */
 	--chat-spacing: 1.25rem;
@@ -35,7 +36,9 @@
 	--sidebar-border: oklch(15% 0 0 / 0.06);
 	--sidebar-hover: oklch(15% 0 0 / 0.045);
 	--sidebar-active: #ffffff;
-	--sidebar-active-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 8px -3px rgb(0 0 0 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.9);
+	--sidebar-active-shadow:
+		0 1px 2px rgb(0 0 0 / 0.05), 0 2px 8px -3px rgb(0 0 0 / 0.08),
+		inset 0 1px 0 rgb(255 255 255 / 0.9);
 	--panel-bg: #ffffff;
 	--canvas-edge: oklch(15% 0 0 / 0.065);
 	--card-bg: #ffffff;
@@ -110,15 +113,18 @@
 	 * -------------------------------------------------------------------- */
 	--dsh-bg-base: var(--panel-bg);
 	--dsh-bg-layer: var(--card-bg);
-	--dsh-fg-primary: var(--app-fg);
-	--dsh-fg-secondary: #404040;
-	--dsh-fg-tertiary: #737373;
-	--dsh-fg-caption: #8a8a8a;
+	--dsh-fg-primary: #141414;
+	--dsh-fg-prose: #242427;
+	--dsh-fg-secondary: #45454a;
+	--dsh-fg-tertiary: #737378;
+	--dsh-fg-caption: #8a8a90;
 	--dsh-brand: var(--accent);
 	--dsh-brand-hover: var(--accent-hover);
 	--dsh-code-block: var(--code-bg);
 	--dsh-code-banner: #efefef;
-	--dsh-inline-code: #efefef;
+	--dsh-inline-code: oklch(15% 0 0 / 0.05);
+	--dsh-inline-code-border: oklch(15% 0 0 / 0.08);
+	--dsh-fg-code: #1d1d20;
 	--dsh-bubble: var(--user-bubble);
 	--dsh-border-l1: oklch(15% 0 0 / 0.055);
 	--dsh-border-l2: oklch(15% 0 0 / 0.09);
@@ -190,7 +196,9 @@ html[data-theme="dark"] {
 	--err-bg: oklch(62% 0.22 25 / 0.14);
 	--warn: oklch(78% 0.18 75);
 	--selection: rgb(255 255 255 / 0.2);
-	--composer-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 12px 32px -12px rgb(0 0 0 / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.05);
+	--composer-shadow:
+		0 0 0 1px rgb(0 0 0 / 0.5), 0 12px 32px -12px rgb(0 0 0 / 0.7),
+		inset 0 1px 0 rgb(255 255 255 / 0.05);
 	--menu-bg: #1b1b1f;
 	--menu-border: rgb(255 255 255 / 0.1);
 	--scrollbar-thumb: rgb(255 255 255 / 0.14);
@@ -208,18 +216,21 @@ html[data-theme="dark"] {
 	--cb-border: #25252a;
 	--cb-muted: #8a8a8a;
 
-	/* Content tokens 鈥?dark (Warm Obsidian) */
+	/* Content tokens — dark (Warm Obsidian, calibrated typographic gray ladder) */
 	--dsh-bg-base: var(--panel-bg);
 	--dsh-bg-layer: var(--card-bg);
-	--dsh-fg-primary: var(--app-fg);
-	--dsh-fg-secondary: #d4d4d4;
-	--dsh-fg-tertiary: #999999;
-	--dsh-fg-caption: #737373;
+	--dsh-fg-primary: #f4f4f5;
+	--dsh-fg-prose: #dcdce0;
+	--dsh-fg-secondary: #b8b8bf;
+	--dsh-fg-tertiary: #94949c;
+	--dsh-fg-caption: #73737a;
 	--dsh-brand: var(--accent);
 	--dsh-brand-hover: var(--accent-hover);
 	--dsh-code-block: var(--code-bg);
 	--dsh-code-banner: #19191d;
-	--dsh-inline-code: #1f1f24;
+	--dsh-inline-code: rgb(255 255 255 / 0.06);
+	--dsh-inline-code-border: rgb(255 255 255 / 0.085);
+	--dsh-fg-code: #ececef;
 	--dsh-bubble: var(--user-bubble);
 	--dsh-border-l1: rgb(255 255 255 / 0.05);
 	--dsh-border-l2: rgb(255 255 255 / 0.08);
@@ -256,6 +267,10 @@ body {
 	background: var(--app-bg);
 	color: var(--app-fg);
 	overflow: hidden;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	text-rendering: optimizeLegibility;
+	text-autospace: normal;
 }
 
 button {
@@ -338,4 +353,3 @@ textarea {
 		animation: none !important;
 	}
 }
-

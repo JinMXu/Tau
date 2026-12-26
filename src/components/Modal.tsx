@@ -124,19 +124,25 @@ export function Modal({
 				>
 					{title != null && (
 						<div className="tree-dialog-header">
-							<h3 id={titleId}>{title}</h3>
-							{headerActions}
-							{showClose && (
-								<Button
-									variant="ghost"
-									size="icon"
-									className="size-7 shrink-0 rounded-full"
-									title={closeLabel}
-									aria-label={closeLabel}
-									onClick={onClose}
-								>
-									<XIcon size={15} />
-								</Button>
+							<h3 id={titleId} className="min-w-0 flex-1 truncate">
+								{title}
+							</h3>
+							{(headerActions || showClose) && (
+								<div className="ml-auto flex shrink-0 items-center gap-1.5">
+									{headerActions}
+									{showClose && (
+										<Button
+											variant="ghost"
+											size="icon"
+											className="size-7 shrink-0 rounded-full"
+											title={closeLabel}
+											aria-label={closeLabel}
+											onClick={onClose}
+										>
+											<XIcon size={15} />
+										</Button>
+									)}
+								</div>
 							)}
 						</div>
 					)}

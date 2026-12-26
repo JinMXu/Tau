@@ -8,6 +8,7 @@ import type {
 	SessionStats,
 } from "../chat-types";
 import type { ModelEntry } from "../components/Composer";
+import type { SettingsPage } from "../components/SettingsPanel";
 import { createStore, useStore } from "../lib/create-store";
 import type { GitBranchState, PiCommand, PiSessionInfo, SubagentRun } from "../pi";
 
@@ -154,7 +155,7 @@ export interface ChatWorkspaceActions {
 	onForkMessage: (msg: ChatMessage) => void;
 	onRetryMessage: (msg: ChatMessage) => void;
 	onCompactSession: () => void;
-	openSettings: () => void;
+	openSettings: (page?: SettingsPage | null) => void;
 }
 
 export const ChatActionsContext = createContext<ChatWorkspaceActions | null>(null);

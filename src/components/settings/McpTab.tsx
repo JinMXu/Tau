@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MessageCatalog } from "../../i18n";
-import { PlusIcon, RefreshIcon } from "../../icons";
+import { PlusIcon, RefreshIcon, SearchIcon } from "../../icons";
 import {
 	piMcpRemoveServer,
 	piMcpServers,
@@ -19,12 +19,14 @@ export function McpTab({
 	t,
 	workspace,
 	projects,
+	onReload,
 	onNotify,
 	onNotifyError,
 }: {
 	t: MessageCatalog;
 	workspace: string | null;
 	projects: string[];
+	onReload?: () => void;
 	onNotify: (msg: string) => void;
 	onNotifyError: (msg: string) => void;
 }) {
@@ -34,6 +36,7 @@ export function McpTab({
 	const [mcpConfirmDelete, setMcpConfirmDelete] = useState<string | null>(null);
 	const [mcpScopeSel, setMcpScopeSel] = useState<string | null>(null);
 	const [mcpQuery, setMcpQuery] = useState("");
+	const [needsReload, setNeedsReload] = useState(false);
 
 	const mcpScope = mcpScopeSel ?? workspace ?? "";
 
@@ -54,9 +57,16 @@ export function McpTab({
 		return () => window.clearTimeout(timer);
 	}, [mcpConfirmDelete]);
 
+	const triggerReload = () => {
+		onReload?.();
+		setNeedsReload(false);
+		onNotify(t.settings.reloadedToast);
+	};
+
 	const toggleMcpServer = async (entry: McpServerEntry) => {
 		try {
 			await piMcpSetDisabled(entry.name, !entry.disabled, mcpScope || null);
+			setNeedsReload(true);
 			void refreshMcpServers();
 			onNotify(
 				(entry.disabled ? t.settings.mcpEnabled : t.settings.mcpDisabled).replace(
@@ -79,6 +89,7 @@ export function McpTab({
 				nextCfg.enabled = false;
 			}
 			await piMcpUpsertServer(targetScope, mcpScope || null, entry.name, nextCfg);
+			setNeedsReload(true);
 			void refreshMcpServers();
 			onNotify(t.settings.mcpImported.replace("{name}", entry.name));
 		} catch (e) {
@@ -98,6 +109,7 @@ export function McpTab({
 				mcpScope || null,
 				entry.name,
 			);
+			setNeedsReload(true);
 			void refreshMcpServers();
 			onNotify(t.settings.mcpDeleted.replace("{name}", entry.name));
 		} catch (e) {
@@ -141,12 +153,13 @@ export function McpTab({
 	return (
 		<section className="settings-section">
 			<div className="settings-section-title-row">
-				<h3>{t.settings.mcp}</h3>
-				<div className="settings-section-actions">
+				<p className="settings-hint m-0 flex-1 pr-3">{t.settings.mcpHint}</p>
+				<div className="settings-section-actions shrink-0">
 					<IconActionButton icon={<RefreshIcon size={12} />} onClick={refreshMcpServers}>
-						{t.sidebar.refresh}
+						{t.settings.refreshList}
 					</IconActionButton>
 					<Btn
+						kind="primary"
 						small
 						onClick={() => {
 							setMcpConfirmDelete(null);
@@ -158,18 +171,22 @@ export function McpTab({
 					</Btn>
 				</div>
 			</div>
-			<p className="settings-hint">{t.settings.mcpHint}</p>
+
+			{needsReload && onReload && (
+				<div className="settings-reload-banner" role="status">
+					<span>{t.settings.mcpReloadBanner}</span>
+					<Btn kind="primary" small onClick={triggerReload}>
+						{t.settings.reloadNow}
+					</Btn>
+				</div>
+			)}
 
 			<div className="mcp-toolbar">
-				<ScopeSelect
-					value={mcpScope}
-					options={mcpScopeOptions}
-					t={t}
-					onChange={setMcpScopeSel}
-				/>
+				<ScopeSelect value={mcpScope} options={mcpScopeOptions} t={t} onChange={setMcpScopeSel} />
 				<Input
 					className="flex-1 min-w-0"
 					classNames={{ field: "h-8" }}
+					leftIcon={<SearchIcon size={14} />}
 					value={mcpQuery}
 					placeholder={t.settings.mcpSearchPlaceholder}
 					spellCheck={false}
@@ -178,19 +195,21 @@ export function McpTab({
 			</div>
 
 			{mcpServers.length === 0 ? (
-				<p className="settings-hint">{t.settings.mcpEmpty}</p>
+				<div className="settings-empty">{t.settings.mcpEmpty}</div>
+			) : mcpFiltered.length === 0 ? (
+				<div className="settings-empty">{t.settings.mcpNoMatches}</div>
 			) : (
 				<>
-					<h4 className="settings-sub">
-						{t.settings.mcpInstalled.replace("{count}", String(mcpFiltered.length))}
-					</h4>
+					<div className="providers-sub-header">
+						<span>{t.settings.mcpInstalled.replace("{count}", String(mcpFiltered.length))}</span>
+					</div>
 					<ul className="provider-list">
 						{mcpFiltered.map((entry) => (
 							<li className="mcp-row" key={entry.name}>
 								<span className={`mcp-dot ${entry.disabled ? "off" : ""}`} />
 								<div className="mcp-info">
 									<div className="mcp-name-line">
-										<span className="provider-name">{entry.name}</span>
+										<span className="provider-name font-medium">{entry.name}</span>
 										<span className="provider-status" title={entry.sourcePath}>
 											{mcpSourceLabel(entry.source)}
 										</span>
@@ -243,7 +262,7 @@ export function McpTab({
 						))}
 					</ul>
 					{mcpServers.some((e) => !e.editable) && (
-						<p className="settings-hint">{t.settings.mcpReadonlyHint}</p>
+						<p className="settings-hint mt-2">{t.settings.mcpReadonlyHint}</p>
 					)}
 				</>
 			)}
@@ -256,7 +275,10 @@ export function McpTab({
 				scopeProject={mcpScope || null}
 				t={t}
 				onClose={() => setMcpDialogOpen(false)}
-				onSaved={onNotify}
+				onSaved={(msg) => {
+					setNeedsReload(true);
+					onNotify(msg);
+				}}
 				onError={onNotifyError}
 				onChanged={refreshMcpServers}
 			/>

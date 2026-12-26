@@ -15,7 +15,7 @@ export const ALL_AGENT_TOOLS: AgentToolName[] = [
 ];
 
 /** Chat typography options (mirrors the Ousia settings surface). */
-export type ChatFontFamily = "system" | "lxgwWenkai" | "zhuqueFangsong";
+export type ChatFontFamily = "system" | "openMono" | "lxgwWenkai" | "zhuqueFangsong";
 export type ChatContentWidth = "standard" | "wide" | "extraWide";
 export type ChatLineSpacing = "compact" | "standard" | "relaxed";
 
@@ -103,7 +103,9 @@ export function loadSettings(): AppSettings {
 				)
 			: DEFAULT_SETTINGS.customTools;
 		const chatFontFamily =
-			parsed.chatFontFamily === "lxgwWenkai" || parsed.chatFontFamily === "zhuqueFangsong"
+			parsed.chatFontFamily === "openMono" ||
+			parsed.chatFontFamily === "lxgwWenkai" ||
+			parsed.chatFontFamily === "zhuqueFangsong"
 				? parsed.chatFontFamily
 				: DEFAULT_SETTINGS.chatFontFamily;
 		const chatContentWidth =
@@ -122,7 +124,9 @@ export function loadSettings(): AppSettings {
 				? parsed.theme
 				: DEFAULT_SETTINGS.theme;
 		const density: Density =
-			parsed.density === "compact" || parsed.density === "comfortable" || parsed.density === "relaxed"
+			parsed.density === "compact" ||
+			parsed.density === "comfortable" ||
+			parsed.density === "relaxed"
 				? parsed.density
 				: DEFAULT_SETTINGS.density;
 		const fontSize =
@@ -136,9 +140,13 @@ export function loadSettings(): AppSettings {
 			density,
 			fontSize,
 			thinkingLevel:
-				typeof parsed.thinkingLevel === "string" ? parsed.thinkingLevel : DEFAULT_SETTINGS.thinkingLevel,
+				typeof parsed.thinkingLevel === "string"
+					? parsed.thinkingLevel
+					: DEFAULT_SETTINGS.thinkingLevel,
 			systemPrompt:
-				typeof parsed.systemPrompt === "string" ? parsed.systemPrompt : DEFAULT_SETTINGS.systemPrompt,
+				typeof parsed.systemPrompt === "string"
+					? parsed.systemPrompt
+					: DEFAULT_SETTINGS.systemPrompt,
 			language:
 				parsed.language === "en" || parsed.language === "zh"
 					? parsed.language

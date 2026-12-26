@@ -1,24 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
-import {
-	ArrowLeft,
-	Brain,
-	Check,
-	ChevronDown,
-	ChevronRight,
-	Eye,
-	Search,
-	X,
-} from "lucide-react";
+import { ArrowLeft, Brain, Check, ChevronDown, ChevronRight, Eye, Search, X } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import type { MessageCatalog } from "../i18n";
 import { Button } from "./motion/button";
 import { Loader } from "./motion/loader";
-import {
-	MorphPopover,
-	MorphPopoverContent,
-	MorphPopoverTrigger,
-} from "./motion/popover-morph";
+import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from "./motion/popover-morph";
 import { SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 
@@ -255,6 +242,7 @@ export const ModelPicker = memo(function ModelPicker({
 	thinkingLevel,
 	thinkingLevels,
 	onThinkingLevelChange,
+	onOpenProviders,
 	t,
 }: {
 	open: boolean;
@@ -267,6 +255,7 @@ export const ModelPicker = memo(function ModelPicker({
 	thinkingLevel: string;
 	thinkingLevels: string[];
 	onThinkingLevelChange: (value: string) => void;
+	onOpenProviders?: () => void;
 	t: MessageCatalog;
 }) {
 	const reduce = useReducedMotion() ?? false;
@@ -382,7 +371,10 @@ export const ModelPicker = memo(function ModelPicker({
 					size="sm"
 					className="h-8 max-w-[270px] gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
 				>
-					<span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", triggerDotClass)} />
+					<span
+						aria-hidden="true"
+						className={cn("size-1.5 shrink-0 rounded-full", triggerDotClass)}
+					/>
 					<span className="composer-model-name font-medium text-foreground/90">
 						{modelsLoading ? t.settings.loading : modelName}
 					</span>
@@ -413,9 +405,7 @@ export const ModelPicker = memo(function ModelPicker({
 				radius={18}
 				className={cn(
 					"border-border bg-popover p-0 text-popover-foreground",
-					activeView === "effort"
-						? "w-[286px]"
-						: "w-[min(340px,calc(100vw-32px))]",
+					activeView === "effort" ? "w-[286px]" : "w-[min(340px,calc(100vw-32px))]",
 				)}
 			>
 				{activeView === "effort" ? (
@@ -534,8 +524,20 @@ export const ModelPicker = memo(function ModelPicker({
 									{t.chat.connectToPickModel}
 								</div>
 							) : grouped.length === 0 ? (
-								<div className="px-3 py-8 text-center text-xs text-muted-foreground">
-									{t.chat.noModels}
+								<div className="flex flex-col items-center gap-2 px-3 py-7 text-center text-xs text-muted-foreground">
+									<span>{t.chat.noModels}</span>
+									{onOpenProviders && (
+										<button
+											type="button"
+											onClick={() => {
+												onOpenChange(false);
+												onOpenProviders();
+											}}
+											className="rounded-lg border border-border bg-card px-2.5 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.05]"
+										>
+											{t.settings.manageProvidersShortcut}
+										</button>
+									)}
 								</div>
 							) : (
 								grouped.map((group, groupIdx) => (
@@ -642,14 +644,27 @@ export const ModelPicker = memo(function ModelPicker({
 							)}
 						</div>
 
-						{connected && flatItems.length > 0 ? (
-							<div
-								aria-hidden="true"
-								className="flex items-center justify-between border-t border-border/60 px-3 py-1.5 text-[10.5px] text-muted-foreground/65"
-							>
-								<span>
-									{isZh ? "↑↓ 切换 · ↵ 确认 · Esc 返回" : "↑↓ Navigate · ↵ Select · Esc Back"}
+						{(connected && flatItems.length > 0) || onOpenProviders ? (
+							<div className="flex items-center justify-between border-t border-border/60 px-3 py-1.5 text-[10.5px] text-muted-foreground/65">
+								<span aria-hidden="true">
+									{connected && flatItems.length > 0
+										? isZh
+											? "↑↓ 切换 · ↵ 确认 · Esc 返回"
+											: "↑↓ Navigate · ↵ Select · Esc Back"
+										: ""}
 								</span>
+								{onOpenProviders ? (
+									<button
+										type="button"
+										onClick={() => {
+											onOpenChange(false);
+											onOpenProviders();
+										}}
+										className="font-medium text-muted-foreground transition-colors hover:text-foreground"
+									>
+										{t.settings.manageProvidersShortcut}
+									</button>
+								) : null}
 							</div>
 						) : null}
 					</>

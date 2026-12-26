@@ -95,25 +95,26 @@ export function LlamaDialog({
 			className="llama-dialog"
 			headerActions={
 				<div className="tree-dialog-header-actions">
-					<span className={`llama-status ${connected ? "on" : ""}`}>
+					<span className={`llama-status-pill ${connected ? "on" : ""}`}>
 						<span className="dot-status" />
-						{connected ? t.llama.connected : t.llama.disconnected}
+						<span>{connected ? t.llama.connected : t.llama.disconnected}</span>
 					</span>
 					<Button
 						variant="ghost"
 						size="icon"
-						className="size-7"
+						className="size-7 shrink-0 rounded-full"
 						title={t.llama.refresh}
 						aria-label={t.llama.refresh}
+						disabled={loading}
 						onClick={() => void refresh()}
 					>
-						<RefreshIcon size={14} />
+						<RefreshIcon size={13} className={loading ? "beui-spin" : undefined} />
 					</Button>
 				</div>
 			}
 		>
-			<p className="extension-message mono">{url}</p>
-			{error && <div className="error-banner">{error}</div>}
+			<p className="extension-message mono text-xs">{url}</p>
+			{error && <div className="error-banner mb-2.5 rounded-lg">{error}</div>}
 			<div className="llama-models">
 				<div className="llama-models-label">{t.llama.loaded}</div>
 				{loading ? (
@@ -139,11 +140,7 @@ export function LlamaDialog({
 								disabled={busyName !== null}
 								onClick={() => void unload(m)}
 							>
-								{busyName === m ? (
-									<Loader variant="spinner" size={12} />
-								) : (
-									<TrashIcon size={12} />
-								)}
+								{busyName === m ? <Loader variant="spinner" size={12} /> : <TrashIcon size={12} />}
 							</Button>
 						</div>
 					))
@@ -164,11 +161,13 @@ export function LlamaDialog({
 				<Button
 					variant="primary"
 					size="sm"
-					className="h-9 rounded-lg"
+					className="h-9 shrink-0 rounded-lg px-4"
 					disabled={!loadName.trim() || busyName !== null}
 					onClick={() => void load()}
 				>
-					{busyName ? <Loader variant="spinner" size={13} className="text-primary-foreground" /> : null}
+					{busyName ? (
+						<Loader variant="spinner" size={13} className="text-primary-foreground" />
+					) : null}
 					<span>{t.llama.load}</span>
 				</Button>
 			</div>

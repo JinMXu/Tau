@@ -12,6 +12,7 @@ import { formatBytes } from "../format";
 import type { MessageCatalog } from "../i18n";
 import { openExternal } from "../lib/open-external";
 import type { UpdateInfo, UpdateInstallResult, UpdateProgress } from "../pi";
+import { Markdown } from "./Markdown";
 import { Button } from "./motion/button";
 
 export function UpdateBanner({
@@ -36,8 +37,7 @@ export function UpdateBanner({
 	const [notesOpen, setNotesOpen] = useState(false);
 
 	const isDownloading = updateProgress?.stage === "downloading";
-	const isInstalling =
-		updateProgress?.stage === "installing" || updateInstallResult !== null;
+	const isInstalling = updateProgress?.stage === "installing" || updateInstallResult !== null;
 	const hasNotes = Boolean(updateInfo.notes?.trim());
 	const total = updateProgress?.total || updateInfo.assetSize || 0;
 	const downloaded = updateProgress?.downloaded ?? 0;
@@ -112,7 +112,12 @@ export function UpdateBanner({
 
 				<div className="flex shrink-0 items-center gap-1.5">
 					{isDownloading ? (
-						<Button variant="secondary" size="sm" className="h-7 rounded-lg px-2.5" onClick={onCancel}>
+						<Button
+							variant="secondary"
+							size="sm"
+							className="h-7 rounded-lg px-2.5"
+							onClick={onCancel}
+						>
 							{t.settings.cancelDownload}
 						</Button>
 					) : isInstalling ? (
@@ -166,10 +171,10 @@ export function UpdateBanner({
 				</div>
 			</div>
 
-			{notesOpen && hasNotes && (
-				<pre className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border/60 bg-background/70 px-2.5 py-2 text-[11.5px] leading-relaxed text-muted-foreground">
-					{updateInfo.notes}
-				</pre>
+			{notesOpen && hasNotes && updateInfo.notes && (
+				<div className="release-notes-markdown mt-2.5 max-h-48 overflow-y-auto rounded-lg border border-border/70 bg-card/85 px-3.5 py-2.5">
+					<Markdown text={updateInfo.notes} />
+				</div>
 			)}
 		</div>
 	);

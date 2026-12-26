@@ -1,12 +1,6 @@
 import type { MessageCatalog } from "../i18n";
 import { useProjectLabeler } from "../stores/project-store";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "./motion/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./motion/select";
 
 const USER_SCOPE_SENTINEL = "__tau_user_scope__";
 
@@ -46,13 +40,13 @@ export function ScopeSelect({
 		<Select
 			value={selectValue}
 			disabled={disabled}
-			className={fullWidth ? "w-full" : "min-w-[168px]"}
+			className={fullWidth ? "w-full" : "min-w-[168px] max-w-[240px]"}
 			onValueChange={(next) => onChange(next === USER_SCOPE_SENTINEL ? "" : next)}
 		>
 			<SelectTrigger className="h-8 rounded-lg bg-input px-2.5 py-1 text-[12.5px]">
-				<SelectValue placeholder={userLabel} />
+				<SelectValue placeholder={userLabel} className="truncate" />
 			</SelectTrigger>
-			<SelectContent className="max-h-60 overflow-y-auto">
+			<SelectContent>
 				{allowEmpty && (
 					<SelectItem value={USER_SCOPE_SENTINEL} className="text-[12.5px]">
 						{userLabel}

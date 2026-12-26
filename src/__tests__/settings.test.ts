@@ -25,6 +25,7 @@ describe("settings persistence", () => {
 			theme: "dark",
 			fontSize: 16,
 			language: "en",
+			chatFontFamily: "openMono",
 			customTools: ["read", "bash"],
 			systemPrompt: "be concise",
 		};

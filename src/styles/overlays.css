@@ -818,8 +818,6 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--sp-2);
-	max-height: 420px;
-	overflow-y: auto;
 }
 
 .package-item {
@@ -912,9 +910,18 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--sp-3);
-	background: var(--hover);
-	border-radius: var(--r-md);
-	padding: var(--sp-2) var(--sp-2);
+	background: var(--card-bg);
+	border: 1px solid var(--border-1);
+	border-radius: 12px;
+	padding: 8px 12px;
+}
+
+.installed-source-info {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	flex: 1;
 }
 
 .installed-source {
@@ -1361,10 +1368,11 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 }
 
 .usage-card {
-	flex: 1;
+	flex: 1 1 0;
 	min-width: 0;
+	overflow: hidden;
 	text-align: center;
-	padding: 0 var(--sp-2);
+	padding: 0 10px;
 }
 
 .usage-card + .usage-card {
@@ -1372,18 +1380,24 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 }
 
 .usage-card-num {
-	font-size: var(--fs-lg);
+	font-size: 15.5px;
+	line-height: 1.35;
 	font-weight: 650;
 	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--text-1);
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .usage-card-label {
 	font-size: var(--fs-xs);
 	color: var(--app-muted);
-	margin-top: 2px;
+	margin-top: 3px;
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 /* Section panel (heatmap / trend / donut share this card). */
@@ -1418,11 +1432,12 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 /* GitHub-style activity heatmap (beUI HeatCalendar inside a scrollable container). */
 .usage-heatmap-scroll {
 	overflow-x: auto;
-	padding-bottom: 2px;
+	padding: 2px 2px 4px;
 }
 
 .usage-heat-calendar {
 	width: 100%;
+	min-width: 480px;
 }
 
 /* Trend chart. */
@@ -1461,7 +1476,7 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 .usage-trend-tick {
 	font-size: 10px;
 	fill: var(--text-3);
-	text-anchor: middle;
+	font-variant-numeric: tabular-nums;
 	user-select: none;
 }
 
@@ -1608,6 +1623,27 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 .usage-footer {
 	display: flex;
 	justify-content: flex-end;
+}
+
+@media (max-width: 680px) {
+	.usage-cards {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		row-gap: 12px;
+	}
+	.usage-card + .usage-card {
+		border-left: none;
+	}
+	.usage-card:nth-child(even) {
+		border-left: 1px solid var(--border-1);
+	}
+	.usage-donut-wrap {
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.usage-donut {
+		align-self: center;
+	}
 }
 
 /* Archived session preview modal */
@@ -1791,4 +1827,3 @@ html[data-platform="macos"] .app.fullscreen .shell.collapsed .chat-header-left {
 	justify-content: flex-end;
 	max-width: 100%;
 }
-

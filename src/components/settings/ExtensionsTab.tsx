@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MessageCatalog } from "../../i18n";
-import { RefreshIcon } from "../../icons";
+import { BoltIcon, RefreshIcon, SearchIcon } from "../../icons";
 import { formatDownloads, loadPackagesCatalog, type CatalogPackage } from "../../packages-catalog";
 import {
 	piInstalledSkills,
@@ -44,7 +44,11 @@ function SkillsList({
 	const match = (s: PiSkillEntry) =>
 		!q || `${s.name} ${s.description ?? ""}`.toLowerCase().includes(q);
 	const groups = [
-		{ id: "user", label: t.settings.skillsUser, items: skills.filter((s) => s.location === "user") },
+		{
+			id: "user",
+			label: t.settings.skillsUser,
+			items: skills.filter((s) => s.location === "user"),
+		},
 		{
 			id: "project",
 			label: t.settings.skillsProject,
@@ -56,7 +60,9 @@ function SkillsList({
 			items: skills.filter((s) => s.location === "package"),
 		},
 	];
-	const visible = groups.filter((g) => g.items.length > 0);
+	const visible = groups
+		.map((g) => ({ ...g, filtered: g.items.filter(match) }))
+		.filter((g) => g.filtered.length > 0);
 	if (visible.length === 0) {
 		return <div className="settings-empty">{t.settings.skillsNoMatches}</div>;
 	}
@@ -77,10 +83,10 @@ function SkillsList({
 				<div key={g.id} className="skill-group">
 					<h4 className="settings-sub">
 						{g.label}
-						<span className="skill-group-count">{g.items.length}</span>
+						<span className="skill-group-count">{g.filtered.length}</span>
 					</h4>
 					<ul className="skill-list">
-						{g.items.filter(match).map((s) => (
+						{g.filtered.map((s) => (
 							<li key={`${s.location}-${s.name}`}>
 								<div className="skill-name">{s.name}</div>
 								{s.description && <div className="skill-desc">{s.description}</div>}
@@ -119,6 +125,7 @@ export function ExtensionsTab({
 	const [extTab, setExtTab] = useState<"skills" | "packages">("skills");
 	const [skillProjectSel, setSkillProjectSel] = useState<string | null>(null);
 	const [packageScope, setPackageScope] = useState<string>("");
+	const [needsReload, setNeedsReload] = useState(false);
 	const skillProject = skillProjectSel ?? workspace ?? null;
 	const activePackageWorkspace = packageScope || skillProject;
 	const cacheHit = extensionCache && extensionCache.workspace === activePackageWorkspace;
@@ -175,6 +182,12 @@ export function ExtensionsTab({
 		void refreshPackages();
 	}, [refreshPackages]);
 
+	const triggerReload = () => {
+		onReload();
+		setNeedsReload(false);
+		onNotify(t.settings.reloadedToast);
+	};
+
 	const targetInstallLocal = Boolean(packageScope);
 	const targetInstallScope = targetInstallLocal ? "project" : "user";
 	const installedNamesInTargetScope = new Set(
@@ -182,7 +195,6 @@ export function ExtensionsTab({
 			.filter((p) => p.packageName && p.scope === targetInstallScope)
 			.map((p) => p.packageName as string),
 	);
-	const installedSources = new Set(packages.map((p) => `${p.scope}:${p.source}`));
 	const scopeOptions = Array.from(new Set([...projects, ...(workspace ? [workspace] : [])]));
 
 	const handleInstall = async (source: string) => {
@@ -191,6 +203,7 @@ export function ExtensionsTab({
 		setBusySource(`${local ? "project" : "user"}:${source}`);
 		try {
 			await piPackageInstall(source, targetWorkspace, local);
+			setNeedsReload(true);
 			onNotify(t.settings.installSuccess);
 			void refreshPackages();
 		} catch (e) {
@@ -205,6 +218,7 @@ export function ExtensionsTab({
 		setBusySource(`${local ? "project" : "user"}:${source}`);
 		try {
 			await piPackageRemove(source, targetWorkspace, local);
+			setNeedsReload(true);
 			onNotify(t.settings.removeSuccess);
 			void refreshPackages();
 		} catch (e) {
@@ -213,6 +227,15 @@ export function ExtensionsTab({
 			setBusySource(null);
 		}
 	};
+
+	const pkgQueryLower = packageQuery.trim().toLowerCase();
+	const filteredInstalledPackages = packages.filter(
+		(p) =>
+			!pkgQueryLower || `${p.source} ${p.packageName ?? ""}`.toLowerCase().includes(pkgQueryLower),
+	);
+	const filteredCatalog = catalog.filter((pkg) =>
+		`${pkg.name} ${pkg.description} ${pkg.author}`.toLowerCase().includes(pkgQueryLower),
+	);
 
 	return (
 		<section className="settings-section">
@@ -229,39 +252,44 @@ export function ExtensionsTab({
 				/>
 			)}
 			<div className="settings-section-title-row">
-				<h3>{t.settings.extensions}</h3>
+				<Tabs
+					value={extTab}
+					onValueChange={(v) => setExtTab(v as "skills" | "packages")}
+					variant="segment"
+				>
+					<TabsList className="h-8 p-0.5 text-[12px]" aria-label={t.settings.extensions}>
+						<TabsTrigger value="skills" className="h-7 px-3 text-[12px]">
+							{t.settings.skillsTab}
+						</TabsTrigger>
+						<TabsTrigger value="packages" className="h-7 px-3 text-[12px]">
+							{t.settings.packagesTab}
+						</TabsTrigger>
+					</TabsList>
+				</Tabs>
 				<div className="settings-section-actions">
-					<IconActionButton icon={<RefreshIcon size={12} />} onClick={onReload}>
-						{t.settings.reload}
-					</IconActionButton>
 					<IconActionButton icon={<RefreshIcon size={12} />} onClick={refreshPackages}>
-						{t.sidebar.refresh}
+						{t.settings.refreshList}
+					</IconActionButton>
+					<IconActionButton icon={<BoltIcon size={12} />} onClick={triggerReload}>
+						{t.settings.reload}
 					</IconActionButton>
 				</div>
 			</div>
-			<p className="settings-hint">{t.settings.extensionsHint}</p>
 
-			<Tabs
-				value={extTab}
-				onValueChange={(v) => setExtTab(v as "skills" | "packages")}
-				variant="segment"
-				className="ext-tabs"
-			>
-				<TabsList className="h-8 p-0.5 text-[12px]" aria-label={t.settings.extensions}>
-					<TabsTrigger value="skills" className="h-7 px-3 text-[12px]">
-						{t.settings.skillsTab}
-					</TabsTrigger>
-					<TabsTrigger value="packages" className="h-7 px-3 text-[12px]">
-						{t.settings.packagesTab}
-					</TabsTrigger>
-				</TabsList>
-			</Tabs>
+			{needsReload && (
+				<div className="settings-reload-banner" role="status">
+					<span>{t.settings.extensionsReloadBanner}</span>
+					<Btn kind="primary" small onClick={triggerReload}>
+						{t.settings.reloadNow}
+					</Btn>
+				</div>
+			)}
 
 			{extTab === "skills" ? (
 				<>
 					<p className="settings-hint">{t.settings.skillsHint}</p>
-					{scopeOptions.length > 0 && (
-						<div className="mcp-toolbar">
+					<div className="mcp-toolbar">
+						{scopeOptions.length > 0 && (
 							<ScopeSelect
 								value={skillProject ?? ""}
 								options={scopeOptions}
@@ -269,16 +297,17 @@ export function ExtensionsTab({
 								t={t}
 								onChange={setSkillProjectSel}
 							/>
-							<Input
-								className="flex-1 min-w-0"
-								classNames={{ field: "h-8" }}
-								value={skillQuery}
-								placeholder={t.settings.searchSkills}
-								spellCheck={false}
-								onChange={setSkillQuery}
-							/>
-						</div>
-					)}
+						)}
+						<Input
+							className="flex-1 min-w-0"
+							classNames={{ field: "h-8" }}
+							leftIcon={<SearchIcon size={14} />}
+							value={skillQuery}
+							placeholder={t.settings.searchSkills}
+							spellCheck={false}
+							onChange={setSkillQuery}
+						/>
+					</div>
 					{skillsLoading ? (
 						<div className="settings-loading">
 							<Loader variant="spinner" size={16} />
@@ -287,19 +316,70 @@ export function ExtensionsTab({
 					) : skills.length === 0 ? (
 						<div className="settings-empty">{t.settings.emptySkills}</div>
 					) : (
-						<SkillsList
-							skills={skills}
-							skillQuery={skillQuery}
-							workspace={skillProject}
-							t={t}
-						/>
+						<SkillsList skills={skills} skillQuery={skillQuery} workspace={skillProject} t={t} />
 					)}
 				</>
 			) : null}
 
 			{extTab === "packages" && (
 				<>
-					<h4 className="settings-sub">{t.settings.packages}</h4>
+					<p className="settings-hint">{t.settings.extensionsHint}</p>
+					<div className="mcp-toolbar">
+						{scopeOptions.length > 0 && (
+							<ScopeSelect
+								value={packageScope}
+								options={scopeOptions}
+								allowEmpty={true}
+								t={t}
+								onChange={setPackageScope}
+							/>
+						)}
+						<Input
+							className="flex-1 min-w-0"
+							classNames={{ field: "h-8" }}
+							leftIcon={<SearchIcon size={14} />}
+							value={packageQuery}
+							placeholder={t.settings.searchPackages}
+							onChange={setPackageQuery}
+						/>
+					</div>
+
+					<div className="providers-sub-block">
+						<div className="providers-sub-header">
+							<span>{t.settings.customSource}</span>
+						</div>
+						<div className="custom-source-row">
+							<Input
+								className="flex-1 min-w-0"
+								classNames={{ field: "h-8" }}
+								value={customSource}
+								placeholder={t.settings.customSourcePlaceholder}
+								onChange={setCustomSource}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" && customSource.trim()) {
+										void handleInstall(customSource.trim());
+										setCustomSource("");
+									}
+								}}
+							/>
+							<Btn
+								kind="primary"
+								small
+								disabled={
+									!customSource.trim() ||
+									busySource === `${targetInstallScope}:${customSource.trim()}`
+								}
+								onClick={() => {
+									void handleInstall(customSource.trim());
+									setCustomSource("");
+								}}
+							>
+								{t.settings.installSource}
+							</Btn>
+						</div>
+						<p className="settings-hint mt-1.5 mb-0">{t.settings.customSourceHint}</p>
+					</div>
+
 					{packagesLoading ? (
 						<div className="settings-loading">
 							<Loader variant="spinner" size={16} />
@@ -307,146 +387,112 @@ export function ExtensionsTab({
 						</div>
 					) : (
 						<>
-							<div className="mcp-toolbar">
-								{scopeOptions.length > 0 && (
-									<ScopeSelect
-										value={packageScope}
-										options={scopeOptions}
-										allowEmpty={true}
-										t={t}
-										onChange={setPackageScope}
-									/>
-								)}
-								<Input
-									className="flex-1 min-w-0"
-									classNames={{ field: "h-8" }}
-									value={packageQuery}
-									placeholder={t.settings.searchPackages}
-									onChange={setPackageQuery}
-								/>
-							</div>
-							<ul className="package-list">
-								{catalog.filter((pkg) =>
-									`${pkg.name} ${pkg.description} ${pkg.author}`
-										.toLowerCase()
-										.includes(packageQuery.trim().toLowerCase()),
-								).map((pkg) => {
-									const installed = installedNamesInTargetScope.has(pkg.name);
-									const source = `npm:${pkg.name}`;
-									const busy = busySource === `${targetInstallScope}:${source}`;
-									return (
-										<li
-											key={pkg.name}
-											className={`package-item ${installed ? "installed" : ""}`}
-										>
-											<div className="package-info">
-												<div className="package-name">
-													{pkg.name}
-													{installed && (
-														<span className="package-badge">{t.settings.installed}</span>
-													)}
-												</div>
-												<div className="package-desc">{pkg.description}</div>
-												<div className="package-meta">
-													<span>{formatDownloads(pkg.downloads)}/mo</span>
-													{pkg.types.map((ty) => (
-														<span key={ty} className="package-type">
-															{ty}
+							{filteredInstalledPackages.length > 0 && (
+								<div className="providers-sub-block">
+									<div className="providers-sub-header">
+										<span>{t.settings.installed}</span>
+										<span className="providers-sub-count mono">
+											{filteredInstalledPackages.length}
+										</span>
+									</div>
+									<ul className="installed-source-list">
+										{filteredInstalledPackages.map((p) => {
+											const isLocalPkg = p.scope === "project";
+											const rowBusy = busySource === `${p.scope}:${p.source}`;
+											return (
+												<li key={`${p.scope}:${p.source}`}>
+													<div className="installed-source-info">
+														<span className="installed-source" title={p.installedPath ?? undefined}>
+															{p.source}
 														</span>
-													))}
-													<span>{pkg.author}</span>
-												</div>
-											</div>
-											{installed ? (
-												<Btn
-													small
-													disabled={busy}
-													onClick={() => void handleRemove(source, targetInstallLocal)}
-												>
-													{busy ? t.settings.packageBusy : t.settings.remove}
-												</Btn>
-											) : (
-												<Btn
-													kind="primary"
-													small
-													disabled={busy}
-													onClick={() => void handleInstall(source)}
-												>
-													{busy ? t.settings.packageBusy : t.settings.install}
-												</Btn>
-											)}
-										</li>
-									);
-								})}
-							</ul>
-						</>
-					)}
+														<span
+															className={`skill-location mt-0 shrink-0 ${isLocalPkg ? "project" : "user"}`}
+														>
+															{isLocalPkg
+																? t.settings.packageScopeProject
+																: t.settings.packageScopeUser}
+														</span>
+													</div>
+													<Btn
+														small
+														disabled={rowBusy}
+														className="shrink-0 hover:border-destructive/45 hover:text-destructive"
+														onClick={() =>
+															setPendingRemove({
+																source: p.source,
+																local: isLocalPkg,
+															})
+														}
+													>
+														{t.settings.remove}
+													</Btn>
+												</li>
+											);
+										})}
+									</ul>
+								</div>
+							)}
 
-					<h4 className="settings-sub">{t.settings.customSource}</h4>
-					<p className="settings-hint">{t.settings.customSourceHint}</p>
-					<div className="custom-source-row">
-						<Input
-							className="flex-1 min-w-0"
-							classNames={{ field: "h-8" }}
-							value={customSource}
-							placeholder={t.settings.customSourcePlaceholder}
-							onChange={setCustomSource}
-							onKeyDown={(e) => {
-								if (e.key === "Enter" && customSource.trim()) {
-									void handleInstall(customSource.trim());
-									setCustomSource("");
-								}
-							}}
-						/>
-						<Btn
-							kind="primary"
-							small
-							disabled={
-								!customSource.trim() ||
-								busySource === `${targetInstallScope}:${customSource.trim()}`
-							}
-							onClick={() => {
-								void handleInstall(customSource.trim());
-								setCustomSource("");
-							}}
-						>
-							{t.settings.installSource}
-						</Btn>
-					</div>
-					{installedSources.size > 0 && (
-						<>
-							<h4 className="settings-sub">{t.settings.installed}</h4>
-							<ul className="installed-source-list">
-								{packages.map((p) => {
-									const isLocalPkg = p.scope === "project";
-									const rowBusy = busySource === `${p.scope}:${p.source}`;
-									return (
-										<li key={`${p.scope}:${p.source}`}>
-											<span className="installed-source" title={p.installedPath ?? undefined}>
-												{p.source}
-											</span>
-											<span className={`skill-location ${isLocalPkg ? "project" : "user"}`}>
-												{isLocalPkg
-													? t.settings.packageScopeProject
-													: t.settings.packageScopeUser}
-											</span>
-											<Btn
-												kind="danger"
-												small
-												disabled={rowBusy}
-												onClick={() =>
-													setPendingRemove({
-														source: p.source,
-														local: isLocalPkg,
-													})
-												}
-											>
-												{t.settings.remove}
-											</Btn>
-										</li>
-									);
-								})}
-							</ul>
+							<div className="providers-sub-block">
+								<div className="providers-sub-header">
+									<span>{t.settings.packages}</span>
+									<span className="providers-sub-count mono">{filteredCatalog.length}</span>
+								</div>
+								{filteredCatalog.length === 0 ? (
+									<div className="settings-empty">{t.settings.packagesNoMatches}</div>
+								) : (
+									<ul className="package-list">
+										{filteredCatalog.map((pkg) => {
+											const installed = installedNamesInTargetScope.has(pkg.name);
+											const source = `npm:${pkg.name}`;
+											const busy = busySource === `${targetInstallScope}:${source}`;
+											return (
+												<li
+													key={pkg.name}
+													className={`package-item ${installed ? "installed" : ""}`}
+												>
+													<div className="package-info">
+														<div className="package-name">
+															{pkg.name}
+															{installed && (
+																<span className="package-badge">{t.settings.installed}</span>
+															)}
+														</div>
+														<div className="package-desc">{pkg.description}</div>
+														<div className="package-meta">
+															<span>{formatDownloads(pkg.downloads)}/mo</span>
+															{pkg.types.map((ty) => (
+																<span key={ty} className="package-type">
+																	{ty}
+																</span>
+															))}
+															<span>{pkg.author}</span>
+														</div>
+													</div>
+													{installed ? (
+														<Btn
+															small
+															disabled={busy}
+															onClick={() => void handleRemove(source, targetInstallLocal)}
+														>
+															{busy ? t.settings.packageBusy : t.settings.remove}
+														</Btn>
+													) : (
+														<Btn
+															kind="primary"
+															small
+															disabled={busy}
+															onClick={() => void handleInstall(source)}
+														>
+															{busy ? t.settings.packageBusy : t.settings.install}
+														</Btn>
+													)}
+												</li>
+											);
+										})}
+									</ul>
+								)}
+							</div>
 						</>
 					)}
 				</>

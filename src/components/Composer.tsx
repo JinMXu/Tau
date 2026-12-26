@@ -10,14 +10,7 @@ import {
 	type ClipboardEvent,
 	type DragEvent,
 } from "react";
-import {
-	ArrowUp,
-	ExternalLink,
-	FileCode2,
-	Paperclip,
-	Plus,
-	Square,
-} from "lucide-react";
+import { ArrowUp, ExternalLink, FileCode2, Paperclip, Plus, Square } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Attachment, SendBehavior } from "../chat-types";
 import type { MessageCatalog } from "../i18n";
@@ -106,6 +99,7 @@ export const Composer = memo(function Composer({
 	externalDraft,
 	onExternalDraftConsumed,
 	onCycleThinking,
+	onOpenProviders,
 	t,
 }: {
 	connected: boolean;
@@ -159,6 +153,7 @@ export const Composer = memo(function Composer({
 	externalDraft: string | null;
 	onExternalDraftConsumed: () => void;
 	onCycleThinking: () => void;
+	onOpenProviders?: () => void;
 	t: MessageCatalog;
 }) {
 	const reduce = useReducedMotion() ?? false;
@@ -394,8 +389,7 @@ export const Composer = memo(function Composer({
 		// immediately instead of waiting for pi to confirm the new level set.
 		if (selectedModel && selectedModel.reasoning === false) return [];
 		const raw =
-			(selectedModel?.thinkingLevels?.length ? selectedModel.thinkingLevels : thinkingLevels) ??
-			[];
+			(selectedModel?.thinkingLevels?.length ? selectedModel.thinkingLevels : thinkingLevels) ?? [];
 		if (raw.length === 0 || (raw.length === 1 && raw[0] === "off")) return [];
 		return raw;
 	}, [selectedModel, thinkingLevels]);
@@ -1005,6 +999,7 @@ export const Composer = memo(function Composer({
 							thinkingLevel={thinkingLevel}
 							thinkingLevels={availableThinkingLevels}
 							onThinkingLevelChange={onThinkingLevelChange}
+							onOpenProviders={onOpenProviders}
 							t={t}
 						/>
 
@@ -1030,11 +1025,7 @@ export const Composer = memo(function Composer({
 								<Button
 									type="button"
 									size="icon"
-									disabled={
-										running
-											? aborting
-											: busy || !hasDraft || (!connected && !workspace)
-									}
+									disabled={running ? aborting : busy || !hasDraft || (!connected && !workspace)}
 									onClick={running ? onAbort : () => submit("normal")}
 									aria-label={running ? t.chat.abort : t.chat.send}
 									className={cn(

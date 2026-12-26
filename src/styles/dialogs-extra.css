@@ -472,7 +472,6 @@
 	align-items: center;
 }
 
-
 /* ---- llama dialog ---- */
 .llama-dialog {
 	width: min(520px, calc(100vw - 80px));
@@ -481,10 +480,11 @@
 .tree-dialog-header-actions {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 }
 
-.llama-status {
+.llama-status,
+.llama-status-pill {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
@@ -492,15 +492,29 @@
 	color: var(--text-3);
 }
 
+.llama-status-pill {
+	padding: 2px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--border-2);
+	background: var(--hover);
+}
+
+.llama-status-pill.on {
+	color: var(--status-ok);
+	border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+	background: color-mix(in srgb, var(--status-ok) 8%, transparent);
+}
+
 .dot-status {
-	width: 7px;
-	height: 7px;
+	width: 6.5px;
+	height: 6.5px;
 	border-radius: 50%;
 	background: var(--text-3);
 }
 
-.llama-status.on .dot-status {
-	background: #30a46c;
+.llama-status.on .dot-status,
+.llama-status-pill.on .dot-status {
+	background: var(--status-ok);
 }
 
 .llama-models {
@@ -749,7 +763,6 @@
 	padding: 2px var(--sp-2);
 	font-size: var(--fs-xs);
 }
-
 
 /* ---- git graph dialog ---- */
 .git-graph-dialog {

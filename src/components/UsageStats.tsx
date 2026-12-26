@@ -55,13 +55,32 @@ function formatTokens(n: number, lang: Language): string {
 	return String(n);
 }
 
-/** 947 min → "15 小时 47 分钟" / "15h 47m". */
+/** Exact human-readable duration for tooltips ("2576 小时 22 分钟"). */
+function formatExactDurationMs(ms: number, t: MessageCatalog): string {
+	const totalMin = Math.round(ms / 60_000);
+	if (totalMin < 1) return `<1 ${t.settings.usageMinutes}`;
+	const h = Math.floor(totalMin / 60);
+	const m = totalMin % 60;
+	if (h === 0) return `${m} ${t.settings.usageMinutes}`;
+	return `${h} ${t.settings.usageHours} ${pad2(m)} ${t.settings.usageMinutes}`;
+}
+
+/** Compact KPI duration so multi-day session spans never overflow narrow stat cells. */
 function formatDurationMs(ms: number, t: MessageCatalog): string {
 	const totalMin = Math.round(ms / 60_000);
 	if (totalMin < 1) return `<1 ${t.settings.usageMinutes}`;
 	const h = Math.floor(totalMin / 60);
 	const m = totalMin % 60;
 	if (h === 0) return `${m} ${t.settings.usageMinutes}`;
+	if (h >= 48) {
+		const days = Math.floor(h / 24);
+		const remHours = h % 24;
+		if (days >= 30 || remHours === 0) {
+			return `${days} ${t.settings.usageDays}`;
+		}
+		return `${days} ${t.settings.usageDays} ${remHours} ${t.settings.usageHours}`;
+	}
+	if (m === 0) return `${h} ${t.settings.usageHours}`;
 	return `${h} ${t.settings.usageHours} ${pad2(m)} ${t.settings.usageMinutes}`;
 }
 
@@ -302,8 +321,8 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 	// Trend chart geometry.
 	const W = 720;
 	const H = 220;
-	const PADL = 10;
-	const PADR = 10;
+	const PADL = 14;
+	const PADR = 14;
 	const PADT = 14;
 	const PADB = 26;
 	const n = trend.days.length;
@@ -362,7 +381,10 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 					<div className="usage-card-label">{t.settings.usagePeakTokens}</div>
 				</div>
 				<div className="usage-card">
-					<div className="usage-card-num">
+					<div
+						className="usage-card-num"
+						title={agg.longestChat > 0 ? formatExactDurationMs(agg.longestChat, t) : undefined}
+					>
 						{agg.longestChat > 0 ? formatDurationMs(agg.longestChat, t) : "—"}
 					</div>
 					<div className="usage-card-label">{t.settings.usageLongestChat}</div>
@@ -390,7 +412,7 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 						onValueChange={(v) => setHeatMode(v as HeatMode)}
 						variant="segment"
 					>
-						<TabsList className="h-7 p-0.5 text-[11px]">
+						<TabsList className="h-7 border border-border bg-secondary/60 p-0.5 text-[11px]">
 							<TabsTrigger value="daily" className="h-6 px-2.5 text-[11px]">
 								{t.settings.usageDaily}
 							</TabsTrigger>
@@ -402,22 +424,20 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 				</div>
 				<div className="usage-heatmap-scroll">
 					<HeatCalendar
-						className="usage-heat-calendar"
+						className="usage-heat-calendar w-full"
 						weeks={heatmap.weeks.length}
 						endDate={heatmap.endDateUtc}
 						values={
 							heatMode === "daily"
 								? heatmap.weeks.map((w) => w.map((d) => d.tokens / heatmap.maxDaily))
-								: heatmap.weeks.map((w, wi) => w.map(() => heatmap.weekSums[wi] / heatmap.maxWeekly))
+								: heatmap.weeks.map((w, wi) =>
+										w.map(() => heatmap.weekSums[wi] / heatmap.maxWeekly),
+									)
 						}
 						maxCount={heatMode === "daily" ? heatmap.maxDaily : heatmap.maxWeekly}
 						color="var(--accent)"
 						unit="tokens"
-						labels={
-							lang === "zh"
-								? { less: "少", more: "多", days: "{days} 天" }
-								: undefined
-						}
+						labels={lang === "zh" ? { less: "少", more: "多", days: "{days} 天" } : undefined}
 					>
 						<HeatCalendarGrid>
 							<HeatCalendarTooltip>
@@ -458,29 +478,24 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 				</div>
 			</div>
 
-			{/* trend range toggle */}
-			<div className="usage-range-row">
-				<span className="usage-section-title">{t.settings.usageRange}</span>
-				<Tabs
-					value={String(range)}
-					onValueChange={(v) => setRange(Number(v) as TrendRange)}
-					variant="segment"
-				>
-					<TabsList className="h-7 p-0.5 text-[11px]">
-						<TabsTrigger value="7" className="h-6 px-2.5 text-[11px]">
-							{t.settings.usageLast7}
-						</TabsTrigger>
-						<TabsTrigger value="30" className="h-6 px-2.5 text-[11px]">
-							{t.settings.usageLast30}
-						</TabsTrigger>
-					</TabsList>
-				</Tabs>
-			</div>
-
 			{/* daily trend line chart */}
 			<div className="usage-section">
 				<div className="usage-section-head">
 					<span className="usage-section-title">{t.settings.usageDailyTrend}</span>
+					<Tabs
+						value={String(range)}
+						onValueChange={(v) => setRange(Number(v) as TrendRange)}
+						variant="segment"
+					>
+						<TabsList className="h-7 border border-border bg-secondary/60 p-0.5 text-[11px]">
+							<TabsTrigger value="7" className="h-6 px-2.5 text-[11px]">
+								{t.settings.usageLast7}
+							</TabsTrigger>
+							<TabsTrigger value="30" className="h-6 px-2.5 text-[11px]">
+								{t.settings.usageLast30}
+							</TabsTrigger>
+						</TabsList>
+					</Tabs>
 				</div>
 				<div className="usage-legend">
 					{trend.series.map((s) => (
@@ -529,7 +544,13 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 							/>
 						)}
 						{tickIdxs.map((i) => (
-							<text key={i} x={xOf(i)} y={H - 8} className="usage-trend-tick">
+							<text
+								key={i}
+								x={xOf(i)}
+								y={H - 8}
+								textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"}
+								className="usage-trend-tick"
+							>
 								{shortDate(trend.days[i], lang)}
 							</text>
 						))}
@@ -640,11 +661,7 @@ export function UsageStats({ t, lang }: { t: MessageCatalog; lang: Language }) {
 			</div>
 
 			<div className="usage-footer">
-				<IconActionButton
-					icon={<RefreshIcon size={12} />}
-					busy={refreshing}
-					onClick={load}
-				>
+				<IconActionButton icon={<RefreshIcon size={12} />} busy={refreshing} onClick={load}>
 					{t.settings.usageRefresh}
 				</IconActionButton>
 			</div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { formatBytes } from "../../format";
 import type { MessageCatalog } from "../../i18n";
-import { RefreshIcon } from "../../icons";
+import { ChevronDownIcon, ChevronRightIcon, RefreshIcon } from "../../icons";
 import { openExternal } from "../../lib/open-external";
 import {
 	exportDiagnostics,
@@ -11,8 +11,9 @@ import {
 	type UpdateInstallResult,
 	type UpdateProgress,
 } from "../../pi";
+import { Markdown } from "../Markdown";
 import { Button, IconActionButton } from "../motion/button";
-import { Btn, Row } from "./shared";
+import { Btn, Row, SettingsGroup } from "./shared";
 
 function SidecarStatus({ t }: { t: MessageCatalog }) {
 	const [status, setStatus] = useState<string | null>(null);
@@ -45,7 +46,7 @@ function SidecarStatus({ t }: { t: MessageCatalog }) {
 	}, [t]);
 
 	return (
-		<span className="settings-value" title={status ?? undefined}>
+		<span className="settings-value truncate" title={status ?? undefined}>
 			{status ?? t.settings.sdkSidecarChecking}
 		</span>
 	);
@@ -82,6 +83,7 @@ export function AboutTab({
 }) {
 	const [appVersion, setAppVersion] = useState<string | null>(null);
 	const [exportingDiag, setExportingDiag] = useState(false);
+	const [notesOpen, setNotesOpen] = useState(true);
 
 	useEffect(() => {
 		getVersion()
@@ -106,121 +108,147 @@ export function AboutTab({
 	}, [onNotify, onNotifyError, t]);
 
 	const isDownloading = updateProgress?.stage === "downloading";
-	const isInstalling =
-		updateProgress?.stage === "installing" || updateInstallResult != null;
+	const isInstalling = updateProgress?.stage === "installing" || updateInstallResult != null;
 	const total = updateProgress?.total || updateInfo?.assetSize || 0;
 	const downloaded = updateProgress?.downloaded ?? 0;
 	const percent = updateProgress?.percent ?? 0;
 
 	return (
-		<section className="settings-section">
-			<h3>{t.settings.about}</h3>
-			<Row label={t.settings.currentVersion}>
-				<span className="settings-value">{appVersion ?? updateInfo?.current ?? "—"}</span>
-			</Row>
-			<Row label={t.settings.updates} hint={t.settings.updatesHint}>
-				<div className="update-control">
-					{!isDownloading && !isInstalling && (
-						<IconActionButton
-							icon={<RefreshIcon size={12} />}
-							busy={checkingUpdates}
-							busyLabel={t.settings.checkingUpdates}
-							disabled={!onCheckUpdates}
-							onClick={() => onCheckUpdates?.()}
-						>
-							{t.settings.checkUpdates}
-						</IconActionButton>
-					)}
-					{updateInfo &&
-						(updateInfo.available ? (
-							<div className="flex flex-wrap items-center justify-end gap-2">
-								{isDownloading ? (
-									<>
-										<div className="h-1.5 w-28 overflow-hidden rounded-full bg-foreground/10">
-											<div
-												className="h-full rounded-full bg-primary transition-[width] duration-150"
-												style={{ width: `${Math.max(4, percent)}%` }}
-											/>
-										</div>
-										<span className="text-xs text-muted-foreground tabular-nums">
-											{t.settings.downloadingUpdate} {percent}%
-											{total > 0 ? ` (${formatBytes(downloaded)} / ${formatBytes(total)})` : ""}
-										</span>
-										<Button
-											variant="secondary"
-											size="sm"
-											className="h-7 rounded-lg px-2.5"
-											onClick={() => onCancelUpdate?.()}
-										>
-											{t.settings.cancelDownload}
-										</Button>
-									</>
-								) : isInstalling ? (
-									<span className="text-xs font-medium text-foreground">
-										{updateInstallResult
-											? updateInstallResult.willExit
-												? t.settings.updateWillExit
-												: t.settings.updateOpenedDmg
-											: t.settings.installingUpdate}
-									</span>
-								) : (
-									<>
-										<span className="update-status available">
-											{t.settings.updateAvailable}: {updateInfo.latest}
-										</span>
-										<Button
-											variant="primary"
-											size="sm"
-											className="h-7 rounded-lg px-3"
-											onClick={() => onInstallUpdate?.()}
-										>
-											{updateError
-												? t.settings.retryUpdate
-												: updateInfo.canDirectUpdate === false
-													? t.settings.downloadUpdate
-													: t.settings.installUpdate}
-										</Button>
-										{updateInfo.url && updateInfo.canDirectUpdate !== false && (
-											<button
-												type="button"
-												className="link-btn text-xs"
-												onClick={() => void openExternal(updateInfo.url).catch(() => {})}
+		<div className="settings-page-stack">
+			<SettingsGroup title={t.settings.aboutSectionUpdates}>
+				<Row label={t.settings.currentVersion}>
+					<span className="settings-value">
+						{appVersion ? `v${appVersion.replace(/^v/, "")}` : (updateInfo?.current ?? "—")}
+					</span>
+				</Row>
+				<Row label={t.settings.updates} hint={t.settings.updatesHint} wrap>
+					<div className="update-control">
+						{!isDownloading && !isInstalling && (
+							<IconActionButton
+								icon={<RefreshIcon size={12} />}
+								busy={checkingUpdates}
+								busyLabel={t.settings.checkingUpdates}
+								disabled={!onCheckUpdates}
+								onClick={() => onCheckUpdates?.()}
+							>
+								{t.settings.checkUpdates}
+							</IconActionButton>
+						)}
+						{updateInfo &&
+							(updateInfo.available ? (
+								<div className="flex flex-wrap items-center justify-end gap-2">
+									{isDownloading ? (
+										<>
+											<div className="h-1.5 w-28 overflow-hidden rounded-full bg-foreground/10">
+												<div
+													className="h-full rounded-full bg-primary transition-[width] duration-150"
+													style={{ width: `${Math.max(4, percent)}%` }}
+												/>
+											</div>
+											<span className="text-xs text-muted-foreground tabular-nums">
+												{t.settings.downloadingUpdate} {percent}%
+												{total > 0 ? ` (${formatBytes(downloaded)} / ${formatBytes(total)})` : ""}
+											</span>
+											<Button
+												variant="secondary"
+												size="sm"
+												className="h-7 rounded-lg px-2.5"
+												onClick={() => onCancelUpdate?.()}
 											>
-												{t.settings.manualDownload}
-											</button>
-										)}
-									</>
+												{t.settings.cancelDownload}
+											</Button>
+										</>
+									) : isInstalling ? (
+										<span className="text-xs font-medium text-foreground">
+											{updateInstallResult
+												? updateInstallResult.willExit
+													? t.settings.updateWillExit
+													: t.settings.updateOpenedDmg
+												: t.settings.installingUpdate}
+										</span>
+									) : (
+										<>
+											<span className="update-status available">
+												{t.settings.updateAvailable}: {updateInfo.latest}
+											</span>
+											<Button
+												variant="primary"
+												size="sm"
+												className="h-7 rounded-lg px-3"
+												onClick={() => onInstallUpdate?.()}
+											>
+												{updateError
+													? t.settings.retryUpdate
+													: updateInfo.canDirectUpdate === false
+														? t.settings.downloadUpdate
+														: t.settings.installUpdate}
+											</Button>
+											{updateInfo.url && updateInfo.canDirectUpdate !== false && (
+												<button
+													type="button"
+													className="link-btn text-xs"
+													onClick={() => void openExternal(updateInfo.url).catch(() => {})}
+												>
+													{t.settings.manualDownload}
+												</button>
+											)}
+										</>
+									)}
+								</div>
+							) : (
+								<span className="update-status">{t.settings.upToDate}</span>
+							))}
+					</div>
+				</Row>
+				{(updateError || (updateInfo?.available && updateInfo.notes?.trim())) && (
+					<div className="py-2.5">
+						{updateError && (
+							<p className="m-0 text-xs text-destructive">
+								{t.settings.updateDownloadFailed}: {updateError}
+							</p>
+						)}
+						{updateInfo?.available && updateInfo.notes?.trim() && (
+							<div className="update-notes mt-1">
+								<button
+									type="button"
+									className="agent-disclosure-trigger"
+									aria-expanded={notesOpen}
+									onClick={() => setNotesOpen((v) => !v)}
+								>
+									{notesOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
+									<span>{t.settings.releaseNotes}</span>
+								</button>
+								{notesOpen && (
+									<div className="release-notes-markdown mt-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-background/60 px-3.5 py-3">
+										<Markdown text={updateInfo.notes} />
+									</div>
 								)}
 							</div>
-						) : (
-							<span className="update-status">{t.settings.upToDate}</span>
-						))}
-				</div>
-			</Row>
-			{updateError && (
-				<p className="mt-1.5 text-right text-xs text-destructive">
-					{t.settings.updateDownloadFailed}: {updateError}
-				</p>
-			)}
-			{updateInfo?.available && updateInfo.notes && (
-				<details className="update-notes">
-					<summary>{t.settings.releaseNotes}</summary>
-					<pre>{updateInfo.notes}</pre>
-				</details>
-			)}
-			<Row label={t.settings.sdkSidecar}>
-				<SidecarStatus t={t} />
-			</Row>
-			<Row label={t.settings.sessionDir}>
-				<button className="link-btn" onClick={onOpenSessionDir} title={sessionDir}>
-					{sessionDir}
-				</button>
-			</Row>
-			<Row label={t.settings.diagnostics} hint={t.settings.diagnosticsHint}>
-				<Btn disabled={exportingDiag} onClick={() => void handleExportDiagnostics()}>
-					{t.settings.exportDiagnostics}
-				</Btn>
-			</Row>
-		</section>
+						)}
+					</div>
+				)}
+			</SettingsGroup>
+
+			<SettingsGroup title={t.settings.aboutSectionRuntime}>
+				<Row label={t.settings.sdkSidecar}>
+					<SidecarStatus t={t} />
+				</Row>
+				<Row label={t.settings.sessionDir}>
+					<button
+						type="button"
+						className="link-btn mono text-xs"
+						onClick={onOpenSessionDir}
+						title={sessionDir}
+					>
+						{sessionDir}
+					</button>
+				</Row>
+				<Row label={t.settings.diagnostics} hint={t.settings.diagnosticsHint}>
+					<Btn small disabled={exportingDiag} onClick={() => void handleExportDiagnostics()}>
+						{t.settings.exportDiagnostics}
+					</Btn>
+				</Row>
+			</SettingsGroup>
+		</div>
 	);
 }

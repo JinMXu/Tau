@@ -609,7 +609,8 @@ html[data-platform="macos"] .collapsed-actions-bar {
 	font-size: var(--md-base-size);
 	line-height: var(--md-line-height);
 	overflow-wrap: break-word;
-	color: var(--dsh-fg-primary);
+	color: var(--dsh-fg-prose, var(--dsh-fg-primary));
+	text-autospace: normal;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1282,4 +1283,3 @@ html[data-platform="macos"] .collapsed-actions-bar {
 		transform: rotate(360deg);
 	}
 }
-

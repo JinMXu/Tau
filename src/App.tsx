@@ -824,34 +824,43 @@ export default function App() {
 				const r = await handleResponse({ type: "get_session_stats" }, { chan: c ?? undefined });
 				if (c !== chanRef.current) return;
 				const newStats = r.data as SessionStats;
-				if (withPerf && newStats.tokens) {
+				if (newStats.tokens) {
 					const tk = newStats.tokens;
-					const totalInput = tk.input + tk.cacheRead;
-					const ttft =
-						firstTokenRef.current != null && turnStartRef.current != null
-							? firstTokenRef.current - turnStartRef.current
-							: null;
-					if (ttft != null && ttft > 0) {
-						ttftHistoryRef.current = [...ttftHistoryRef.current, ttft].slice(-20);
+					const totalPrompt = tk.input + tk.cacheRead + (tk.cacheWrite ?? 0);
+					const cacheHitRate = totalPrompt > 0 ? (tk.cacheRead / totalPrompt) * 100 : undefined;
+					if (withPerf) {
+						const ttft =
+							firstTokenRef.current != null && turnStartRef.current != null
+								? firstTokenRef.current - turnStartRef.current
+								: null;
+						if (ttft != null && ttft > 0) {
+							ttftHistoryRef.current = [...ttftHistoryRef.current, ttft].slice(-20);
+						}
+						const avgTTFT =
+							ttftHistoryRef.current.length > 0
+								? ttftHistoryRef.current.reduce((a, b) => a + b, 0) / ttftHistoryRef.current.length
+								: undefined;
+						const outputDelta = tk.output - prevOutputTokensRef.current;
+						const genTimeSec = totalGenTimeRef.current / 1000;
+						const tokensPerSec =
+							genTimeSec >= 0.05 && outputDelta > 0 ? outputDelta / genTimeSec : undefined;
+						newStats.perf = {
+							cacheHitRate,
+							lastTTFT: ttft != null && ttft > 0 ? ttft : undefined,
+							avgTTFT,
+							tokensPerSec,
+						};
+					} else if (cacheHitRate !== undefined) {
+						newStats.perf = { ...(newStats.perf ?? {}), cacheHitRate };
 					}
-					const avgTTFT =
-						ttftHistoryRef.current.length > 0
-							? ttftHistoryRef.current.reduce((a, b) => a + b, 0) / ttftHistoryRef.current.length
-							: undefined;
-					const outputDelta = tk.output - prevOutputTokensRef.current;
-					const genTimeSec = totalGenTimeRef.current / 1000;
-					const tokensPerSec =
-						genTimeSec > 0 && outputDelta > 0 ? outputDelta / genTimeSec : undefined;
-					newStats.perf = {
-						cacheHitRate: totalInput > 0 ? (tk.cacheRead / totalInput) * 100 : undefined,
-						avgTTFT,
-						tokensPerSec,
-					};
 				}
-				// Mid-run polls (withPerf=false) must not wipe the perf block
-				// computed at the last settle — carry it over so the tooltip's
-				// cache-hit/TTFT/t/s rows stay visible while a run is in flight.
-				setStats((prev) => (!withPerf && prev?.perf ? { ...newStats, perf: prev.perf } : newStats));
+				// Mid-run polls (withPerf=false) must not wipe TTFT / tok/s from
+				// the previous turn while keeping live cacheHitRate fresh.
+				setStats((prev) =>
+					!withPerf && prev?.perf
+						? { ...newStats, perf: { ...prev.perf, ...(newStats.perf ?? {}) } }
+						: newStats,
+				);
 			} catch {
 				/* older pi or no session */
 			}
@@ -1445,6 +1454,8 @@ export default function App() {
 						}));
 						break;
 					case "thinking_delta":
+						if (firstTokenRef.current === null) firstTokenRef.current = Date.now();
+						if (msgGenStartRef.current === null) msgGenStartRef.current = Date.now();
 						pendingDeltaRef.current = {
 							...(pendingDeltaRef.current ?? {}),
 							thinking: (pendingDeltaRef.current?.thinking ?? "") + (ame.delta ?? ""),
@@ -1483,6 +1494,8 @@ export default function App() {
 						}));
 						break;
 					case "toolcall_delta":
+						if (firstTokenRef.current === null) firstTokenRef.current = Date.now();
+						if (msgGenStartRef.current === null) msgGenStartRef.current = Date.now();
 						pendingDeltaRef.current = {
 							...(pendingDeltaRef.current ?? {}),
 							tool: (pendingDeltaRef.current?.tool ?? "") + (ame.delta ?? ""),
@@ -2734,14 +2747,14 @@ useEffect(() => {
 				if (!cancelled) {
 					const loaded = statsResp.data as SessionStats;
 					const tk = loaded.tokens;
-					if (tk && tk.cacheRead > 0) {
-						loaded.perf = {
-							...(loaded.perf ?? {}),
-							cacheHitRate:
-								tk.input + tk.cacheRead > 0
-									? (tk.cacheRead / (tk.input + tk.cacheRead)) * 100
-									: undefined,
-						};
+					if (tk) {
+						const totalPrompt = tk.input + tk.cacheRead + (tk.cacheWrite ?? 0);
+						if (totalPrompt > 0) {
+							loaded.perf = {
+								...(loaded.perf ?? {}),
+								cacheHitRate: (tk.cacheRead / totalPrompt) * 100,
+							};
+						}
 					}
 					setStats(loaded);
 				}
@@ -4125,19 +4138,15 @@ useEffect(() => {
 				style={{ "--sidebar-width": `${sidebarWidth}px` }}
 				className={`shell min-h-0${sidebarCollapsed ? " collapsed" : ""}`}
 			>
-				{!settingsOpen && (
-					<>
-						{/* The beUI sidebar animates its own width (icon rail while
-						    collapsed); the chat area flexes to fill the freed space. */}
-						{sidebarEl}
-						<div
-							className={`sidebar-resizer${sidebarCollapsed ? " hidden" : ""}`}
-							onPointerDown={startResize}
-						/>
-					</>
-				)}
+				{/* The beUI sidebar animates its own width (icon rail while
+				    collapsed); the chat area flexes to fill the freed space. */}
+				{sidebarEl}
+				<div
+					className={`sidebar-resizer${sidebarCollapsed ? " hidden" : ""}`}
+					onPointerDown={startResize}
+				/>
 
-				<div className={`chat-area-shell${settingsOpen ? " hidden" : ""}`}>
+				<div className="chat-area-shell">
 					<ChatActionsContext.Provider value={chatActions}>
 						<ChatArea
 							t={t}
@@ -4194,6 +4203,13 @@ useEffect(() => {
 						onSetDefaultTrust={(v) => void setDefaultTrust(v)}
 						projects={settingsProjects}
 						onCustomProvidersChanged={handleCustomProvidersChanged}
+						hasChildOverlayOpen={
+							scopedModelsOpen ||
+							llamaOpen ||
+							confirmState !== null ||
+							archivedPreview !== null ||
+							searchOpen
+						}
 					/>
 					</Suspense>
 				)}

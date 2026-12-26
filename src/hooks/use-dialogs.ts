@@ -56,7 +56,7 @@ export function useDialogs(extensionRequest: ExtensionRequest | null) {
 	const closeSearch = useCallback(() => setSearchOpen(false), []);
 	const toggleSearch = useCallback(() => setSearchOpen((v) => !v), []);
 	const openSettings = useCallback((page: SettingsPage | null = null) => {
-		setSettingsPage(page);
+		setSettingsPage(typeof page === "string" ? page : null);
 		setSettingsOpen(true);
 	}, []);
 	const closeSettings = useCallback(() => setSettingsOpen(false), []);

@@ -101,6 +101,10 @@ describe("UsageStats page", () => {
 		expect(container.querySelectorAll("[data-heat-cell]").length).toBeGreaterThan(300);
 		// trend series polylines: 2 models
 		expect(container.querySelectorAll(".usage-trend polyline").length).toBe(2);
+		// edge X-axis ticks anchor inward so first/last dates never clip at SVG boundaries
+		const ticks = container.querySelectorAll(".usage-trend-tick");
+		expect(ticks[0]?.getAttribute("text-anchor")).toBe("start");
+		expect(ticks[ticks.length - 1]?.getAttribute("text-anchor")).toBe("end");
 		// donut legend rows: 2 models
 		expect(container.querySelectorAll(".usage-donut-row").length).toBe(2);
 		// legend lists both models
